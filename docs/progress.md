@@ -4,7 +4,7 @@ The [assignment](../IMPLEMENTATION_PLAN.md) defines the acceptance criteria. Che
 
 - [x] 0. Inspect both repositories, Windows and supported integrations. Record the [design](architecture.md) and [migration inventory](migration.md).
 - [x] 1. Private storage, installation, backups, publication checks and local dashboard.
-- [ ] 2. Resumable work, concurrent claims and the local Dot interface.
+- [x] 2. Resumable work, concurrent claims and the [local Dot interface](dot.md).
 - [ ] 3. Evidence, scoped answers, application routing and receipts.
 - [ ] 4. Discovery, qualification, usage and separate employer review.
 - [ ] 5. Gmail sync, reconciliation, interviews and outcomes.

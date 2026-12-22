@@ -1,0 +1,314 @@
+"""Durable work. Call mutators in the same transaction as the domain change."""
+
+import json
+from typing import Literal
+
+from .commands import tool
+from .db import dump, event, key, now, one, require, rows, setting
+
+READY = {"local": "ready", "dot": "waiting_dot", "model": "waiting_model"}
+TERMINAL = {"done", "failed", "cancelled"}
+WAIT = {"waiting_person", "waiting_service", "waiting_receipt", "blocked"}
+
+
+def start(db, kind: str, trigger: str, params: dict, *, budget: int = 250):
+    existing = one(db, "SELECT id FROM runs WHERE kind=? AND trigger_key=?", (kind, trigger))
+    if existing:
+        return existing["id"], False
+    require(0 < budget <= 100000, "Invalid run budget.")
+    run = key()
+    db.execute(
+        "INSERT INTO runs(id,kind,trigger_key,budget,params,created) VALUES(?,?,?,?,?,?)",
+        (run, kind, trigger, budget, dump(params), now()),
+    )
+    event(db, kind + "_started", run)
+    return run, True
+
+
+def _history(db, node_id):
+    db.execute(
+        """INSERT INTO transitions(node_id,at,state,reason,checkpoint)
+                  SELECT id,updated,state,reason,checkpoint FROM nodes WHERE id=?""",
+        (node_id,),
+    )
+
+
+def add(
+    db,
+    run: str,
+    step: str,
+    subject: str,
+    *,
+    route="local",
+    resource=None,
+    payload=None,
+    needs=(),
+    max_failures=3,
+    wait=None,
+):
+    existing = one(
+        db, "SELECT id FROM nodes WHERE run_id=? AND step=? AND subject=?", (run, step, subject)
+    )
+    if existing:
+        return existing["id"]
+    require(
+        one(db, "SELECT 1 FROM runs WHERE id=? AND control IN ('active','paused')", (run,)),
+        "Workflow has ended.",
+    )
+    require(wait is None or wait in WAIT, "Invalid wait.")
+    node_id = key()
+    db.execute(
+        """INSERT INTO nodes(id,run_id,step,subject,route,state,resource,due,max_failures,payload,updated)
+                  VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+        (
+            node_id,
+            run,
+            step,
+            subject,
+            route,
+            wait or READY[route],
+            resource,
+            now(),
+            max_failures,
+            dump(payload or {}),
+            now(),
+        ),
+    )
+    for parent in set(needs):
+        require(
+            one(db, "SELECT 1 FROM nodes WHERE id=? AND run_id=?", (parent, run)),
+            "Dependencies must precede this step in the same run.",
+        )
+        db.execute("INSERT INTO edges VALUES(?,?)", (node_id, parent))
+    _history(db, node_id)
+    return node_id
+
+
+def transition(db, node_id, state, *, reason="", checkpoint=None, due=None):
+    db.execute(
+        """UPDATE nodes SET state=?,reason=?,checkpoint=coalesce(?,checkpoint),due=?,
+                  token=NULL,owner=NULL,expires=NULL,updated=? WHERE id=?""",
+        (
+            state,
+            reason,
+            dump(checkpoint) if checkpoint is not None else None,
+            now() if due is None else due,
+            now(),
+            node_id,
+        ),
+    )
+    _history(db, node_id)
+    if state in TERMINAL:
+        run = one(db, "SELECT run_id FROM nodes WHERE id=?", (node_id,))[0]
+        settle(db, run)
+
+
+def settle(db, run):
+    ended = db.execute(
+        """UPDATE runs SET control='complete',finished=? WHERE id=? AND control='active'
+                  AND NOT EXISTS (SELECT 1 FROM nodes WHERE run_id=? AND state NOT IN ('done','failed','cancelled'))""",
+        (now(), run, run),
+    ).rowcount
+    if ended:
+        event(db, "workflow_finished", run)
+
+
+def active(db):
+    require(not setting(db, "paused", False) and not setting(db, "restored", False), "Worker paused.")
+
+
+def _failure(db, node, reason):
+    count = node["failures"] + 1
+    db.execute("UPDATE nodes SET failures=? WHERE id=?", (count, node["id"]))
+    if count >= node["max_failures"]:
+        transition(db, node["id"], "failed", reason=reason)
+    else:
+        transition(
+            db, node["id"], "retry", reason=reason, due=now() + min(300, 5 * 2 ** min(count - 1, 6))
+        )
+
+
+def expire(db):
+    for node in rows(db, "SELECT * FROM nodes WHERE state='running' AND expires<=?", (now(),)):
+        if (node["resource"] or "").startswith("browser:"):
+            transition(
+                db,
+                node["id"],
+                "blocked",
+                reason="Confirm the previous browser has stopped before claiming again.",
+            )
+        else:
+            _failure(db, node, "Worker lease expired")
+
+
+_AVAILABLE = """
+    FROM nodes n JOIN runs r ON r.id=n.run_id
+    WHERE r.control='active' AND r.version=1 AND n.route=? AND n.state IN (?, 'retry')
+      AND n.due<=? AND NOT EXISTS (
+          SELECT 1 FROM edges e JOIN nodes parent ON parent.id=e.needs
+          WHERE e.node_id=n.id AND parent.state NOT IN ('done','failed','cancelled'))
+      AND NOT EXISTS (SELECT 1 FROM nodes busy WHERE busy.resource=n.resource AND (busy.state='running' OR (busy.state='blocked' AND busy.resource LIKE 'browser:%')))
+    """
+
+
+def claim(db, owner, *, route="local", node_id=None, ttl=120):
+    require(0 < len(owner.strip()) <= 80 and 5 <= ttl <= 1800, "Invalid worker or lease duration.")
+    active(db)
+    expire(db)
+    node = one(
+        db,
+        "SELECT n.*,r.used,r.budget "
+        + _AVAILABLE
+        + """
+            AND (? IS NULL OR n.id=?) ORDER BY n.due,n.rowid LIMIT 1""",
+        (route, READY[route], now(), node_id, node_id),
+    )
+    if not node:
+        return None
+    if node["used"] >= node["budget"]:
+        transition(db, node["id"], "failed", reason="Run budget reached")
+        return None
+    token = key()
+    db.execute(
+        """UPDATE nodes SET state='running',token=?,owner=?,expires=?,updated=? WHERE id=?""",
+        (token, owner, now() + ttl, now(), node["id"]),
+    )
+    db.execute("UPDATE runs SET used=used+1 WHERE id=?", (node["run_id"],))
+    _history(db, node["id"])
+    return {
+        "id": node["id"],
+        "run_id": node["run_id"],
+        "step": node["step"],
+        "subject": node["subject"],
+        "token": token,
+        "expires": now() + ttl,
+        "checkpoint": json.loads(node["checkpoint"]),
+        "payload": json.loads(node["payload"]),
+    }
+
+
+def owned(db, node_id, token, *, check_active=True):
+    if check_active:
+        active(db)
+    node = one(
+        db,
+        """SELECT n.*,r.control FROM nodes n JOIN runs r ON r.id=n.run_id
+                    WHERE n.id=? AND n.state='running' AND n.token=? AND n.expires>?""",
+        (node_id, token, now()),
+    )
+    require(
+        node and (not check_active or node["control"] == "active"),
+        "Work was paused, reassigned or expired.",
+    )
+    return node
+
+
+def advance(db, node_id, token, *, state="done", checkpoint=None, reason=""):
+    node = owned(db, node_id, token)
+    if state == "retry":
+        _failure(db, node, reason)
+        return
+    require(state in WAIT | TERMINAL | set(READY.values()), "Invalid transition.")
+    transition(db, node_id, state, checkpoint=checkpoint, reason=reason)
+
+
+def resume(db, node_id, expected):
+    node = one(db, "SELECT route,state FROM nodes WHERE id=?", (node_id,))
+    require(node and node["state"] == expected and expected in WAIT, "Work has changed.")
+    transition(db, node_id, READY[node["route"]])
+
+
+@tool(owner=True)
+def control_run(store, run_id: str, action: Literal["pause", "resume", "cancel"]):
+    with store.tx() as db:
+        run = one(db, "SELECT * FROM runs WHERE id=?", (run_id,))
+        require(run and run["control"] in {"active", "paused"}, "Run has already ended.")
+        state = {"pause": "paused", "resume": "active", "cancel": "cancelled"}[action]
+        db.execute(
+            "UPDATE runs SET control=?,finished=? WHERE id=?",
+            (state, now() if action == "cancel" else None, run_id),
+        )
+        if action == "cancel":
+            for node in rows(
+                db,
+                "SELECT id FROM nodes WHERE run_id=? AND state NOT IN ('done','failed','cancelled')",
+                (run_id,),
+            ):
+                transition(db, node["id"], "cancelled", reason="Cancelled by owner")
+        elif action == "resume":
+            settle(db, run_id)
+        event(db, "run_" + state, run_id)
+        return {"id": run_id, "control": state}
+
+
+@tool()
+def get_work(store):
+    with store.tx() as db:
+        if setting(db, "paused") or setting(db, "restored"):
+            return []
+        expire(db)
+        return rows(
+            db,
+            "SELECT n.id,n.step,n.subject,n.reason"
+            + _AVAILABLE
+            + " AND r.used<r.budget ORDER BY n.due,n.rowid LIMIT 50",
+            ("dot", "waiting_dot", now()),
+        )
+
+
+@tool()
+def claim_task(store, node_id: str, owner: str):
+    with store.tx() as db:
+        row = one(db, "SELECT resource FROM nodes WHERE id=?", (node_id,))
+        require(
+            row and not (row["resource"] or "").startswith("browser:"),
+            "Use claim_application for browser work.",
+        )
+        lease = claim(db, owner, route="dot", node_id=node_id, ttl=600)
+        require(lease, "No longer available.")
+        return lease
+
+
+@tool()
+def heartbeat(store, node_id: str, token: str):
+    with store.tx() as db:
+        owned(db, node_id, token)
+        expires = now() + 600
+        db.execute("UPDATE nodes SET expires=? WHERE id=?", (expires, node_id))
+        return {"expires": expires}
+
+
+@tool()
+def report_task(
+    store, node_id: str, token: str, outcome: Literal["complete", "retry", "blocked"], note: str
+):
+    require(0 < len(note.strip()) <= 1500, "Provide a short evidence note.")
+    with store.tx() as db:
+        node = owned(db, node_id, token)
+        require(
+            node["route"] == "dot"
+            and node["step"] in {"supplement", "investigate", "research", "review_mail"},
+            "Use the dedicated workflow command.",
+        )
+        advance(
+            db,
+            node_id,
+            token,
+            state="done" if outcome == "complete" else outcome,
+            checkpoint={"note": note},
+            reason="" if outcome == "complete" else note,
+        )
+        event(db, "task_reported", node["subject"], node_id=node_id, outcome=outcome)
+        return {"id": node_id, "recorded": True}
+
+
+@tool(owner=True)
+def workflow_status(store):
+    with store.tx(write=False) as db:
+        return rows(
+            db,
+            """SELECT r.id,r.kind,r.control,r.created,r.finished,r.budget,r.used,
+              count(n.id) AS total,sum(n.state='done') AS completed,sum(n.state='failed') AS failed,
+              sum(n.state='blocked') AS blocked FROM runs r LEFT JOIN nodes n ON n.run_id=r.id
+              GROUP BY r.id ORDER BY r.created DESC,r.rowid DESC LIMIT 60""",
+        )

@@ -1,0 +1,22 @@
+# Run Job Bot in a connected task
+
+1. Install the project on the Windows computer. Start the local worker. Keep the computer online and the desktop app open.
+2. In [your Dot profile](https://help.openai.com/en/articles/20001530-getting-started-with-your-dot), check **Computers**. Only the owner can grant access. Codex access does not establish Dot access.
+3. Ask Dot to create a local Codex task in this checkout and use the [job-bot skill](../.agents/skills/job-bot/SKILL.md). The repository contains the skill under `.agents/skills`. Start a fresh local task after installing or updating it.
+4. Start with a read-only check. Ask for worker health, whether work is paused and how many items are available. Compare the result with the dashboard. Avoid sharing personal data in the recap.
+
+Run the same check from the project root in PowerShell.
+
+```powershell
+.\jobbot.ps1 Tools
+.\.venv\Scripts\python.exe -m jobbot tool system_status
+.\.venv\Scripts\python.exe -m jobbot tool get_work
+```
+
+The CLI accepts tool input as a JSON object over standard input. Pass `--stdin` after the tool name. Use the returned tool schemas to validate field names. The dashboard and CLI share the same transactions. Browser work needs an application claim and an explicit handoff.
+
+## Verified boundary
+
+Codex on Windows discovered the repository skill through [skills/list](https://learn.chatgpt.com/docs/app-server). An isolated CLI test fetched, claimed and completed a synthetic investigation across processes. The worker and mail checkpoint do not depend on Dot availability.
+
+A specific Dot connection, employer logins and access after power loss require checks on the installed computer. A local CLI test cannot establish a cloud browser connection. Leave a task queued when the computer or browser is unavailable. Never forward the local server to the internet.
