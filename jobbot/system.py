@@ -1,0 +1,45 @@
+from .commands import tool
+from .db import event, now, one, require, rows, save_setting, setting, verify
+
+
+@tool()
+def system_status(store):
+    with store.tx(write=False) as db:
+        heartbeat = setting(db, "worker", {})
+        return {
+            "worker": "online" if heartbeat.get("at", 0) > now() - 30 else "offline",
+            "heartbeat": heartbeat.get("at"),
+            "paused": setting(db, "paused", False),
+            "restored": setting(db, "restored", False),
+            "schema": one(db, "PRAGMA user_version")[0],
+            "permissions": setting(db, "permissions", {}),
+            "connections": {
+                k: (store.root / f"{k}.dpapi").is_file() for k in ("gmail-read", "gmail-send", "openai")
+            },
+        }
+
+
+@tool(owner=True)
+def set_pause(store, paused: bool):
+    with store.tx() as db:
+        require(paused or not setting(db, "restored"), "Review restored data before you resume.")
+        save_setting(db, "paused", paused)
+        event(db, "paused" if paused else "resumed")
+    return system_status(store)
+
+
+@tool(owner=True)
+def recent_activity(store):
+    with store.tx(write=False) as db:
+        return rows(db, "SELECT id,at,kind,subject FROM events ORDER BY id DESC LIMIT 30")
+
+
+@tool(owner=True)
+def create_backup(store):
+    return {"name": store.backup().name}
+
+
+def check_database(store):
+    with store.tx(write=False) as db:
+        verify(db)
+    return {"integrity": "ok", **system_status(store)}

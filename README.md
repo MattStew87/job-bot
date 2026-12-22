@@ -1,8 +1,29 @@
 # Job Bot
 
-Job Bot is a proposed workflow for finding jobs, applying, and tracking replies. Dot coordinates the work. Local scripts handle repeatable steps and keep the record of what happened.
+Job Bot runs on your Windows computer. It stores your search, application and networking history in a private SQLite database. A connected Dot task can use local tools while the worker runs independently.
 
-**Status** — Design only. This repository contains playbooks and diagrams. There is no runnable worker or dashboard yet.
+## Start on Windows
+
+Use Python 3.12, Node 22.12 or later, PowerShell and Chrome. Open PowerShell in the checkout.
+
+```powershell
+.\jobbot.ps1 Install
+.\jobbot.ps1 Start
+.\jobbot.ps1 Open
+```
+
+**Open** launches a single-use local sign-in link. The dashboard binds to `127.0.0.1:8787`. Keep it on loopback. Production applications, sending and schedules start disabled.
+
+Use `-Python` with the path to Python 3.12 on first install if the launcher is unavailable. Use `-DataDir` with the same private directory on each command to override `%LOCALAPPDATA%\JobBot`.
+
+| Command after `.\jobbot.ps1` | Purpose |
+| --- | --- |
+| `Health`, `Stop` | Check integrity and worker heartbeat or shut down gracefully. |
+| `Dev` | Rebuild the dashboard on edits. Run the server in a second terminal. |
+| `Verify` | Check formatting, build, run isolated tests and scan the Git index. |
+| `Backup` | Save a consistent SQLite snapshot including documents. Keep the snapshot private. |
+| `Restore -Snapshot <file> -Destination <new-directory>` | Keep the original store. Open the restored copy paused with permissions cleared. |
+| `Tools` | List validated JSON tools available to a connected task. |
 
 [Read the implementation plan](IMPLEMENTATION_PLAN.md) for the Windows setup, workflow design, milestones, and acceptance criteria.
 
@@ -14,7 +35,7 @@ Job Bot is a proposed workflow for finding jobs, applying, and tracking replies.
 | [Networking](workflows/networking/) | A request to find suitable people | Review each recipient and message before sending |
 | [Inbox](workflows/inbox/) | New mail or a scheduled catch-up | Review ambiguous matches when needed |
 
-The proposed dashboard shows progress, unanswered questions, outreach drafts, and application history including interviews, rejections, and offers. A single job waiting for help leaves the rest of the batch free to continue.
+Track implementation and external checks in the [progress record](docs/progress.md).
 
 ## How the playbooks work
 
@@ -27,7 +48,7 @@ Each playbook defines a trigger, the steps, a recovery path, and the evidence re
 
 ## Public repository
 
-Use synthetic examples. Keep profiles, résumés, answers, contact lists, mail, browser sessions, credentials, logs, and databases outside the checkout. Review the staged diff and scan for secrets before pushing. The initial ignore rules allow only these documentation paths by default.
+Use synthetic examples. Keep profiles, résumés, answers, contact lists, mail, browser sessions, credentials, logs, and databases outside the checkout. Review the staged diff and run `.\.venv\Scripts\python -m tools.privacy` before committing. Repeat with `--revision HEAD` before pushing. Review the content even when the scan passes.
 
 ## Development reference
 

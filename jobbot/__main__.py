@@ -1,0 +1,101 @@
+import argparse
+import json
+import logging
+import sqlite3
+import sys
+import webbrowser
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+import uvicorn
+
+from .api import app_for, launch_key
+from .commands import dispatch, schemas
+from .db import ROOT, Problem, Store, require, save_setting, setting
+from .system import check_database
+from .worker import Worker
+
+
+def serve(store, port):
+    require((ROOT / "dist" / "index.html").is_file(), "Build the dashboard with npm run build first.")
+    logging.basicConfig(
+        handlers=[RotatingFileHandler(store.root / "worker.log", maxBytes=1_000_000, backupCount=3)],
+        format="%(asctime)s %(levelname)s %(message)s",
+        level=logging.WARNING,
+    )
+    worker = Worker(store)
+    server = uvicorn.Server(
+        uvicorn.Config(
+            app_for(store, port, worker),
+            host="127.0.0.1",
+            port=port,
+            proxy_headers=False,
+            server_header=False,
+            access_log=False,
+            log_level="warning",
+        )
+    )
+    worker.on_exit = lambda: setattr(server, "should_exit", True)
+    server.run()
+
+
+def parser():
+    cli = argparse.ArgumentParser(prog="jobbot")
+    cli.add_argument("--home", type=Path, help="Private data directory outside the checkout")
+    cli.add_argument("--port", type=int, default=8787)
+    sub = cli.add_subparsers(dest="command", required=True)
+    for name in ["init", "serve", "open", "stop", "health", "backup", "tools"]:
+        sub.add_parser(name)
+    restore = sub.add_parser("restore")
+    restore.add_argument("snapshot", type=Path)
+    restore.add_argument("destination", type=Path)
+    call = sub.add_parser("tool")
+    call.add_argument("name")
+    call.add_argument("--stdin", action="store_true", help="Read a JSON object from stdin")
+    return cli
+
+
+def run(args):
+    if args.command == "tools":
+        return schemas()
+    if args.command == "restore":
+        return check_database(Store.restore(args.snapshot, args.destination))
+    store = Store(args.home)
+    match args.command:
+        case "init" | "health":
+            return check_database(store)
+        case "serve":
+            serve(store, args.port)
+        case "stop":
+            with store.tx() as db:
+                worker = setting(db, "worker", {}).get("id")
+                if worker:
+                    save_setting(db, "shutdown", worker)
+            return {"requested": bool(worker)}
+        case "open":
+            status = check_database(store)
+            require(status["worker"] == "online", "Start the local worker first.")
+            url = f"http://127.0.0.1:{args.port}/#login={launch_key(store)}"
+            require(webbrowser.open(url), "Could not open the default browser.")
+        case "backup":
+            return {"snapshot": str(store.backup())}
+        case "tool":
+            payload = json.load(sys.stdin) if args.stdin else {}
+            return dispatch(store, args.name, payload)
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    try:
+        result = run(parser().parse_args())
+        if result is not None:
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+    except (Problem, OSError, ValueError, sqlite3.Error) as exc:
+        reason = str(exc) if isinstance(exc, Problem) else type(exc).__name__
+        print(json.dumps({"error": reason}), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

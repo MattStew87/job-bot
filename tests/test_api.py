@@ -1,0 +1,38 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from jobbot.api import app_for, launch_key
+from jobbot.commands import dispatch, schemas
+from jobbot.db import Problem
+
+ORIGIN = "http://127.0.0.1:8787"
+HEADERS = {"origin": ORIGIN, "x-job-bot": "dashboard"}
+
+
+def test_dashboard_rejects_cross_site_and_untrusted_hosts(store):
+    with TestClient(app_for(store, 8787), base_url=ORIGIN) as c:
+        token = launch_key(store)
+        assert c.post("/api/system_status", json={}, headers=HEADERS).status_code == 401
+        assert c.post("/api/login", json={"token": token}).status_code == 403
+        assert c.get("/", headers={"Host": "example.org"}).status_code == 400
+        c.headers.update(HEADERS)
+        assert c.post("/api/login", json={"token": token}).is_success
+        assert c.post("/api/login", json={"token": token}).status_code == 409
+        assert (
+            c.post(
+                "/api/set_pause", json={"paused": True}, headers={"origin": "https://example.com"}
+            ).status_code
+            == 403
+        )
+        assert c.post("/api/set_pause", json={"paused": "false"}).status_code == 409
+        assert not c.post("/api/system_status", json={}).json()["paused"]
+        assert c.post("/api/set_pause", json={"paused": True}).json()["paused"]
+        assert c.post("/api/logout", json={}).is_success
+        assert c.post("/api/system_status", json={}).status_code == 401
+
+
+def test_skill_cannot_impersonate_owner(store):
+    assert "system_status" in schemas() and "set_pause" not in schemas()
+    for name, args in [("set_pause", {"paused": False}), ("system_status", {"owner": True})]:
+        with pytest.raises(Problem):
+            dispatch(store, name, args)

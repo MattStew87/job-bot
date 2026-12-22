@@ -3,7 +3,7 @@
 The [assignment](../IMPLEMENTATION_PLAN.md) defines the acceptance criteria. Check a phase after its isolated verification passes. Record external account checks separately.
 
 - [x] 0. Inspect both repositories, Windows and supported integrations. Record the [design](architecture.md) and [migration inventory](migration.md).
-- [ ] 1. Private storage, installation, backups, publication checks and local dashboard.
+- [x] 1. Private storage, installation, backups, publication checks and local dashboard.
 - [ ] 2. Resumable work, concurrent claims and the local Dot interface.
 - [ ] 3. Evidence, scoped answers, application routing and receipts.
 - [ ] 4. Discovery, qualification, usage and separate employer review.
