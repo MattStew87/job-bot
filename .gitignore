@@ -2,6 +2,7 @@
 *
 !/.gitignore
 !/README.md
+!/IMPLEMENTATION_PLAN.md
 !/workflows/
 !/workflows/*/
 !/workflows/*/README.md

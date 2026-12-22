@@ -4,6 +4,8 @@ Job Bot is a proposed workflow for finding jobs, applying, and tracking replies.
 
 **Status** — Design only. This repository contains playbooks and diagrams. There is no runnable worker or dashboard yet.
 
+[Read the implementation plan](IMPLEMENTATION_PLAN.md) for the Windows setup, workflow design, milestones, and acceptance criteria.
+
 ## Follow a workflow
 
 | Playbook | What starts it | When you step in |
