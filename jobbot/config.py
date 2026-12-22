@@ -80,6 +80,9 @@ def authorized(db):
 
 
 def revoke_applications(db):
+    db.execute(
+        "UPDATE questions SET suggestion=NULL,evidence=NULL WHERE answer_id IS NULL AND suggestion IS NOT NULL"
+    )
     permissions = setting(db, "permissions", {})
     for name in ("applications", "policy"):
         permissions.pop(name, None)

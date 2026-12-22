@@ -311,3 +311,216 @@ def test_salary_parses_currency_code_and_shared_thousands_units():
         grade(posting("Pay range: USD 100 to 140k per year."), {}, {"min_salary": 120_000})["decision"]
         == "eligible"
     )
+
+
+@pytest.mark.parametrize(
+    "description,profile,expected",
+    [
+        ("Minimum qualifications: 18 months with Redis.", {"tool_years": {"Redis": 2}}, "eligible"),
+        ("At least two full years with PySpark required.", {"skills": ["PySpark"]}, "clarify"),
+        ("Three years in production with Docker required.", {"tool_years": {"Docker": 2}}, "unsuitable"),
+        ("Two years in production with Docker required.", {"tool_years": {"Docker": 2}}, "clarify"),
+        ("Two years with Docker required.", {"professional_tool_years": {"Docker": 2}}, "eligible"),
+        ("Must know Git or Linux.", {"tool_years": {"Git": 0, "Linux": 0}}, "unsuitable"),
+        ("Must know Git or Linux.", {"tool_years": {"Git": 0, "Linux": None}}, "clarify"),
+        ("Required skills: Go. Azure would be useful.", {"skills": ["Go"]}, "eligible"),
+        ("We require Kubernetes.", {"tool_years": {"Kubernetes": 0}}, "unsuitable"),
+        ("Three years of experience with Scala required.", {"years_professional": 6}, "clarify"),
+        ("Must have three years using cassandra.", {"years_professional": 6}, "clarify"),
+        ("Must have experience using Elm.", {"years_professional": 6}, "clarify"),
+    ],
+)
+def test_tenure_and_skill_evidence(description, profile, expected):
+    assert grade(posting(description), profile, {})["decision"] == expected
+
+
+def test_tool_duration_cannot_replace_equal_professional_minimum():
+    job = posting("Two years working with Linux required.", required_years=2)
+    profile = {"tool_years": {"Linux": 4}, "years_professional": 1}
+    assert grade(job, profile, {})["decision"] == "unsuitable"
+
+
+def test_required_tool_without_a_minimum_needs_posting_details():
+    job = posting("Develop reports.", required_tool_years={"Power BI": None})
+    assert grade(job, {"tool_years": {"Power BI": 2}}, {})["decision"] == "insufficient"
+
+
+@pytest.mark.parametrize(
+    "description,profile,expected",
+    [
+        (
+            "Build data products. Proficiency in an approved analytics platform is mandatory.",
+            {"skills": ["SQL"]},
+            "insufficient",
+        ),
+        ("Maintain services. Must hold a current nursing license.", {}, "clarify"),
+        ("Build services. Bachelor's degree required.", {}, "clarify"),
+        ("Build services. Bachelor's degree preferred.", {}, "eligible"),
+        ("Required skills: Elixir and SQL.", {"skills": ["SQL"]}, "clarify"),
+        ("Required skills: SQL and either Ruby or Java.", {"skills": ["SQL"]}, "clarify"),
+        ("Required skills: SQL and either Ruby or Java.", {"skills": ["SQL", "Java"]}, "eligible"),
+        (
+            "Require 2 years with SQL and either Ruby or Java.",
+            {"tool_years": {"SQL": 2, "Java": 2}},
+            "eligible",
+        ),
+        ("Require 2 years with SQL and either Ruby or Java.", {"tool_years": {"SQL": 2}}, "clarify"),
+        ("2 years with SQL or 3 years with Go required.", {"tool_years": {"Go": 3}}, "eligible"),
+        (
+            "2 years with SQL or 3 years with Go required.",
+            {"tool_years": {"Go": 1, "SQL": 1}},
+            "unsuitable",
+        ),
+        ("Experience with either Go or Java is required.", {"skills": ["Go"]}, "eligible"),
+        ("Must know SQL and Python or equivalent.", {"skills": ["SQL"]}, "clarify"),
+    ],
+)
+def test_required_evidence_and_alternatives(description, profile, expected):
+    assert grade(posting(description), profile, {})["decision"] == expected
+
+
+@pytest.mark.parametrize(
+    "description,profile,expected",
+    [
+        ("Work remotely in selected countries.", {"country": "US"}, "insufficient"),
+        ("Work remotely in countries where we are registered.", {"country": "US"}, "insufficient"),
+        ("Must reside in the United States.", {"country": "CA"}, "unsuitable"),
+        ("Must reside in Canada.", {"country": "CA"}, "eligible"),
+        ("Must reside in California.", {"state": "CA"}, "eligible"),
+        ("Must live in Austin, TX.", {"state": "TX"}, "clarify"),
+        ("Must live in Austin, TX.", {"location": "Dallas, TX"}, "unsuitable"),
+        ("Must live in Austin, TX.", {"location": "Austin, TX"}, "eligible"),
+        ("Must reside in Texas.", {}, "clarify"),
+    ],
+)
+def test_remote_scope_uses_actual_residence(description, profile, expected):
+    job = posting("Build services. " + description, arrangement="remote")
+    assert grade(job, profile, {})["decision"] == expected
+
+
+def test_desired_city_does_not_establish_remote_residence():
+    job = posting("Must be based in Boise, ID.", arrangement="remote")
+    assert grade(job, {"state": "ID"}, {"locations": ["Boise, ID"]})["decision"] == "clarify"
+
+
+@pytest.mark.parametrize(
+    "description,profile,expected",
+    [
+        ("Only candidates already authorized for employment in the US may apply.", {}, "clarify"),
+        (
+            "Applicants must currently be authorized to work in Canada.",
+            {"authorized": False},
+            "unsuitable",
+        ),
+        ("Must work without present or future sponsorship.", {"authorized": True}, "clarify"),
+        (
+            "You may not require visa sponsorship now or in the future.",
+            {"needs_sponsorship": True},
+            "unsuitable",
+        ),
+        (
+            "We are not able to provide immigration sponsorship.",
+            {"needs_sponsorship": True},
+            "unsuitable",
+        ),
+        ("We do not offer visa sponsorship.", {"authorized": True}, "clarify"),
+        ("Visa sponsorship will not be provided.", {"authorized": True}, "clarify"),
+        ("We can sponsor work visas.", {"needs_sponsorship": True}, "eligible"),
+    ],
+)
+def test_current_authorization_and_denied_sponsorship(description, profile, expected):
+    assert grade(posting("Build services. " + description), profile, {})["decision"] == expected
+
+
+@pytest.mark.parametrize(
+    "description,profile,expected",
+    [
+        ("Must have current Secret clearance.", {"clearance": "eligible to obtain Secret"}, "clarify"),
+        ("Must have current Secret clearance.", {"clearance": "Secret pending"}, "clarify"),
+        ("Must be able to obtain a security clearance.", {"can_obtain_clearance": True}, "insufficient"),
+        (
+            "Must hold an active Secret clearance and be able to obtain and maintain Top Secret clearance.",
+            {"clearance": "none", "can_obtain_clearance": True},
+            "unsuitable",
+        ),
+        (
+            "Must hold an active Secret clearance and be able to obtain Top Secret clearance.",
+            {"clearance": "Secret", "can_obtain_clearance": True},
+            "eligible",
+        ),
+        (
+            "Must hold an active Secret clearance and be able to obtain Top Secret clearance.",
+            {"clearance": "Secret"},
+            "clarify",
+        ),
+        (
+            "Must have an active Secret clearance or be eligible to obtain one.",
+            {"clearance": "none", "can_obtain_clearance": True},
+            "eligible",
+        ),
+        ("We do not currently offer sponsorship.", {"authorized": True}, "clarify"),
+    ],
+)
+def test_clearance_evidence_and_authorization_wording(description, profile, expected):
+    assert grade(posting(description), profile, {})["decision"] == expected
+
+
+def test_negative_clearance_flag_conflicts_with_active_requirement():
+    job = posting("An active Secret clearance is required.", clearance_required=False)
+    assert grade(job, {"clearance": "Secret"}, {})["decision"] == "clarify"
+
+
+@pytest.mark.parametrize(
+    "description,expected",
+    [
+        ("Must have three years of Scala.", "clarify"),
+        ("Must have 3 years of machine learning experience.", "clarify"),
+        ("Must have 3 years of professional software development experience.", "eligible"),
+        ("Must have three years of experience in data science.", "clarify"),
+        ("Must have three years of experience with one of our approved tools.", "insufficient"),
+        ("Requires at least one of Java, Ruby, Python.", "eligible"),
+        ("Must know Haskell.", "clarify"),
+        ("We have 15 years of experience growing our business. Build user interfaces.", "eligible"),
+        ("Bachelor's degree or 3 years of professional experience required.", "eligible"),
+        ("3 years of professional experience or a bachelor's degree required.", "eligible"),
+        ("Bachelor's degree and 3 years of professional experience required.", "clarify"),
+    ],
+)
+def test_general_years_only_prove_unscoped_requirements(description, expected):
+    profile = {"years_professional": 5, "skills": ["Python"]}
+    assert grade(posting(description), profile, {})["decision"] == expected
+
+
+@pytest.mark.parametrize(
+    "description,expected",
+    [
+        ("Python is required, Redis preferred.", "eligible"),
+        ("Python is preferred, Redis required.", "clarify"),
+        ("Required: Python, SQL, and Elixir.", "clarify"),
+        ("Elixir required.", "clarify"),
+        ("We require proficiency in elixir.", "clarify"),
+        ("Required skills: to be determined.", "insufficient"),
+        ("Candidates must be authorized to work without employer sponsorship.", "clarify"),
+        ("Must reside in Atlanta, GA or Raleigh, NC.", "eligible"),
+        ("Must reside in Atlanta, GA or Miami, FL.", "unsuitable"),
+        ("Must have 2 years of professional experience and knowledge of Python.", "eligible"),
+    ],
+)
+def test_separate_requirements_and_preferred_terms(description, expected):
+    profile = {
+        "years_professional": 4,
+        "skills": ["Python", "SQL"],
+        "authorized": True,
+        "location": "Raleigh, NC",
+    }
+    assert grade(posting("Build data products. " + description), profile, {})["decision"] == expected
+
+
+def test_skill_marker_does_not_erase_an_earlier_requirement():
+    job = posting("We require SQL and knowledge of Docker.")
+    assert grade(job, {"skills": ["Docker"]}, {})["decision"] == "clarify"
+
+
+def test_unknown_required_skill_does_not_inherit_general_coding_tenure():
+    job = posting("Three years of experience in data engineering required.")
+    assert grade(job, {"years_coding": 5}, {})["decision"] == "clarify"

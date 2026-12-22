@@ -195,6 +195,9 @@ def revise(db, topic, scope, prompt, value, origin):
         return previous["id"]
     if previous:
         db.execute("UPDATE knowledge SET active=0 WHERE id=?", (previous["id"],))
+        db.execute(
+            "UPDATE questions SET suggestion=NULL,evidence=NULL WHERE answer_id IS NULL AND suggestion IS NOT NULL"
+        )
     fact_id = key()
     db.execute(
         """INSERT INTO knowledge(id,topic,scope,revision,prompt,answer,origin,created)

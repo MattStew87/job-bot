@@ -1,0 +1,1486 @@
+{
+  "profile": {
+    "years_professional": 4,
+    "years_coding": 7,
+    "skills": [
+      "Python",
+      "SQL",
+      "PostgreSQL",
+      "Git",
+      "dbt",
+      "AWS",
+      "pandas",
+      "Docker",
+      "FastAPI",
+      "Airflow",
+      "Terraform",
+      "TypeScript",
+      "Linux"
+    ],
+    "tool_years": {
+      "Python": 4,
+      "SQL": 4,
+      "PostgreSQL": 4,
+      "Git": 4,
+      "dbt": 2,
+      "AWS": 2,
+      "pandas": 2,
+      "Docker": 2,
+      "FastAPI": 2,
+      "Airflow": 1,
+      "Terraform": 1,
+      "TypeScript": 1,
+      "Linux": 4
+    },
+    "authorized": true,
+    "needs_sponsorship": false,
+    "clearance": "none",
+    "can_obtain_clearance": true,
+    "state": "NC",
+    "country": "US"
+  },
+  "preferences": {
+    "roles": [
+      "Data Engineer",
+      "Analytics Engineer",
+      "Backend Engineer",
+      "Software Engineer"
+    ],
+    "arrangements": [
+      "remote",
+      "hybrid"
+    ],
+    "locations": [
+      "Raleigh, NC",
+      "Durham, NC"
+    ],
+    "min_salary": 115000,
+    "max_required_years": 5,
+    "excluded_companies": [
+      "Copper Quay Partners"
+    ]
+  },
+  "cases": [
+    {
+      "id": "alder-paper-services",
+      "job": {
+        "company": "Alder Paper Services",
+        "title": "Software Engineer",
+        "url": "https://alder-paper-services.example/careers/software-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Applicants need at least one year of TypeScript and at least two years with Docker. Ship administration tooling for regional printers."
+      },
+      "expected": "eligible",
+      "why": "The profile meets the one-year TypeScript and two-year Docker requirements exactly."
+    },
+    {
+      "id": "amber-field-research",
+      "job": {
+        "company": "Amber Field Research",
+        "title": "Data Engineer",
+        "url": "https://amber-field-research.example/careers/data-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "The role requires eligibility to obtain a US Secret clearance after hire. An active clearance is not required to apply. Maintain controlled lab telemetry pipelines."
+      },
+      "expected": "eligible",
+      "why": "The applicant can obtain clearance, which is the stated requirement."
+    },
+    {
+      "id": "aspen-kettle-networks",
+      "job": {
+        "company": "Aspen Kettle Networks",
+        "title": "Software Engineer",
+        "url": "https://aspen-kettle-networks.example/careers/software-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Requirements: production Python and Linux. Experience administering Kubernetes or Envoy would be useful."
+      },
+      "expected": "eligible",
+      "why": "The profile has Python and Linux. The networking tools are optional."
+    },
+    {
+      "id": "aster-coal-data",
+      "job": {
+        "company": "Aster Coal Data",
+        "title": "Analytics Engineer",
+        "url": "https://aster-coal-data.example/careers/analytics-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Applicants must know either BigQuery or Snowflake from production analytics work. Build cost dashboards for delivery teams."
+      },
+      "expected": "unsuitable",
+      "why": "The case profile explicitly records zero experience with both acceptable options.",
+      "profile": {
+        "tool_years": {
+          "BigQuery": 0,
+          "Snowflake": 0
+        }
+      }
+    },
+    {
+      "id": "beryl-lock-systems",
+      "job": {
+        "company": "Beryl Lock Systems",
+        "title": "Backend Engineer",
+        "url": "https://beryl-lock-systems.example/careers/backend-engineer",
+        "location": "Raleigh, NC",
+        "arrangement": "onsite",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Work from our Raleigh office five days per week. Maintain connection services for building controls."
+      },
+      "expected": "unsuitable",
+      "why": "Raleigh is allowed, but the case preferences allow only remote or hybrid work."
+    },
+    {
+      "id": "blue-reed-sensors",
+      "job": {
+        "company": "Blue Reed Sensors",
+        "title": "Backend Engineer",
+        "url": "https://blue-reed-sensors.example/careers/backend-engineer",
+        "location": "Remote — United States except NC and NY",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Employees may work remotely from any US state except North Carolina and New York. Build ingestion endpoints for building sensors."
+      },
+      "expected": "unsuitable",
+      "why": "The posting explicitly excludes the applicant's state."
+    },
+    {
+      "id": "bracken-harbor-labs",
+      "job": {
+        "company": "Bracken Harbor Labs",
+        "title": "Data Engineer",
+        "url": "https://bracken-harbor-labs.example/careers/data-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Required experience: 1+ year with Airflow and 3+ years using SQL. Improve reliability of scheduled billing pipelines."
+      },
+      "expected": "eligible",
+      "why": "The profile meets both tool-specific minimums."
+    },
+    {
+      "id": "bramble-compass",
+      "job": {
+        "company": "Bramble Compass",
+        "title": "Analytics Engineer",
+        "url": "https://bramble-compass.example/careers/analytics-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "We prefer current experience with five specific dashboard vendors, but proficiency in SQL is the only software qualification required. Maintain metrics for seasonal field teams."
+      },
+      "expected": "eligible",
+      "why": "The applicant has the sole required qualification, SQL."
+    },
+    {
+      "id": "cairn-paper-supply",
+      "job": {
+        "company": "Cairn Paper Supply",
+        "title": "Analytics Engineer",
+        "url": "https://cairn-paper-supply.example/careers/analytics-engineer",
+        "location": "Remote, contiguous United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Open to applicants working from any of the contiguous 48 United States. Maintain inventory and cost models."
+      },
+      "expected": "eligible",
+      "why": "North Carolina is within the advertised hiring area."
+    },
+    {
+      "id": "cedar-loom-energy",
+      "job": {
+        "company": "Cedar Loom Energy",
+        "title": "Data Engineer",
+        "url": "https://cedar-loom-energy.example/careers/data-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 100000,
+        "salary_max": 115000,
+        "description": "Annual base pay of $100,000 to $115,000. Build reporting pipelines for community energy providers."
+      },
+      "expected": "eligible",
+      "why": "The published base range reaches the salary floor exactly."
+    },
+    {
+      "id": "cinnabar-gauze-analytics",
+      "job": {
+        "company": "Cinnabar Gauze Analytics",
+        "title": "Analytics Engineer",
+        "url": "https://cinnabar-gauze-analytics.example/careers/analytics-engineer",
+        "location": "Remote",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "The role is fully remote in approved states. We will confirm the full state list during the hiring process. Own weekly customer metrics."
+      },
+      "expected": "insufficient",
+      "why": "The posting withholds the approved-state list needed to check North Carolina eligibility."
+    },
+    {
+      "id": "clear-kestrel-software",
+      "job": {
+        "company": "Clear Kestrel Software",
+        "title": "Software Engineer",
+        "url": "https://clear-kestrel-software.example/careers/software-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 105000,
+        "salary_max": 122000,
+        "description": "Annual base salary is $105,000–$122,000. Develop internal API integrations for service teams."
+      },
+      "expected": "eligible",
+      "why": "The upper end of the base salary range clears the $115,000 floor."
+    },
+    {
+      "id": "cloud-rush-survey",
+      "job": {
+        "company": "Cloud Rush Survey",
+        "title": "Data Engineer",
+        "url": "https://cloud-rush-survey.example/careers/data-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "The successful applicant must be able to obtain a Secret clearance. Build reliable batch jobs for site survey data."
+      },
+      "expected": "clarify",
+      "why": "The posting gives the requirement, and the profile leaves clearance eligibility unanswered.",
+      "profile": {
+        "can_obtain_clearance": null
+      }
+    },
+    {
+      "id": "clover-crane-support",
+      "job": {
+        "company": "Clover Crane Support",
+        "title": "Data Engineer",
+        "url": "https://clover-crane-support.example/careers/data-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "required_years": 3,
+        "description": "Maintain inbound pipeline jobs and respond to delayed partner feeds."
+      },
+      "expected": "clarify",
+      "why": "The posting gives a professional minimum, but the profile leaves professional tenure unknown.",
+      "profile": {
+        "years_professional": null
+      }
+    },
+    {
+      "id": "cobalt-orchard-payments",
+      "job": {
+        "company": "Cobalt Orchard Payments",
+        "title": "Backend Engineer",
+        "url": "https://cobalt-orchard-payments.example/careers/backend-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "US work authorization is required. Employer will sponsor or transfer a visa for this position. Support the reconciliation API."
+      },
+      "expected": "eligible",
+      "why": "The applicant is authorized and this employer explicitly provides the needed sponsorship.",
+      "profile": {
+        "needs_sponsorship": true
+      }
+    },
+    {
+      "id": "copper-quay-partners",
+      "job": {
+        "company": "Copper Quay Partners",
+        "title": "Data Engineer",
+        "url": "https://copper-quay-partners.example/careers/data-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Develop financial event streams in Python and SQL."
+      },
+      "expected": "unsuitable",
+      "why": "The employer is explicitly excluded by the preferences."
+    },
+    {
+      "id": "copperleaf-freight",
+      "job": {
+        "company": "Copperleaf Freight",
+        "title": "Data Engineer",
+        "url": "https://copperleaf-freight.example/careers/data-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": null,
+        "salary_max": null,
+        "description": "Build operational pipelines for carrier performance and shipment visibility. We offer company-paid insurance and a retirement match."
+      },
+      "expected": "insufficient",
+      "why": "The posting omits annual base pay, which is needed to check the salary floor."
+    },
+    {
+      "id": "cottonwood-frame-data",
+      "job": {
+        "company": "Cottonwood Frame Data",
+        "title": "Data Engineer",
+        "url": "https://cottonwood-frame-data.example/careers/data-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": null,
+        "salary_max": null,
+        "description": "Base compensation is determined by the hiring region. Help publish reliable data exports for field operators."
+      },
+      "expected": "insufficient",
+      "why": "The location is open to the applicant, but the posting supplies no base for that region."
+    },
+    {
+      "id": "cypress-fable-tools",
+      "job": {
+        "company": "Cypress Fable Tools",
+        "title": "Technical Recruiter",
+        "url": "https://cypress-fable-tools.example/careers/technical-recruiter",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Hire software engineers and data engineers for our integrations group. We welcome Python or SQL familiarity."
+      },
+      "expected": "unsuitable",
+      "why": "A recruiting role does not enter scope merely because it hires engineers."
+    },
+    {
+      "id": "dovebank-pharmacy",
+      "job": {
+        "company": "Dovebank Pharmacy",
+        "title": "Program Manager",
+        "url": "https://dovebank-pharmacy.example/careers/program-manager",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Coordinate the data engineering team's planning cycle and vendor reviews. This role is responsible for delivery schedules and program communications."
+      },
+      "expected": "unsuitable",
+      "why": "Program management falls outside the chosen role families."
+    },
+    {
+      "id": "evening-moss-software",
+      "job": {
+        "company": "Evening Moss Software",
+        "title": "Software Engineer",
+        "url": "https://evening-moss-software.example/careers/software-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Required: production experience with Python and C++. Develop a hardware diagnostics control service."
+      },
+      "expected": "unsuitable",
+      "why": "The profile has Python and explicitly lacks the other required language.",
+      "profile": {
+        "tool_years": {
+          "Python": 4,
+          "C++": 0
+        }
+      }
+    },
+    {
+      "id": "fair-nettle-reporting",
+      "job": {
+        "company": "Fair Nettle Reporting",
+        "title": "Analytics Engineer",
+        "url": "https://fair-nettle-reporting.example/careers/analytics-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Required: two years in dbt. Own dimensional models for subscription accounts."
+      },
+      "expected": "clarify",
+      "why": "The profile lists dbt but does not document its duration.",
+      "profile": {
+        "tool_years": {
+          "SQL": 4,
+          "dbt": null
+        }
+      }
+    },
+    {
+      "id": "fallow-bell-instruments",
+      "job": {
+        "company": "Fallow Bell Instruments",
+        "title": "Data Engineer",
+        "url": "https://fallow-bell-instruments.example/careers/data-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": null,
+        "salary_max": null,
+        "description": "Base salary is capped at $110,000 per year. A company-wide profit sharing plan is additional. Propose and operate a telemetry warehouse."
+      },
+      "expected": "unsuitable",
+      "why": "The prose states a base salary cap below the required floor."
+    },
+    {
+      "id": "fernbank-metrics",
+      "job": {
+        "company": "Fernbank Metrics",
+        "title": "Analytics Engineer",
+        "url": "https://fernbank-metrics.example/careers/analytics-engineer",
+        "location": "United States",
+        "arrangement": "hybrid",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "This position meets at the local office every Tuesday. Support reporting and budget reviews."
+      },
+      "expected": "insufficient",
+      "why": "The posting gives the country without identifying the office city required for the hybrid schedule."
+    },
+    {
+      "id": "flax-summit-billing",
+      "job": {
+        "company": "Flax Summit Billing",
+        "title": "Backend Engineer",
+        "url": "https://flax-summit-billing.example/careers/backend-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Five years of paid software engineering work is a firm minimum. Personal coding projects and training are welcome and do not count toward the five years. Work on billing and invoice APIs."
+      },
+      "expected": "unsuitable",
+      "why": "The posting counts paid professional work, and the profile has four years."
+    },
+    {
+      "id": "foxglove-grain-market",
+      "job": {
+        "company": "Foxglove Grain Market",
+        "title": "Analytics Engineer",
+        "url": "https://foxglove-grain-market.example/careers/analytics-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 90000,
+        "salary_max": 110000,
+        "description": "Annual base $90,000 to $110,000. Build commodity and margin models."
+      },
+      "expected": "unsuitable",
+      "why": "The highest advertised base is below the $115,000 floor."
+    },
+    {
+      "id": "gable-siskin-health",
+      "job": {
+        "company": "Gable Siskin Health",
+        "title": "Software Engineer",
+        "url": "https://gable-siskin-health.example/careers/software-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 128000,
+        "salary_max": 146000,
+        "description": "The listed base is $128,000 to $146,000 per year. Build appointment workflow services."
+      },
+      "expected": "unsuitable",
+      "why": "The case salary floor is $150,000, above the entire published base range.",
+      "preferences": {
+        "min_salary": 150000
+      }
+    },
+    {
+      "id": "glass-teal-systems",
+      "job": {
+        "company": "Glass Teal Systems",
+        "title": "Software Engineer",
+        "url": "https://glass-teal-systems.example/careers/software-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "required_skills": [
+          "Terraform"
+        ],
+        "description": "Build service deployment tooling and release automation."
+      },
+      "expected": "clarify",
+      "why": "The profile leaves its skill inventory and tool tenure unknown, so it cannot establish Terraform proficiency.",
+      "profile": {
+        "skills": null,
+        "tool_years": null
+      }
+    },
+    {
+      "id": "gray-loon-networks",
+      "job": {
+        "company": "Gray Loon Networks",
+        "title": "Software Engineer",
+        "url": "https://gray-loon-networks.example/careers/software-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": null,
+        "salary_max": null,
+        "description": "We offer market-rate pay plus a discretionary annual bonus. Build status and scheduling services."
+      },
+      "expected": "insufficient",
+      "why": "Market-rate language supplies no figure for checking the hard base floor."
+    },
+    {
+      "id": "gray-osprey-market",
+      "job": {
+        "company": "Gray Osprey Market",
+        "title": "Data Engineer",
+        "url": "https://gray-osprey-market.example/careers/data-engineer",
+        "location": "Raleigh, NC",
+        "arrangement": "hybrid",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Meet in downtown Raleigh three days a week. Manage pipelines for an independent grocer network."
+      },
+      "expected": "eligible",
+      "why": "Both the hybrid arrangement and the Raleigh location are allowed."
+    },
+    {
+      "id": "green-ash-warehousing",
+      "job": {
+        "company": "Green Ash Warehousing",
+        "title": "Data Engineer",
+        "url": "https://green-ash-warehousing.example/careers/data-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "required_years": 5,
+        "description": "Build nightly fulfillment and returns pipelines for regional warehouses."
+      },
+      "expected": "unsuitable",
+      "why": "The five-year professional minimum exceeds the profile's four years."
+    },
+    {
+      "id": "hearth-gull-commerce",
+      "job": {
+        "company": "Hearth Gull Commerce",
+        "title": "Analytics Engineer",
+        "url": "https://hearth-gull-commerce.example/careers/analytics-engineer",
+        "location": "Charlotte, NC",
+        "arrangement": "hybrid",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "On-site Tuesdays and Thursdays in Charlotte are required. Work with merchants to measure annual renewals."
+      },
+      "expected": "unsuitable",
+      "why": "Charlotte is outside the permitted office locations."
+    },
+    {
+      "id": "heron-slip-controls",
+      "job": {
+        "company": "Heron Slip Controls",
+        "title": "Backend Engineer",
+        "url": "https://heron-slip-controls.example/careers/backend-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Applicants must hold an active Secret clearance on their first day. Own API performance for hardware fleet operators."
+      },
+      "expected": "eligible",
+      "why": "The case profile records an active Secret clearance.",
+      "profile": {
+        "clearance": "secret"
+      }
+    },
+    {
+      "id": "hickory-span-survey",
+      "job": {
+        "company": "Hickory Span Survey",
+        "title": "Data Engineer",
+        "url": "https://hickory-span-survey.example/careers/data-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "This opening requires an active Secret clearance at application. Develop processing pipelines for surveyed assets."
+      },
+      "expected": "unsuitable",
+      "why": "The applicant has no active clearance and the posting requires one at application."
+    },
+    {
+      "id": "hollow-elm-freight",
+      "job": {
+        "company": "Hollow Elm Freight",
+        "title": "Data Engineer",
+        "url": "https://hollow-elm-freight.example/careers/data-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "HQ is in Seattle. The data engineer can work remotely from anywhere in the United States. Build arrival and capacity forecasts."
+      },
+      "expected": "eligible",
+      "why": "The nationwide remote work policy covers the applicant's location."
+    },
+    {
+      "id": "iris-chalk-budgeting",
+      "job": {
+        "company": "Iris Chalk Budgeting",
+        "title": "Software Engineer",
+        "url": "https://iris-chalk-budgeting.example/careers/software-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "US work authorization is required. We cannot sponsor or transfer visas now or in the future. Maintain our budget reporting application."
+      },
+      "expected": "unsuitable",
+      "why": "The applicant requires sponsorship that the employer explicitly cannot provide.",
+      "profile": {
+        "needs_sponsorship": true
+      }
+    },
+    {
+      "id": "ivory-lantern-systems",
+      "job": {
+        "company": "Ivory Lantern Systems",
+        "title": "Backend Engineer",
+        "url": "https://ivory-lantern-systems.example/careers/backend-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Required: two years of hands-on FastAPI experience. You will own our reporting API and its background workers."
+      },
+      "expected": "eligible",
+      "why": "The profile documents two years of FastAPI, meeting the stated minimum."
+    },
+    {
+      "id": "junco-ridge-data",
+      "job": {
+        "company": "Junco Ridge Data",
+        "title": "Data Engineer",
+        "url": "https://junco-ridge-data.example/careers/data-engineer",
+        "location": "Remote",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "This role is fully remote within countries where we maintain a local payroll entity. The posting does not list those countries. Operate warehouse loading jobs."
+      },
+      "expected": "insufficient",
+      "why": "The posting omits the countries in which remote employees can be based."
+    },
+    {
+      "id": "juneberry-works",
+      "job": {
+        "company": "Juneberry Works",
+        "title": "Analytics Engineer",
+        "url": "https://juneberry-works.example/careers/analytics-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Must be proficient in SQL. Prior experience with BigQuery, Tableau, or six years in analytics is preferred."
+      },
+      "expected": "eligible",
+      "why": "SQL is the sole hard qualification. The other items are explicitly preferred."
+    },
+    {
+      "id": "juniper-lock-finance",
+      "job": {
+        "company": "Juniper Lock Finance",
+        "title": "Backend Engineer",
+        "url": "https://juniper-lock-finance.example/careers/backend-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "You must already be authorized to work in the United States. Develop a Python service for payment exceptions."
+      },
+      "expected": "unsuitable",
+      "why": "The case profile expressly says the applicant lacks the required authorization.",
+      "profile": {
+        "authorized": false,
+        "needs_sponsorship": true
+      }
+    },
+    {
+      "id": "larkwell-transit",
+      "job": {
+        "company": "Larkwell Transit",
+        "title": "Data Engineer",
+        "url": "https://larkwell-transit.example/careers/data-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "required_years": 3,
+        "required_skills": [
+          "Python",
+          "SQL"
+        ],
+        "description": "Build ingestion and change-data pipelines for regional transit operators."
+      },
+      "expected": "eligible",
+      "why": "Four professional years and both required skills meet the structured requirements."
+    },
+    {
+      "id": "little-sedge-health",
+      "job": {
+        "company": "Little Sedge Health",
+        "title": "Backend Engineer",
+        "url": "https://little-sedge-health.example/careers/backend-engineer",
+        "location": "Durham, NC",
+        "arrangement": "hybrid",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "required_skills": [
+          "PostgreSQL",
+          "Docker"
+        ],
+        "description": "Come to our Durham office on Wednesdays. Operate a service that schedules instrument maintenance."
+      },
+      "expected": "eligible",
+      "why": "The Durham hybrid schedule and both required technologies meet the profile and preferences."
+    },
+    {
+      "id": "lotus-apron-systems",
+      "job": {
+        "company": "Lotus Apron Systems",
+        "title": "Backend Engineer",
+        "url": "https://lotus-apron-systems.example/careers/backend-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 115000,
+        "salary_max": 115000,
+        "description": "This position pays a fixed annual base salary of $115,000. Maintain our vendor payments API."
+      },
+      "expected": "eligible",
+      "why": "The advertised fixed base meets the floor exactly."
+    },
+    {
+      "id": "maple-strait-systems",
+      "job": {
+        "company": "Maple Strait Systems",
+        "title": "Software Engineer",
+        "url": "https://maple-strait-systems.example/careers/software-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "An active Top Secret clearance is a firm requirement at application. Maintain internal API services for field teams."
+      },
+      "expected": "unsuitable",
+      "why": "The applicant has Secret clearance, below the expressly required Top Secret level.",
+      "profile": {
+        "clearance": "secret"
+      }
+    },
+    {
+      "id": "marsh-frond-studio",
+      "job": {
+        "company": "Marsh Frond Studio",
+        "title": "Backend Engineer",
+        "url": "https://marsh-frond-studio.example/careers/backend-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Required: at least two years building APIs with FastAPI. Help operators review and correct packaging events."
+      },
+      "expected": "clarify",
+      "why": "FastAPI is in the skill list, but the profile does not establish the required duration.",
+      "profile": {
+        "tool_years": {
+          "Python": 4,
+          "PostgreSQL": 4,
+          "FastAPI": null
+        }
+      }
+    },
+    {
+      "id": "mica-tern-logistics",
+      "job": {
+        "company": "Mica Tern Logistics",
+        "title": "Backend Engineer",
+        "url": "https://mica-tern-logistics.example/careers/backend-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "This team builds a carrier routing API. Candidates must have production experience with Python or Go."
+      },
+      "expected": "eligible",
+      "why": "Python satisfies one of the two expressly accepted languages."
+    },
+    {
+      "id": "mistwheel-finance",
+      "job": {
+        "company": "Mistwheel Finance",
+        "title": "Software Engineer",
+        "url": "https://mistwheel-finance.example/careers/software-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "required_years": 5,
+        "required_skills": [
+          "Python",
+          "Git"
+        ],
+        "description": "Build operational services for a lending platform."
+      },
+      "expected": "eligible",
+      "why": "Five professional years meet the job minimum and the preference ceiling.",
+      "profile": {
+        "years_professional": 5
+      }
+    },
+    {
+      "id": "moonreed-robotics",
+      "job": {
+        "company": "Moonreed Robotics",
+        "title": "Backend Engineer",
+        "url": "https://moonreed-robotics.example/careers/backend-engineer",
+        "location": "Raleigh, NC",
+        "arrangement": "onsite",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "The position is fully onsite in our Raleigh engineering office. Create inventory services for robot parts."
+      },
+      "expected": "eligible",
+      "why": "The case preferences allow onsite work and list Raleigh.",
+      "preferences": {
+        "arrangements": [
+          "onsite"
+        ]
+      }
+    },
+    {
+      "id": "morrow-tides-data",
+      "job": {
+        "company": "Morrow Tides Data",
+        "title": "Data Engineer",
+        "url": "https://morrow-tides-data.example/careers/data-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Requires eight or more years of coding, including personal projects or professional work. You will build batch-processing libraries for freight forecasts."
+      },
+      "expected": "unsuitable",
+      "why": "The profile records seven coding years against an eight-year minimum."
+    },
+    {
+      "id": "north-fen-instruments",
+      "job": {
+        "company": "North Fen Instruments",
+        "title": "Software Engineer",
+        "url": "https://north-fen-instruments.example/careers/software-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "The role requires at least three years of professional software development. Experience with Python is a plus. Build a service for calibrating production instruments."
+      },
+      "expected": "eligible",
+      "why": "Four years of professional experience meet the three-year requirement."
+    },
+    {
+      "id": "oak-spoke-logistics",
+      "job": {
+        "company": "Oak Spoke Logistics",
+        "title": "Data Engineer",
+        "url": "https://oak-spoke-logistics.example/careers/data-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Only applicants currently authorized for US employment may apply. The job is to maintain inventory and supplier ingestion."
+      },
+      "expected": "clarify",
+      "why": "The case profile leaves present US work authorization unanswered.",
+      "profile": {
+        "authorized": null
+      }
+    },
+    {
+      "id": "obsidian-reed-analytics",
+      "job": {
+        "company": "Obsidian Reed Analytics",
+        "title": "Analytics Engineer",
+        "url": "https://obsidian-reed-analytics.example/careers/analytics-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Must be eligible to obtain a US Secret clearance. The work involves operational metrics and monthly delivery reports."
+      },
+      "expected": "unsuitable",
+      "why": "The case profile says the applicant cannot obtain clearance.",
+      "profile": {
+        "can_obtain_clearance": false
+      }
+    },
+    {
+      "id": "opal-wren-cloud",
+      "job": {
+        "company": "Opal Wren Cloud",
+        "title": "Software Engineer",
+        "url": "https://opal-wren-cloud.example/careers/software-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "required_years": 6,
+        "description": "Maintain cloud configuration services and deployment automation for commerce tenants."
+      },
+      "expected": "unsuitable",
+      "why": "The applicant has sufficient experience, but the job requires more than the stated five-year ceiling.",
+      "profile": {
+        "years_professional": 8,
+        "years_coding": 9
+      }
+    },
+    {
+      "id": "oxbow-fennel-media",
+      "job": {
+        "company": "Oxbow Fennel Media",
+        "title": "Analytics Engineer",
+        "url": "https://oxbow-fennel-media.example/careers/analytics-engineer",
+        "location": "Raleigh, NC",
+        "arrangement": "unknown",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Support circulation reporting from our Raleigh team. The role uses SQL to maintain subscription lifecycle metrics."
+      },
+      "expected": "insufficient",
+      "why": "The city is listed, but work arrangement is unstated and onsite work is excluded."
+    },
+    {
+      "id": "palisade-fern-systems",
+      "job": {
+        "company": "Palisade Fern Systems",
+        "title": "Software Engineer",
+        "url": "https://palisade-fern-systems.example/careers/software-engineer",
+        "location": "Austin, TX",
+        "arrangement": "hybrid",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "The job requires two days onsite every week in Austin. There is no remote-only option. Build an internal service catalog."
+      },
+      "expected": "unsuitable",
+      "why": "The required Austin office falls outside the user's permitted cities."
+    },
+    {
+      "id": "pearl-stack-commerce",
+      "job": {
+        "company": "Pearl Stack Commerce",
+        "title": "Backend Engineer",
+        "url": "https://pearl-stack-commerce.example/careers/backend-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Applicants must be authorized to work in the United States without current or future visa sponsorship. Build supplier fulfillment APIs."
+      },
+      "expected": "clarify",
+      "why": "The case confirms work authorization but leaves the sponsorship need unknown.",
+      "profile": {
+        "needs_sponsorship": null
+      }
+    },
+    {
+      "id": "pinecone-ledger",
+      "job": {
+        "company": "Pinecone Ledger",
+        "title": "Analytics Engineer",
+        "url": "https://pinecone-ledger.example/careers/analytics-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "At least three full years working with PostgreSQL is required. Help the finance team make revenue reporting reproducible."
+      },
+      "expected": "clarify",
+      "why": "The profile lists PostgreSQL, but its documented years are unknown.",
+      "profile": {
+        "tool_years": {
+          "PostgreSQL": null,
+          "SQL": 4
+        }
+      }
+    },
+    {
+      "id": "plover-crest-services",
+      "job": {
+        "company": "Plover Crest Services",
+        "title": "Backend Engineer",
+        "url": "https://plover-crest-services.example/careers/backend-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Prior Python experience is preferred. Hands-on Rust is required for the team maintaining the device query interface."
+      },
+      "expected": "unsuitable",
+      "why": "The hard Rust requirement remains unmet even though the applicant has the preferred Python skill.",
+      "profile": {
+        "tool_years": {
+          "Python": 4,
+          "Rust": 0
+        }
+      }
+    },
+    {
+      "id": "quince-burl-systems",
+      "job": {
+        "company": "Quince Burl Systems",
+        "title": "Backend Engineer",
+        "url": "https://quince-burl-systems.example/careers/backend-engineer",
+        "arrangement": "hybrid",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "This hybrid role requires weekly office attendance. Office assignment will be discussed during interviews. Maintain our partner reporting API."
+      },
+      "expected": "insufficient",
+      "why": "The required office location is absent, so the allowed-city preference cannot be checked."
+    },
+    {
+      "id": "red-alder-rail",
+      "job": {
+        "company": "Red Alder Rail",
+        "title": "Backend Engineer",
+        "url": "https://red-alder-rail.example/careers/backend-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 100000,
+        "salary_max": 110000,
+        "description": "Base salary is $100,000 to $110,000 plus an annual bonus of up to $20,000. Build our freight notification API."
+      },
+      "expected": "unsuitable",
+      "why": "Bonus compensation does not raise the advertised base past the floor."
+    },
+    {
+      "id": "ridge-urchin-telemetry",
+      "job": {
+        "company": "Ridge Urchin Telemetry",
+        "title": "Data Engineer",
+        "url": "https://ridge-urchin-telemetry.example/careers/data-engineer",
+        "location": "Remote — NC or SC",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Applicants must live in North Carolina or South Carolina. Improve partner telemetry pipelines."
+      },
+      "expected": "clarify",
+      "why": "The hiring states are specified, but the applicant's state is unknown.",
+      "profile": {
+        "state": null
+      }
+    },
+    {
+      "id": "rillglass-media",
+      "job": {
+        "company": "Rillglass Media",
+        "title": "Data Engineer",
+        "url": "https://rillglass-media.example/careers/data-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "required_skills": [
+          "AWS",
+          "PostgreSQL"
+        ],
+        "preferred_skills": [
+          "Redshift"
+        ],
+        "description": "Load event data from publishers into the editorial operations warehouse."
+      },
+      "expected": "eligible",
+      "why": "The profile has the required AWS and PostgreSQL skills."
+    },
+    {
+      "id": "river-flint-storage",
+      "job": {
+        "company": "River Flint Storage",
+        "title": "Data Engineer",
+        "url": "https://river-flint-storage.example/careers/data-engineer",
+        "location": "Remote — United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Remote, if physically based in the United States. Maintain shipment storage and retention jobs."
+      },
+      "expected": "unsuitable",
+      "why": "The applicant in this case lives in Canada, outside the advertised hiring area.",
+      "profile": {
+        "country": "CA",
+        "state": "ON"
+      }
+    },
+    {
+      "id": "rook-elm-compute",
+      "job": {
+        "company": "Rook Elm Compute",
+        "title": "Software Engineer",
+        "url": "https://rook-elm-compute.example/careers/software-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Applicants must have at least four years of coding. Experiences outside paid work count. Build service orchestration tools."
+      },
+      "expected": "clarify",
+      "why": "Total coding tenure is unknown, and this case records only two professional years.",
+      "profile": {
+        "years_professional": 2,
+        "years_coding": null
+      }
+    },
+    {
+      "id": "rushlight-gateway",
+      "job": {
+        "company": "Rushlight Gateway",
+        "title": "Backend Engineer",
+        "url": "https://rushlight-gateway.example/careers/backend-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Must have three years building production services in FastAPI. Own rate management and access policy APIs."
+      },
+      "expected": "unsuitable",
+      "why": "The profile lists two years of FastAPI, below the required three years."
+    },
+    {
+      "id": "sable-rush-staffing",
+      "job": {
+        "company": "Sable Rush Staffing",
+        "title": "Sales Development Representative",
+        "url": "https://sable-rush-staffing.example/careers/sales-development-representative",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Call operations managers to introduce our hosted data products. Experience selling analytics engineering services is helpful."
+      },
+      "expected": "unsuitable",
+      "why": "The actual position is sales and falls outside the permitted role families."
+    },
+    {
+      "id": "saffron-inlet-apps",
+      "job": {
+        "company": "Saffron Inlet Apps",
+        "title": "Software Engineer",
+        "url": "https://saffron-inlet-apps.example/careers/software-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Six years of coding, through work or independent projects, are required. Build API tooling for paid community subscriptions."
+      },
+      "expected": "eligible",
+      "why": "Seven coding years meet the requirement, which expressly accepts independent work."
+    },
+    {
+      "id": "salt-oak-digital",
+      "job": {
+        "company": "Salt Oak Digital",
+        "title": "Data Engineer",
+        "url": "https://salt-oak-digital.example/careers/data-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Minimum qualifications include two years running Airflow in production. We use Airflow to backfill logistics events and publish partner reports."
+      },
+      "expected": "unsuitable",
+      "why": "The profile has one Airflow year against a two-year minimum."
+    },
+    {
+      "id": "silt-heron-commerce",
+      "job": {
+        "company": "Silt Heron Commerce",
+        "title": "Backend Engineer",
+        "url": "https://silt-heron-commerce.example/careers/backend-engineer",
+        "location": "Raleigh, NC",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Our engineering office is in Raleigh. Maintain API integrations for a small fleet of wholesale suppliers."
+      },
+      "expected": "insufficient",
+      "why": "A corporate office address does not establish the required work arrangement."
+    },
+    {
+      "id": "silver-ledge-transit",
+      "job": {
+        "company": "Silver Ledge Transit",
+        "title": "Data Engineer",
+        "url": "https://silver-ledge-transit.example/careers/data-engineer",
+        "location": "Remote — CA, OR, WA only",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Remote work is available only in California, Oregon, and Washington. Maintain consolidated ticketing data."
+      },
+      "expected": "unsuitable",
+      "why": "North Carolina is excluded by the stated list of remote hiring states."
+    },
+    {
+      "id": "slate-finch-control",
+      "job": {
+        "company": "Slate Finch Control",
+        "title": "Software Engineer",
+        "url": "https://slate-finch-control.example/careers/software-engineer",
+        "location": "Durham, NC",
+        "arrangement": "unknown",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "This opening is aligned with the Durham team. Maintain our equipment dispatch portal."
+      },
+      "expected": "insufficient",
+      "why": "The posting does not establish that work is remote or hybrid."
+    },
+    {
+      "id": "snowcap-weir-labs",
+      "job": {
+        "company": "Snowcap Weir Labs",
+        "title": "Backend Engineer",
+        "url": "https://snowcap-weir-labs.example/careers/backend-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "This position is fully remote. Own scheduling endpoints for a fleet of monitoring stations."
+      },
+      "expected": "unsuitable",
+      "why": "The case preferences require a hybrid arrangement.",
+      "preferences": {
+        "arrangements": [
+          "hybrid"
+        ]
+      }
+    },
+    {
+      "id": "spindle-brook-data",
+      "job": {
+        "company": "Spindle Brook Data",
+        "title": "Data Engineer",
+        "url": "https://spindle-brook-data.example/careers/data-engineer",
+        "location": "Remote — North Carolina or Virginia",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Remote employees must reside in North Carolina or Virginia. We ingest demand forecasts from regional warehouses."
+      },
+      "expected": "eligible",
+      "why": "North Carolina is explicitly included in the remote hiring area."
+    },
+    {
+      "id": "stone-fern-imaging",
+      "job": {
+        "company": "Stone Fern Imaging",
+        "title": "Backend Engineer",
+        "url": "https://stone-fern-imaging.example/careers/backend-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Must currently hold an active Secret clearance. Maintain processing APIs and service runbooks."
+      },
+      "expected": "clarify",
+      "why": "The profile leaves active clearance status unknown.",
+      "profile": {
+        "clearance": null
+      }
+    },
+    {
+      "id": "tall-birch-catalog",
+      "job": {
+        "company": "Tall Birch Catalog",
+        "title": "Software Engineer",
+        "url": "https://tall-birch-catalog.example/careers/software-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Must already be authorized to work in the United States. We do not offer visa sponsorship. Build catalog synchronization utilities."
+      },
+      "expected": "eligible",
+      "why": "The applicant is already authorized and requires no sponsorship."
+    },
+    {
+      "id": "tarnished-aster-tools",
+      "job": {
+        "company": "Tarnished Aster Tools",
+        "title": "Backend Engineer",
+        "url": "https://tarnished-aster-tools.example/careers/backend-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": null,
+        "salary_max": null,
+        "description": "Salary details are discussed during the first interview. Maintain endpoints for partner subscriptions."
+      },
+      "expected": "insufficient",
+      "why": "The posting defers the annual base salary figure needed to apply the floor."
+    },
+    {
+      "id": "thimble-orchard",
+      "job": {
+        "company": "Thimble Orchard",
+        "title": "Analytics Engineer",
+        "url": "https://thimble-orchard.example/careers/analytics-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "required_skills": [
+          "dbt",
+          "SQL"
+        ],
+        "preferred_skills": [
+          "Looker",
+          "Snowflake"
+        ],
+        "description": "Own modeled revenue and fulfillment data for an orchard marketplace."
+      },
+      "expected": "eligible",
+      "why": "The profile has dbt and SQL. Looker and Snowflake are preferences."
+    },
+    {
+      "id": "tulip-breakwater-studio",
+      "job": {
+        "company": "Tulip Breakwater Studio",
+        "title": "Software Engineer",
+        "url": "https://tulip-breakwater-studio.example/careers/software-engineer",
+        "location": "Remote — Canada only",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Work remotely anywhere in Canada. The employee must be based in Canada. Build media workflow APIs."
+      },
+      "expected": "unsuitable",
+      "why": "The applicant is based in the United States, outside the only permitted country."
+    },
+    {
+      "id": "velvet-ridge-metrics",
+      "job": {
+        "company": "Velvet Ridge Metrics",
+        "title": "Analytics Engineer",
+        "url": "https://velvet-ridge-metrics.example/careers/analytics-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 116000,
+        "salary_max": null,
+        "description": "Base salary starts at $116,000 per year. Help product teams understand renewal performance."
+      },
+      "expected": "eligible",
+      "why": "The published annual starting base alone exceeds the salary floor."
+    },
+    {
+      "id": "violet-ridge-meals",
+      "job": {
+        "company": "Violet Ridge Meals",
+        "title": "Analytics Engineer",
+        "url": "https://violet-ridge-meals.example/careers/analytics-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": null,
+        "salary_max": null,
+        "description": "Annual total compensation is $155,000 including base pay, profit sharing, and equity. Own daily order and capacity metrics."
+      },
+      "expected": "insufficient",
+      "why": "The total package does not disclose how much is annual base pay."
+    },
+    {
+      "id": "west-verdin-software",
+      "job": {
+        "company": "West Verdin Software",
+        "title": "Software Engineer",
+        "url": "https://west-verdin-software.example/careers/software-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Work remotely from anywhere in the United States. Build tools for managing delivery exceptions."
+      },
+      "expected": "clarify",
+      "why": "The applicant's country of residence is unknown in the case profile.",
+      "profile": {
+        "country": null,
+        "state": null
+      }
+    },
+    {
+      "id": "willow-brake-commerce",
+      "job": {
+        "company": "Willow Brake Commerce",
+        "title": "Backend Engineer",
+        "url": "https://willow-brake-commerce.example/careers/backend-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "description": "Maintain real-time order and returns APIs. No professional experience minimum. Prior work in retail is helpful."
+      },
+      "expected": "eligible",
+      "why": "The posting explicitly sets no tenure minimum and marks retail experience as helpful."
+    },
+    {
+      "id": "windward-millet-data",
+      "job": {
+        "company": "Windward Millet Data",
+        "title": "Data Engineer",
+        "url": "https://windward-millet-data.example/careers/data-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "required_skills": [
+          "SQL"
+        ],
+        "description": "Write and operate reporting pipelines for food distribution."
+      },
+      "expected": "unsuitable",
+      "why": "The case preferences only accept Backend Engineer roles.",
+      "preferences": {
+        "roles": [
+          "Backend Engineer"
+        ]
+      }
+    },
+    {
+      "id": "winter-dune-research",
+      "job": {
+        "company": "Winter Dune Research",
+        "title": "Analytics Engineer",
+        "url": "https://winter-dune-research.example/careers/analytics-engineer",
+        "location": "Remote, United States",
+        "arrangement": "remote",
+        "salary_min": 118000,
+        "salary_max": 145000,
+        "required_skills": [
+          "SQL",
+          "LookML"
+        ],
+        "description": "Manage governed metrics for operations research staff."
+      },
+      "expected": "unsuitable",
+      "why": "LookML is a structured hard requirement and the profile explicitly records zero LookML experience.",
+      "profile": {
+        "tool_years": {
+          "SQL": 4,
+          "LookML": 0
+        }
+      }
+    }
+  ]
+}
