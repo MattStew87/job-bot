@@ -1,7 +1,32 @@
 import logging
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 
-from .db import Store, event, key, now, save_setting, setting
+from . import applications, browser, discovery, graph, scheduler
+from .config import authorized, preferences
+from .db import Problem, Store, event, key, now, rows, save_setting, setting
+
+
+def next_browser(store, owner):
+    with store.tx() as db:
+        if not authorized(db):
+            return None
+        for node in rows(
+            db,
+            """SELECT n.subject,n.id FROM nodes n JOIN runs r ON r.id=n.run_id
+                  WHERE n.step='apply' AND n.route='local' AND n.state='ready' AND n.due<=?
+                  AND r.control='active' AND r.used<r.budget ORDER BY n.due,n.rowid LIMIT 10""",
+            (now(),),
+        ):
+            try:
+                return applications.take(db, node["subject"], owner, "local")
+            except Problem as exc:
+                db.execute(
+                    "UPDATE nodes SET reason=?,due=? WHERE id=? AND state='ready'",
+                    (str(exc), now() + 300, node["id"]),
+                )
+        return None
 
 
 class Worker:
@@ -11,13 +36,46 @@ class Worker:
         self.halt = threading.Event()
         self.thread = threading.Thread(target=self.run, daemon=True, name="jobbot-worker")
         self.on_exit = None
+        self.next_housekeeping = 0
+        self.pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="local-work")
+        self.running = set()
 
     def heartbeat(self):
         with self.store.tx() as db:
             if setting(db, "shutdown") == self.id:
                 return False
+            worker = setting(db, "worker", {})
+            if worker.get("at", 0) > now() - 30 and worker.get("id") != self.id:
+                return False
             save_setting(db, "worker", {"at": now(), "id": self.id})
         return True
+
+    def tick(self):
+        for future in self.running.copy():
+            if future.done():
+                self.running.remove(future)
+                if error := future.exception():
+                    logging.warning("Local work interrupted (%s)", type(error).__name__)
+        if time.monotonic() >= self.next_housekeeping:
+            self.next_housekeeping = time.monotonic() + 15
+            applications.clean_uploads(self.store)
+            scheduler.due(self.store)
+            with self.store.tx() as db:
+                graph.expire(db)
+        with self.store.tx(write=False) as db:
+            if setting(db, "paused") or setting(db, "restored"):
+                return
+            slots = preferences(db)["workers"]
+        while len(self.running) < slots and not self.halt.is_set():
+            lease = discovery.claim_search(self.store, self.id)
+            if lease:
+                task = discovery.process
+            else:
+                lease = next_browser(self.store, self.id)
+                if not lease:
+                    break
+                task = browser.launch
+            self.running.add(self.pool.submit(task, self.store, lease))
 
     def run(self):
         while not self.halt.is_set():
@@ -27,16 +85,21 @@ class Worker:
                     if self.on_exit:
                         self.on_exit()
                     break
+                self.tick()
             except Exception as exc:
                 logging.error("Worker tick failed (%s)", type(exc).__name__)
-            self.halt.wait(2)
+            self.halt.wait(0.5 if self.running else 2)
 
     def start(self):
         self.thread.start()
 
     def stop(self):
         self.halt.set()
+        with self.store.tx() as db:
+            if setting(db, "worker", {}).get("id") == self.id:
+                save_setting(db, "shutdown", self.id)
         self.thread.join(timeout=10)
+        self.pool.shutdown(wait=True, cancel_futures=True)
         with self.store.tx() as db:
             if setting(db, "worker", {}).get("id") == self.id:
                 save_setting(db, "worker", {})

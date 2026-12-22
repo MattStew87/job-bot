@@ -1,0 +1,32 @@
+# Verification and evaluation
+
+Build the dashboard first. Use the virtual environment from the [installation instructions](../README.md). Every test creates its own private store. Never point tests at an existing job history or account.
+
+```powershell
+npm.cmd run build
+.\.venv\Scripts\python.exe -m pytest -q -W error
+.\.venv\Scripts\python.exe -m tools.evaluate --gate
+.\.venv\Scripts\python.exe -m tools.evaluate --cases evals/independent.json --gate
+.\.venv\Scripts\python.exe -m tools.evaluate --cases evals/holdout.json --gate --details
+```
+
+## Qualification
+
+Each independent writer used fictional facts and wrote labels before running the grader. The controller passes only the posting, profile and preferences. The eligibility gate requires at least 95% precision, at least 95% recall and at most 5,000 grading tokens per case for **each** file. The deterministic grader makes zero provider calls. Separately requested explanations and drafts are metered in the private ledger. A label of clarify or insufficient keeps the opening for review.
+
+| Synthetic cohort | First precision | First recall | First exact matches | Replay after fixes |
+| --- | ---: | ---: | ---: | ---: |
+| qualification | 84.38% | 87.10% | 67/80 | 80/80 |
+| independent | 83.33% | 89.29% | 70/84 | 84/84 |
+| holdout | 84.91% | 86.54% | 101/120 | 118/120 |
+
+The last cohort was frozen before scoring at commit `382147a`. Its first run wrongly approved eight cases and missed seven eligible jobs. Scoped residence, language, shift requirements, degree alternatives and professional experience drove the changes. The replay has 100% binary precision and recall across the three unchanged files. Two conflicting postings get clarify instead of insufficient. Both still require review. The command also reports unknowns held, hard exclusions, review retention, false rejections, missed eligible roles, a confusion matrix and a dataset hash.
+
+All three sets now serve as regression tests. They do not estimate live accuracy. Exact labels are judgment calls, the geography rules do not calculate travel distances and unfamiliar language can still hide a requirement. Preserve initial predictions when adding a fresh set. Freeze it before inspection. Never edit labels to pass the gate.
+
+## Other evidence
+
+- [Discovery](../tests/test_discovery.py) covers rotation limits, joining complete sources, duplicates, review holds, supplementation and the previous good employer list. [Reader fixtures](../tests/test_readers.py) and [SAIC tests](../tests/test_saic.py) exercise malformed data and count drift.
+- Live public GET checks on December 22, 2026 returned 34 Ashby, 211 Greenhouse, 10 Lever and 13 Remotive jobs from one registration each. The Who Is Hiring reader recovered 27 direct postings after a stale-link fix. One full SAIC scan read 986 unique openings in 62 seconds across 30 requests. All were marked manual. These samples cannot establish availability across the catalog or private registrations.
+- [Application checks](../tests/test_applications.py), [form fixtures](../tests/test_forms.py) and the [Chrome flow](../tests/test_browser_flow.py) exercise concurrent claims, question grouping, evidence revisions, expiry, verification, submission and recovery. A loopback endpoint receives the exact generated PDF and returns a redirect. It must see just one POST.
+- [Worker](../tests/test_worker.py) and [graph](../tests/test_graph.py) checks exercise restarts and stale owners. [Provider tests](../tests/test_models.py) use offline responses for accounting, failures, retries, cancellation, cache and budget limits.

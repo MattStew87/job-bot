@@ -116,6 +116,8 @@ def settle(db, run):
 
 def active(db):
     require(not setting(db, "paused", False) and not setting(db, "restored", False), "Worker paused.")
+    stopping = setting(db, "shutdown")
+    require(not stopping or setting(db, "worker", {}).get("id") != stopping, "Worker stopping.")
 
 
 def _failure(db, node, reason):
@@ -152,7 +154,7 @@ _AVAILABLE = """
     """
 
 
-def claim(db, owner, *, route="local", node_id=None, ttl=120):
+def claim(db, owner, *, route="local", node_id=None, ttl=120, steps=None):
     require(0 < len(owner.strip()) <= 80 and 5 <= ttl <= 1800, "Invalid worker or lease duration.")
     active(db)
     expire(db)
@@ -161,8 +163,9 @@ def claim(db, owner, *, route="local", node_id=None, ttl=120):
         "SELECT n.*,r.used,r.budget "
         + _AVAILABLE
         + """
-            AND (? IS NULL OR n.id=?) ORDER BY n.due,n.rowid LIMIT 1""",
-        (route, READY[route], now(), node_id, node_id),
+            AND (? IS NULL OR n.id=?)
+            AND (? IS NULL OR n.step IN (SELECT value FROM json_each(?))) ORDER BY n.due,n.rowid LIMIT 1""",
+        (route, READY[route], now(), node_id, node_id, None if steps is None else 1, dump(steps)),
     )
     if not node:
         return None

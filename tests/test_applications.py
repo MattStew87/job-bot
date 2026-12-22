@@ -251,3 +251,17 @@ def test_reuse_of_authorization_requires_explicit_exact_standing_scope(store):
         ],
     )
     assert results[0]["answer"] == "Yes" and results[1]["needs_answer"]
+
+
+def test_employer_closure_between_reservation_and_dispatch_stops_the_claim(store):
+    configured(store)
+    job = queued(store)
+    token = claim(store, job)
+    attempt = reserve(store, job, token)
+    with store.tx() as db:
+        jobs.record_job(db, posting(closed=True), trusted=True)
+    with pytest.raises(Problem):
+        apps.begin_dispatch(store, job, token, attempt)
+    apps.resolve_submission(store, job, "not_submitted", "Native form never dispatched", True)
+    assert apps.inspect_application(store, job)["stage"] == "closed"
+    assert not graph.get_work(store)

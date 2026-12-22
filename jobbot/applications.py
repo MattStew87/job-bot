@@ -63,6 +63,15 @@ def gate(db, job_id, reservation=None):
         "Use an approved, available posting.",
     )
     target = job.get("apply_url") or job["url"]
+    if job.get("registration") and not job.get("owner_reviewed"):
+        require(
+            one(
+                db,
+                "SELECT 1 FROM sources WHERE id=? AND trusted=1 AND enabled=1",
+                (job["registration"],),
+            ),
+            "The source is disabled or requires review.",
+        )
     require(urlsplit(target).hostname in prefs["approved_hosts"], "This destination needs approval.")
     resume = approved_resume(db)
     require(
@@ -463,4 +472,6 @@ def resolve_submission(
                 (stage, now(), job_id),
             )
             event(db, "submission_disproved", job_id, evidence=evidence, attempt=pending["id"])
+            if jobs.job_data(db, job_id).get("closed"):
+                jobs.close_posting(db, job_id)
         return {"stage": jobs.application(db, job_id)["stage"]}

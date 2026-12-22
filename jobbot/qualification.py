@@ -5,7 +5,10 @@ from dataclasses import dataclass, field
 from math import isfinite
 
 from .requirements import (
+    AVAILABILITY,
     CREDENTIAL_ALTERNATIVE,
+    LANGUAGE,
+    PEOPLE_MANAGEMENT,
     UNSPECIFIED_TOOL,
     YEARS,
     Clause,
@@ -17,6 +20,7 @@ from .requirements import (
     listed_skills,
     mentioned_tools,
     normalized,
+    tenure_mentions,
     tool_groups,
     tool_key,
 )
@@ -133,7 +137,7 @@ def _salary_fit(grade: Grade, job: dict, posting: list[Clause], preferences: dic
     low, high = (_number(job.get(key), key) for key in ("salary_min", "salary_max"))
     if low is not None and high is not None and low > high:
         grade.ask(
-            "clarify",
+            "insufficient",
             "The posted salary endpoints disagree.",
             "What is the corrected base salary range?",
         )
@@ -174,6 +178,36 @@ _REQUIRED_OFFICE = re.compile(
     r"\b(?:(?:must|required to|expected to|need to) (?:be (?:able|willing) to )?"
     r"(?:relocate|commute|work (?:on[- ]?site|in[- ]office|from (?:the|our) office)|"
     r"(?:be|come) in (?:the|our) office)|(?:relocation|office attendance|on[- ]?site work) (?:is )?required)\b",
+    re.I,
+)
+_NO_REMOTE = re.compile(
+    r"\b(?:no remote(?: work)?|no option to work remotely|"
+    r"remote work (?:is )?not (?:available|offered|allowed)|not a remote)\b",
+    re.I,
+)
+_PARTIAL_WEEK = re.compile(
+    r"\b(?:(?:rest of|part of|(?:one|two|three|four|[1-4]) days? (?:a|per|each)) (?:the )?week|"
+    r"(?:other|remaining) (?:\w+ )?days?)\b",
+    re.I,
+)
+_RESIDENCE = re.compile(
+    r"\b(?:must (?:(?:already|currently) )?(?:live|reside|be (?:based|located)|be (?:[\w.-]+ )?\w+-based)|"
+    r"work from anywhere|(?:remote(?:ly)?(?: (?:role|position|hires?|work))?|candidates?|applicants?) "
+    r"(?:(?:is )?available )?(?:only|within|in|from|worldwide|must (?:be )?(?:in|from|within))|"
+    r"(?:eligible|hiring) (?:states|locations)|"
+    r"(?:hire|hiring) only (?:in|within)|(?:states?|residents?) (?:except|excluding)|"
+    r"cannot hire in|must be (?:a )?resident of|only (?:to )?residents of|residency (?:required )?in)\b",
+    re.I,
+)
+_LIMITED_TERRITORY = re.compile(
+    r"\b(?:(?:select(?:ed)?|eligible|approved|registered|supported) (?:(?:US|United States) )?(?:states?|countries)|"
+    r"(?:states?|countries) (?:where|in which) we)\b",
+    re.I,
+)
+_EXCLUSION = re.compile(r"\b(except|excluding|cannot hire in|not available in)\b", re.I)
+_RADIUS = re.compile(
+    r"\bwithin (?:a )?\d+(?:\.\d+)?[ -]*(?:miles?|mi|kilomet(?:er|re)s?|km|minutes?)"
+    r"(?: radius)? (?:of|from) ([\w .'-]+?)(?:,|[.]?$)",
     re.I,
 )
 _COUNTRIES = {
@@ -252,11 +286,7 @@ def _covers(scope: set[str], candidate: set[str]) -> bool:
 
 
 def _arrangements(text: str) -> set[str]:
-    if re.search(
-        r"\b(?:no remote(?: work)?|remote work (?:is )?not (?:available|offered|allowed)|not a remote)\b",
-        text,
-        re.I,
-    ):
+    if _NO_REMOTE.search(text):
         text = re.sub(_ARRANGEMENTS["remote"], "", text, flags=re.I)
     modes = {mode for mode, pattern in _ARRANGEMENTS.items() if re.search(pattern, text, re.I)}
     if "hybrid" in modes and " or " not in text.casefold():
@@ -276,13 +306,8 @@ def _territory_fit(
         r"\b(?:except|outside|only|excluding|within|anywhere in)\b", scope, re.I
     ):
         return
-    head, separator, excluded = (
-        re.split(
-            r"\b(except|excluding|cannot hire in|not available in)\b", scope, maxsplit=1, flags=re.I
-        )
-        if re.search(r"\b(?:except|excluding|cannot hire in|not available in)\b", scope, re.I)
-        else (scope, "", "")
-    )
+    parts = _EXCLUSION.split(scope, maxsplit=1)
+    head, separator, excluded = parts if len(parts) == 3 else (scope, "", "")
     job_regions, job_states = _regions(head), _states(head)
     if job_states and not job_regions:
         job_regions = {"united states"}
@@ -320,6 +345,12 @@ def _territory_fit(
             _covers(_regions(excluded), candidate_regions) or candidate_states & _states(excluded)
         ):
             grade.unsuitable.append(f"The posting excludes the confirmed residence ({scope}).")
+        elif (radius := _RADIUS.search(head)) and not contains(location, radius[1]):
+            grade.ask(
+                "clarify",
+                f"Residence inside the required radius is unconfirmed ({scope}).",
+                "Is the current residence within the employer’s required distance?",
+            )
         elif cities and not any(contains(location, city) for city in cities):
             if (
                 not location
@@ -360,6 +391,50 @@ def _territory_fit(
         grade.unsuitable.append(f"The posting’s state is outside the configured locations ({scope}).")
 
 
+def _remote_scope_fit(
+    grade: Grade, scopes: list[str], profile: dict, desired: list[str], allow_missing: bool | None
+) -> None:
+    regions: set[str] = set()
+    states: set[str] = set()
+    worldwide = False
+    for scope in scopes:
+        included = _EXCLUSION.split(scope, maxsplit=1)[0]
+        countries, local = _regions(included), _states(included)
+        if _LIMITED_TERRITORY.search(scope) and not (
+            countries if "countries" in scope.casefold() else local
+        ):
+            grade.ask(
+                "insufficient",
+                "The employer limits remote hiring without naming the eligible locations.",
+                "Where can the employer hire remote workers?",
+            )
+        if local and not countries:
+            countries = {"united states"}
+        expanded = set().union(*(_REGIONS.get(place, {place}) for place in countries))
+        if (regions and expanded and regions.isdisjoint(expanded)) or (
+            states and local and states.isdisjoint(local)
+        ):
+            grade.ask(
+                "insufficient",
+                "The listing gives conflicting remote hiring locations.",
+                "Which hiring locations apply to this role?",
+            )
+            return
+        if expanded:
+            regions = regions & expanded if regions else expanded
+        if local:
+            states = states & local if states else local
+        worldwide |= bool(re.search(r"\b(?:worldwide|global|anywhere)\b", included, re.I))
+    for scope in scopes:
+        _territory_fit(grade, scope, profile, desired, residence=True)
+    if desired and not (allow_missing or regions or worldwide):
+        grade.ask(
+            "insufficient",
+            "Remote work does not establish where the employer can hire.",
+            "Which locations are eligible for remote work?",
+        )
+
+
 def _location_fit(
     grade: Grade, job: dict, posting: list[Clause], profile: dict, preferences: dict
 ) -> None:
@@ -377,7 +452,9 @@ def _location_fit(
         if clause.priority == "preferred":
             continue
         text = clause.text
-        if _REQUIRED_OFFICE.search(text):
+        if _NO_REMOTE.search(text):
+            described |= {"onsite", "hybrid"}
+        elif _REQUIRED_OFFICE.search(text):
             described |= _arrangements(text) - {"remote"} or {"onsite"}
         elif re.search(
             r"\b(?:fully remote(?:ly)?|remote[- ]first|(?:remote|hybrid) (?:role|position|schedule|work)|"
@@ -386,14 +463,8 @@ def _location_fit(
             text,
             re.I,
         ):
-            if not re.search(r"\b(?:rest of|part of|days? (?:a|per|each)) (?:the )?week\b", text, re.I):
+            if not _PARTIAL_WEEK.search(text):
                 described |= _arrangements(text)
-        elif re.search(
-            r"\b(?:no remote(?: work)?|remote work (?:is )?not (?:available|offered|allowed))\b",
-            text,
-            re.I,
-        ):
-            described |= {"onsite", "hybrid"}
     metadata = {structured} if structured in _ARRANGEMENTS else set()
     alternatives = bool(location_modes and re.search(r"\bor\s+(?:fully )?remote\b", location, re.I)) or (
         len(location_modes) > 1 and bool(re.search(r"\bor\b|/", location, re.I))
@@ -425,41 +496,23 @@ def _location_fit(
     elif modes:
         grade.score += max(1, 6 - min(modes.index(mode) for mode in available.intersection(modes)))
     remote = "remote" in available
-    if location and not alternatives:
-        _territory_fit(grade, location, profile, desired, residence=remote and not alternatives)
     residence_clauses = [
         clause.text
         for clause in posting
         if clause.priority != "preferred"
-        and re.search(
-            r"\b(?:must (?:currently )?(?:live|reside|be (?:based|located)|be (?:[\w.-]+ )?\w+-based)|"
-            r"work from anywhere (?:within|in)|(?:remote(?: (?:role|position))?|candidates?|applicants?) "
-            r"(?:only|(?:within|in|from)|(?:must (?:be )?(?:in|from|within)))|(?:eligible|hiring) (?:states|locations)|"
-            r"(?:hire|hiring) only (?:in|within)|(?:states?|residents?) (?:except|excluding)|"
-            r"cannot hire in|must be (?:a )?resident of)\b",
-            clause.text,
-            re.I,
-        )
+        and (_RESIDENCE.search(clause.text) or _LIMITED_TERRITORY.search(clause.text))
     ]
+    allow_missing = _flag(preferences, "apply_with_missing_terms")
+    if remote:
+        if location and not alternatives:
+            residence_clauses.insert(0, location)
+        _remote_scope_fit(grade, residence_clauses, profile, desired, allow_missing)
+        return
+    if location and not alternatives:
+        _territory_fit(grade, location, profile, desired, residence=False)
     for scope in residence_clauses:
         _territory_fit(grade, scope, profile, desired, residence=True)
-    if remote and any(
-        re.search(
-            r"\b(?:(?:select(?:ed)?|eligible|approved|registered) (?:states?|countries)|"
-            r"(?:states?|countries) (?:where|in which) we)\b",
-            c.text,
-            re.I,
-        )
-        and not (_regions(c.text) if "countries" in c.text.casefold() else _states(c.text))
-        for c in [Clause(location), *posting]
-        if c.priority != "preferred"
-    ):
-        grade.ask(
-            "insufficient",
-            "The employer limits remote hiring without naming the eligible locations.",
-            "Where can the employer hire remote workers?",
-        )
-    if not desired or remote:
+    if not desired:
         return
     unknown_location = not location or normalized(location) in {
         "unknown",
@@ -474,6 +527,8 @@ def _location_fit(
         or location in _US_STATES
     )
     if unknown_location or (broad and not any(normalized(location) == normalized(v) for v in desired)):
+        if allow_missing:
+            return
         grade.ask(
             "insufficient",
             "The posting does not name the office location.",
@@ -502,7 +557,7 @@ _SPONSOR_DENIED = re.compile(
 )
 _SPONSOR_OFFERED = re.compile(
     r"\b(?:(?:visa |employment |immigration )?sponsorship (?:is )?(?:available|provided|offered|supported)|"
-    r"(?:can|will) (?:provide |offer )?(?:visa |employment |immigration )?sponsor(?:ship)?|"
+    r"(?:can|will|(?:are|is) able to) (?:provide |offer )?(?:visa |employment |immigration )?sponsor(?:ship)?|"
     r"we (?:offer|provide|support) (?:visa |employment |immigration )?sponsorship)\b",
     re.I,
 )
@@ -528,14 +583,17 @@ def _authorization_fit(grade: Grade, job: dict, posting: list[Clause], profile: 
         if re.search(
             r"\b(?:(?:must |only (?:applicants|candidates) )(?:(?:currently|already|be|legally) ){0,3}"
             r"(?:work[- ]authorized|authorized (?:to work|for (?:(?:US|United States) )?employment))|"
-            r"(?:work|employment) authorization (?:is )?required|must (?:have|possess) (?:current |valid |legal )?"
+            r"(?:work|employment) authorization (?:is )?required|(?:must (?:have|possess)|requires?) "
+            r"(?:(?:current|valid|legal|existing|US|United States) ){0,2}"
             r"(?:work|employment) authorization)\b",
             text,
             re.I,
         ):
             require_auth = True
         if re.search(
-            r"\b(?:must be (?:a )?(?:US|United States) citizen|(?:US|United States) citizenship "
+            r"\b(?:must be (?:a )?(?:US|United States) citizen|"
+            r"(?:requires?|must (?:have|hold|possess)) (?:US|United States) citizenship|"
+            r"(?:US|United States) citizenship "
             r"(?:is )?(?:required|mandatory)|(?:US|United States) citizens only)\b",
             text,
             re.I,
@@ -611,6 +669,12 @@ def _clearance_value(clause: Clause, *, structured: bool = False) -> tuple[str, 
         return None
     if not structured and not re.search(r"\b(?:clearance|ts\s*/\s*sci|public trust)\b", text, re.I):
         return None
+    if re.search(
+        r"\b(?:cannot accept|(?:do|will) not accept|clearance (?:alone )?is (?:not sufficient|insufficient))\b",
+        text,
+        re.I,
+    ):
+        return ("unknown", None)
     level = _clearance_level(text)
     obtain = re.search(
         r"\b(?:ability|able|eligible|willing|eligibility) to (?:obtain|acquire|qualify for)|"
@@ -619,6 +683,8 @@ def _clearance_value(clause: Clause, *, structured: bool = False) -> tuple[str, 
         re.I,
     )
     if obtain:
+        if re.fullmatch(r"\s*[:–-]\s*(?:none|n/?a|not required)\.?\s*", text[obtain.end() :], re.I):
+            return None
         if (
             re.search(
                 r"\b(?:and maintain|no (?:current|active)|not required|clearance required\s*:\s*none)\b",
@@ -719,6 +785,15 @@ def _check_clearance(
             "The required clearance level is unspecified.",
             "Which clearance level does the employer require?",
         )
+        if mode == "obtain" and not held:
+            if _flag(profile, "can_obtain_clearance") is False:
+                grade.unsuitable.append("The profile rules out obtaining the required clearance.")
+            elif profile.get("can_obtain_clearance") is None:
+                grade.ask(
+                    "clarify",
+                    "The profile does not establish eligibility to obtain a clearance.",
+                    "Can the candidate obtain the required clearance?",
+                )
     elif _holds_clearance(held, level):
         grade.supported.append("The saved clearance meets the posting’s clearance requirement.")
     elif mode == "active":
@@ -868,6 +943,20 @@ def _skill_fit(grade: Grade, job: dict, posting: list[Clause], profile: dict, sk
         tools = mentioned_tools(clause.text, skills | gaps)
         mentioned.update(tools)
         if clause.priority == "required":
+            if LANGUAGE.search(clause.text):
+                grade.ask(
+                    "clarify",
+                    "The posting requires evidence of language proficiency.",
+                    f"Can the candidate meet this language requirement? {clause.text}",
+                )
+            if AVAILABILITY.search(clause.text):
+                grade.ask(
+                    "clarify",
+                    "The posting requires confirmation of availability.",
+                    f"Can the candidate meet this schedule? {clause.text}",
+                )
+            if PEOPLE_MANAGEMENT.search(clause.text) and not tenure_mentions(clause.text):
+                required.append(("people management",))
             if UNSPECIFIED_TOOL.search(clause.text) and not tools:
                 grade.ask(
                     "insufficient",
@@ -876,7 +965,7 @@ def _skill_fit(grade: Grade, job: dict, posting: list[Clause], profile: dict, sk
                 )
             elif re.search(
                 r"\b(?:degree|licen[cs]e|certification|credential)\b", clause.text, re.I
-            ) and not (YEARS.search(clause.text) and CREDENTIAL_ALTERNATIVE.search(clause.text)):
+            ) and not (tenure_mentions(clause.text) and CREDENTIAL_ALTERNATIVE.search(clause.text)):
                 grade.ask(
                     "clarify",
                     "A required credential needs verification.",
@@ -887,7 +976,7 @@ def _skill_fit(grade: Grade, job: dict, posting: list[Clause], profile: dict, sk
         if not tools:
             continue
         # Scoped durations are already checked, including their alternatives.
-        if YEARS.search(clause.text):
+        if tenure_mentions(clause.text):
             continue
         if clause.priority == "required":
             groups = tool_groups(clause.text, tools)
@@ -940,10 +1029,11 @@ def grade(job: dict, profile: dict, preferences: dict) -> dict:
     posting = clauses(_text(job, "description"))
     material = any(
         clause.priority == "required"
+        or _RESIDENCE.search(clause.text)
         or YEARS.search(clause.text)
         and mentioned_tools(clause.text, set())
         or re.search(
-            r"\b(?:works?|experienc\w+|build\w*|develop\w*|manag\w*|maintain\w*|base pay|"
+            r"\b(?:works?|write|own|support|integrate|implement|experienc\w+|build\w*|develop\w*|manag\w*|maintain\w*|base pay|"
             r"design\w*|qualif\w*|must|engineer\w*|required|remote|hybrid|onsite|salary|"
             r"clearance|sponsor\w*|authorization|pay range)\b",
             clause.text,

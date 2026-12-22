@@ -6,7 +6,7 @@ The [assignment](../IMPLEMENTATION_PLAN.md) defines the acceptance criteria. Che
 - [x] 1. Private storage, installation, backups, publication checks and local dashboard.
 - [x] 2. Resumable work, concurrent claims and the [local Dot interface](dot.md).
 - [x] 3. Evidence, scoped answers, [application routing](../workflows/applications/interactive.md) and receipts. Verified in isolated Chrome and on loopback.
-- [ ] 4. Discovery, qualification, usage and separate employer review.
+- [x] 4. [Daily collection](../workflows/discovery/README.md), qualification, [advisory usage](models.md) and manual employer review. Read-only checks and synthetic replays are recorded in [evaluation](evaluation.md).
 - [ ] 5. Gmail sync, reconciliation, interviews and outcomes.
 - [ ] 6. Networking, research, holds, exact approvals and delivery.
 - [ ] 7. Dashboard interactions and accessible layouts at two sizes.

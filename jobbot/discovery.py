@@ -1,0 +1,374 @@
+"""Collect independent sources, rank a bounded set, then atomically publish the session."""
+
+import json
+import re
+from collections import Counter
+
+from . import graph, jobs, readers, scheduler, sources
+from .commands import tool
+from .config import policy, preferences
+from .db import Problem, dump, event, now, one, require, rows, save_setting, setting
+
+SAIC = {
+    "kind": "saic",
+    "name": "SAIC",
+    "locator": "saic",
+    "id": "saic",
+    "enabled": True,
+    "trusted": True,
+}
+QUALIFIED = {"ready", "held", "review", "manual"}
+
+
+def start_search(db, kind, date):
+    graph.active(db)
+    cfg = scheduler.schedule(db)
+    prefs = preferences(db)
+    require(prefs["roles"], "Save at least one target role before searching.")
+    require(kind == "daily" or kind == "saic" and cfg.saic, "Enable the separate employer review first.")
+    params = {
+        "target": prefs["daily_target"],
+        "max_grades": prefs["max_grades"],
+        "threshold": cfg.saic_min_score if kind == "saic" else prefs["min_score"],
+    }
+    run, fresh = graph.start(db, kind, date, params, budget=prefs["max_sources"] * 3 + 5)
+    if fresh:
+        boards = [SAIC] if kind == "saic" else sources.select_sources(db, prefs["max_sources"])
+        children = []
+        for board in boards:
+            children.append(
+                graph.add(
+                    db,
+                    run,
+                    "fetch_source",
+                    board["id"],
+                    resource="source:" + board["id"],
+                    payload=board,
+                    max_failures=1 if kind == "saic" else 2,
+                )
+            )
+            db.execute("UPDATE sources SET last_started=? WHERE id=?", (now(), board["id"]))
+        graph.add(db, run, "rank_search", run, needs=children, resource="ranking")
+        if kind == "daily" and cfg.platforms:
+            supplement, _ = graph.start(
+                db, "supplement", date, {"search": run}, budget=len(cfg.platforms) * 4
+            )
+            for site in cfg.platforms:
+                graph.add(
+                    db,
+                    supplement,
+                    "supplement",
+                    site,
+                    route="dot",
+                    payload={
+                        "search": run,
+                        "platform": site,
+                        "roles": prefs["roles"],
+                        "locations": prefs["locations"],
+                    },
+                )
+    return {"id": run, "created": fresh, "date": date}
+
+
+def launch(store, kind):
+    with store.tx() as db:
+        date = scheduler.local_time(scheduler.schedule(db), kind).date().isoformat()
+        return start_search(db, kind, date)
+
+
+@tool()
+def start_daily_search(store):
+    return launch(store, "daily")
+
+
+@tool()
+def start_saic_review(store):
+    return launch(store, "saic")
+
+
+def claim_search(store, owner):
+    with store.tx() as db:
+        return graph.claim(db, owner, steps=["fetch_source", "rank_search"], ttl=900)
+
+
+def fetch_batch(store, lease, fetch):
+    src = lease["payload"]
+    if src["kind"] != "saic":
+        with store.tx(write=False) as db:
+            graph.owned(db, lease["id"], lease["token"])
+            active = one(db, "SELECT enabled FROM sources WHERE id=?", (src["id"],))
+            require(active and active[0], "Source disabled.")
+    items = fetch({**src, "link_selector": src.get("selector", "")})
+    require(isinstance(items, list) and len(items) <= 20000, "Reader limit reached.")
+    serialized = dump(items)
+    require(len(serialized.encode()) <= readers.MAX_SOURCE_BYTES, "Source exceeds its storage limit.")
+    with store.tx() as db:
+        graph.owned(db, lease["id"], lease["token"])
+        db.execute(
+            "INSERT INTO search_batches VALUES(?,?,?,?)",
+            (lease["id"], lease["run_id"], serialized, len(items)),
+        )
+        db.execute(
+            "UPDATE sources SET last_success=?,received=?,failure=NULL WHERE id=?",
+            (now(), len(items), src["id"]),
+        )
+        graph.advance(db, lease["id"], lease["token"], checkpoint={"received": len(items)})
+
+
+def priority(job, roles):
+    words = set(re.findall(r"[\w+#]+", job["title"].casefold()))
+    return max((len(role & words) / max(1, len(role)) for role in roles), default=0)
+
+
+def candidates(db, run, kind, params, stats):
+    prefs = preferences(db)
+    roles = [set(re.findall(r"[\w+#]+", role.casefold())) for role in prefs["roles"]]
+    pool = []
+    for row in db.execute(
+        """SELECT b.postings,n.payload FROM search_batches b JOIN nodes n ON b.node_id=n.id
+            WHERE b.run_id=? ORDER BY n.rowid""",
+        (run,),
+    ):
+        src = json.loads(row["payload"])
+        stats["succeeded"] += 1
+        if kind != "saic":
+            current = one(db, "SELECT enabled,trusted FROM sources WHERE id=?", (src["id"],))
+            if not current or not current["enabled"]:
+                continue
+            src["trusted"] = bool(current["trusted"] and src["trusted"])
+        for item in json.loads(row["postings"]):
+            stats["received"] += 1
+            try:
+                job = jobs.normalize_job(item)
+                if kind == "saic":
+                    job["manual"] = True
+                elif job.get("manual"):
+                    stats["manual"] += 1
+                    continue
+                job["registration"] = src["id"]
+                job.setdefault("source", src["kind"] + ":" + src["locator"])
+                pool.append((priority(job, roles), job, src["trusted"]))
+            except (TypeError, ValueError):
+                if kind == "saic":
+                    raise
+                stats["invalid"] += 1
+    if kind == "daily":
+        pool.sort(key=lambda row: (-row[0], not row[2]))
+    unique = {}
+    seen = set()
+    for _, job, trusted in pool:
+        aliases = jobs.aliases(job)
+        if seen.intersection(aliases):
+            stats["duplicates"] += 1
+            continue
+        seen.update(aliases)
+        if kind == "daily" and len(unique) >= params["max_grades"]:
+            stats["truncated"] += 1
+            continue
+        try:
+            grade = jobs.evaluate_job(db, job)
+            unique[job["url"]] = (job, trusted, grade)
+        except (TypeError, ValueError):
+            if kind == "saic":
+                raise
+            stats["invalid"] += 1
+    return sorted(unique.values(), key=lambda item: -item[2]["score"])
+
+
+def route(db, job_id, kind, params, already):
+    app = jobs.application(db, job_id)
+    job = jobs.job_data(db, job_id)
+    row = one(db, "SELECT grade,decision,score FROM jobs WHERE id=?", (job_id,))
+    if app["stage"] == "closed":
+        return "closed"
+    if app["stage"] != "review" or app["applied_at"] or jobs.outstanding(db, job_id) or app["stopped"]:
+        return "history"
+    if row["decision"] != "eligible":
+        return row["decision"]
+    if row["score"] < params["threshold"]:
+        return "below_threshold"
+    if kind == "saic":
+        return "manual"
+    if already >= params["target"]:
+        return "outside_target"
+    if not job.get("trusted_source") or job.get("manual"):
+        return "review"
+    return jobs.queue_application(db, job_id)
+
+
+def record_hit(db, run, kind, params, job, trusted, grade, already):
+    job_id, _ = jobs.record_job(db, job, trusted=trusted, assessment=grade)
+    if one(db, "SELECT 1 FROM search_hits WHERE run_id=? AND job_id=?", (run, job_id)):
+        return job_id, None
+    outcome = route(db, job_id, kind, params, already)
+    db.execute(
+        """INSERT INTO search_hits SELECT ?,id,?,score,decision,grade,?,? FROM jobs WHERE id=?""",
+        (run, outcome, job.get("source", "direct"), now(), job_id),
+    )
+    return job_id, outcome
+
+
+def count_hits(db, run):
+    counts = {
+        r["route"]: r["n"]
+        for r in db.execute(
+            "SELECT route,count(*) n FROM search_hits WHERE run_id=? GROUP BY route", (run,)
+        )
+    }
+    return sum(counts.values()), sum(counts.get(item, 0) for item in QUALIFIED), counts
+
+
+def rank(store, lease):
+    run = lease["run_id"]
+    with store.tx(write=False) as db:
+        graph.owned(db, lease["id"], lease["token"])
+        row = one(db, "SELECT kind,params FROM runs WHERE id=?", (run,))
+        kind, params = row["kind"], json.loads(row["params"])
+        before = policy(db)
+        stats = Counter({"succeeded": 0, "duplicates": 0, "truncated": 0, "invalid": 0, "received": 0})
+        stats["failures"] = one(
+            db, "SELECT count(*) FROM nodes WHERE run_id=? AND state='failed'", (run,)
+        )[0]
+        ranked = candidates(db, run, kind, params, stats)
+    with store.tx() as db:
+        graph.owned(db, lease["id"], lease["token"])
+        require(policy(db) == before, "Search policy changed while ranking.")
+        _, qualified, _ = count_hits(db, run)
+        for job, trusted, grade in ranked:
+            db.execute("SAVEPOINT hit")
+            try:
+                _, outcome = record_hit(db, run, kind, params, job, trusted, grade, qualified)
+                if outcome is None:
+                    stats["duplicates"] += 1
+                if outcome in QUALIFIED:
+                    qualified += 1
+            except ValueError:
+                db.execute("ROLLBACK TO hit")
+                if kind == "saic":
+                    raise
+                stats["invalid"] += 1
+            finally:
+                db.execute("RELEASE hit")
+        ok = bool(stats["succeeded"])
+        stats["status"] = "complete" if ok else "failed"
+        if ok:
+            save_setting(db, "latest_" + kind, run)
+        db.execute("UPDATE runs SET result=? WHERE id=?", (dump(stats), run))
+        db.execute("DELETE FROM search_batches WHERE run_id=?", (run,))
+        graph.advance(
+            db,
+            lease["id"],
+            lease["token"],
+            state="done" if ok else "failed",
+            reason="" if ok else "No complete source reads.",
+            checkpoint=dict(stats),
+        )
+        event(db, "results_published" if ok else "search_failed", run, qualified=qualified)
+
+
+def process(store, lease, *, fetch=None):
+    try:
+        if lease["step"] == "fetch_source":
+            fetch_batch(store, lease, fetch or readers.fetch_source)
+        else:
+            rank(store, lease)
+    except (ValueError, OSError, TimeoutError) as exc:
+        if isinstance(exc, Problem):
+            reason = str(exc)
+        elif lease["step"] == "fetch_source":
+            status = getattr(exc, "status", None)
+            reason = (
+                f"Source returned HTTP {status}."
+                if status
+                else "A complete source read was unavailable."
+            )
+        else:
+            reason = "Posting data could not be validated."
+        with store.tx() as db:
+            try:
+                node = graph.owned(db, lease["id"], lease["token"], check_active=False)
+            except Problem:
+                return
+            if node["control"] != "active" or setting(db, "paused"):
+                graph.transition(db, node["id"], "ready", reason="Paused during read.")
+                return
+            if node["step"] == "fetch_source":
+                db.execute("UPDATE sources SET failure=? WHERE id=?", (reason, node["subject"]))
+            graph.advance(db, node["id"], lease["token"], state="retry", reason=reason)
+
+
+@tool()
+def add_supplement(store, node_id: str, token: str, postings: list[dict]):
+    require(0 < len(postings) <= 25, "Send one to 25 verified postings.")
+    with store.tx() as db:
+        node = graph.owned(db, node_id, token)
+        require(
+            node["route"] == "dot" and node["step"] == "supplement", "Claim supplemental work first."
+        )
+        run = json.loads(node["payload"])["search"]
+        session = one(db, "SELECT params,control FROM runs WHERE id=?", (run,))
+        require(session and session["control"] in {"active", "complete"}, "Search stopped.")
+        params = json.loads(session["params"])
+        _, qualified, _ = count_hits(db, run)
+        added = []
+        for data in postings:
+            job = jobs.normalize_job({**data, "source": node["subject"]})
+            job_id, outcome = record_hit(db, run, "daily", params, job, False, None, qualified)
+            if outcome:
+                added.append(job_id)
+                if outcome in QUALIFIED:
+                    qualified += 1
+        return {"added": len(added), "jobs": added}
+
+
+def results(db, run, limit, *, manual_only=False):
+    row = one(db, "SELECT * FROM runs WHERE id=? AND kind IN ('daily','saic')", (run,))
+    require(row, "Unknown search.")
+    params = json.loads(row["params"])
+    stats = json.loads(row["result"])
+    evaluated, qualified, counts = count_hits(db, run)
+    hits = rows(
+        db,
+        """SELECT h.job_id,h.score,h.route,h.decision,h.source,c.name company,j.title,
+            json_extract(j.data,'$.url') url,json_extract(j.data,'$.location') location
+            FROM search_hits h JOIN jobs j ON h.job_id=j.id JOIN companies c ON c.id=j.employer
+            WHERE run_id=? AND (NOT ? OR route='manual') ORDER BY h.score DESC,h.rowid LIMIT ?""",
+        (run, manual_only, limit),
+    )
+    shortfall = max(0, params["target"] - qualified) if row["kind"] == "daily" else None
+    return {
+        "id": run,
+        "kind": row["kind"],
+        "date": row["trigger_key"],
+        "status": stats.get("status", "failed" if row["control"] == "complete" else row["control"]),
+        **stats,
+        "target": params["target"] if shortfall is not None else None,
+        "counts": counts,
+        "evaluated": evaluated,
+        "qualified": qualified,
+        "shortfall": shortfall,
+        "jobs": hits,
+    }
+
+
+@tool()
+def get_search_results(store, run_id: str | None = None, limit: int = 40):
+    require(1 <= limit <= 500, "Limit search results to 1–500.")
+    with store.tx(write=False) as db:
+        if not run_id:
+            latest = one(
+                db, "SELECT id FROM runs WHERE kind='daily' ORDER BY created DESC,rowid DESC LIMIT 1"
+            )
+            if not latest:
+                return {"status": "not_started", "jobs": []}
+            run_id = latest[0]
+        return results(db, run_id, limit)
+
+
+@tool()
+def get_saic_review(store):
+    with store.tx(write=False) as db:
+        latest = setting(db, "latest_saic")
+        if not latest:
+            return {"status": "not_started", "jobs": []}
+        return results(db, latest, 5000, manual_only=True)

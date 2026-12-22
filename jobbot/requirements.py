@@ -14,7 +14,7 @@ def contains(text: str, term: str) -> bool:
 
 
 PREFERRED = re.compile(
-    r"\b(?:preferred|a plus|nice[ -]to[ -]have|bonus(?: points)?|desirable|ideally|optional|"
+    r"\b(?:prefer(?:red|s)?|a plus|nice[ -]to[ -]have|bonus(?: points)?|desirable|ideally|optional|"
     r"not (?:strictly )?(?:required|mandatory)|helpful|would be (?:useful|welcome|beneficial))\b",
     re.I,
 )
@@ -89,15 +89,14 @@ def clauses(description: str) -> list[Clause]:
                 if all(REQUIRED.search(p) or PREFERRED.search(p) for p in parts):
                     result.extend(Clause(p, section) for p in parts)
                     continue
-            pieces = (
-                re.split(
-                    r"\s+and\s+(?=(?:knowledge of|proficiency in|familiarity with|expertise in)\b)",
+            pieces = [part]
+            if YEARS.search(part):
+                pieces = re.split(
+                    r"\s+and\s+(?=(?:knowledge of|proficiency in|familiarity with|expertise in)\b)"
+                    rf"|(?<=experience)\s+and\s+(?!{NUMBER}\b)",
                     part,
                     flags=re.I,
                 )
-                if YEARS.search(part)
-                else [part]
-            )
             result.extend(Clause(piece, Clause(part, section).priority) for piece in pieces)
     return result
 
@@ -114,6 +113,17 @@ YEARS = re.compile(
     rf"(?:\+|(?:[-–—]|to)\s*{NUMBER}\+?|or more)?\s*[- ]?\s*(?:full\s+)?(?P<unit>years?|yrs?|months?)\b",
     re.I,
 )
+EMPLOYMENT_TERM = re.compile(
+    r"\s+(?:(?:fixed[- ]term|renewable|employment|temporary) )?"
+    r"(?:contract|assignment|term|commitment|degree|internship)\b",
+    re.I,
+)
+
+
+def tenure_mentions(text: str) -> list[re.Match[str]]:
+    return [match for match in YEARS.finditer(text) if not EMPLOYMENT_TERM.match(text, match.end())]
+
+
 EXPERIENCE = re.compile(
     r"\b(?:experience|background|professional|production|commercial|industry|enterprise|coding|"
     r"programming|engineer\w*|develop\w*|hands[ -]on|work(?:ing)?|using|used|building|projects?)\b",
@@ -126,8 +136,24 @@ UNSPECIFIED_TOOL = re.compile(
     re.I,
 )
 CREDENTIAL_ALTERNATIVE = re.compile(
-    r"\b(?:degree|licen[cs]e|certification|credential)\s+or\b|"
-    r"\bor\s+[^.;]*\b(?:degree|bachelor|master|ph\.?d|licen[cs]e|certification|credential)\b",
+    r"\b(?:degree|bachelor['’]s|master['’]s|licen[cs]e|certification|credential)"
+    rf"(?: in [^.;]{{1,100}}?)?,?\s+or\s+(?:(?:at least|a minimum of)\s+)?(?={NUMBER}\b)|"
+    r"\bor\s+(?:an? )?(?:[\w'’.-]+ ){0,4}(?:degree|bachelor|master|ph\.?d|licen[cs]e|certification|credential)\b",
+    re.I,
+)
+PEOPLE_MANAGEMENT = re.compile(
+    r"\b(?:direct reports?|people management|(?:manag(?:e|ing|ed)|supervis(?:e|ing|ed)) "
+    r"(?:(?:a|an|the|technical|engineering|software|development|\d+) )*"
+    r"(?:teams?|engineers?|developers?|employees?|staff|people))\b",
+    re.I,
+)
+LANGUAGE = re.compile(
+    r"\b(?:fluen(?:t|cy)|bilingual|multilingual|native speaker|speak|spoken and written|written and spoken)\b",
+    re.I,
+)
+AVAILABILITY = re.compile(
+    r"\b(?:on[- ]call|weekends?|(?:rotating|night|overnight|evening) shifts?|"
+    r"(?:shift|pager|support) rotation|willing(?:ness)? to travel)\b",
     re.I,
 )
 TOOLS = (
@@ -286,7 +312,7 @@ class Experience:
 
 def experience_requirements(clause: Clause, known_skills: set[str]) -> list[Experience]:
     text = clause.text
-    numbers = list(YEARS.finditer(text))
+    numbers = tenure_mentions(text)
     if not numbers or (
         clause.priority != "required"
         and not EXPERIENCE.search(text)
@@ -318,6 +344,8 @@ def experience_requirements(clause: Clause, known_skills: set[str]) -> list[Expe
         phrase = text[start:end].strip(" ,")
         tail = text[match.end() : end].strip(" ,")
         tools = mentioned_tools(tail, known_skills) or mentioned_tools(phrase, known_skills)
+        if PEOPLE_MANAGEMENT.search(phrase):
+            tools = tuple(dict.fromkeys((*tools, "people management")))
         if not tools:
             unnamed = re.search(
                 r"\b(?:experience (?:with|in|using)|using|working with)\s+([\w+#.-]+(?:\s+[\w+#.-]+){0,2})"

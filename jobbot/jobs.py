@@ -21,6 +21,8 @@ def employer_id(value):
 def normalize_job(data):
     require(isinstance(data, dict), "Expected one posting.")
     job = dict(data)
+    for name in ("manual", "closed", "trusted_source", "possible_repost", "expiry_unverified"):
+        require(type(job.get(name, False)) is bool, "Use boolean posting flags.")
     for attr in ("company", "title", "url"):
         require(
             isinstance(job.get(attr), str) and job[attr].strip(),
@@ -121,6 +123,9 @@ def strategy(job, prefs):
 
 def record_job(db, data, *, trusted=False, external_id=None, assessment=None):
     job = normalize_job(data)
+    job.pop("owner_reviewed", None)
+    if not trusted:
+        job.pop("registration", None)
     company = employer_id(job["company"])
     require(company, "Invalid employer.")
     job_id, repost = same_opening(db, job)
@@ -162,9 +167,68 @@ def record_job(db, data, *, trusted=False, external_id=None, assessment=None):
     else:
         old = one(db, "SELECT * FROM jobs WHERE id=?", (job_id,))
         require(old["employer"] == company, "Posting employer conflicts with saved history.")
-        if trusted and job.get("closed"):
-            close_posting(db, job_id)
+        previous = json.loads(old["data"])
+        app = application(db, job_id)
+        attempt = outstanding(db, job_id)
+        if (
+            trusted
+            and not app["stopped"]
+            and not app["applied_at"]
+            and (not attempt or attempt["state"] == "reserved")
+        ):
+            require(
+                previous["title"].casefold() == job["title"].casefold(),
+                "The posting title changed. Verify this opening.",
+            )
+            if job.get("closed") and not attempt:
+                close_posting(db, job_id)
+            elif app["stage"] in {"review", "ready", "held", "needs_answer", "in_progress", "recovery"}:
+                job["trusted_source"] = True
+                job["manual"] = bool(old["manual"] or job.get("manual"))
+                if previous.get("possible_repost"):
+                    job["possible_repost"] = True
+                result = (
+                    assessment
+                    if assessment and not job.get("possible_repost")
+                    else evaluate_job(db, job)
+                )
+                db.execute(
+                    """UPDATE jobs SET data=?,manual=?,decision=?,score=?,grade=?,updated=? WHERE id=?""",
+                    (
+                        dump(job),
+                        job["manual"],
+                        result["decision"],
+                        result["score"],
+                        dump(result),
+                        now(),
+                        job_id,
+                    ),
+                )
+                if app["stage"] == "in_progress" and any(
+                    job.get(k) != previous.get(k)
+                    for k in (
+                        "url",
+                        "apply_url",
+                        "description",
+                        "title",
+                        "location",
+                        "requisition",
+                        "company",
+                        "closed",
+                    )
+                ):
+                    graph.transition(
+                        db,
+                        app["node_id"],
+                        "blocked",
+                        reason="Posting changed during application. Verify the opening.",
+                    )
+                    event(db, "opening_changed", job_id)
+        elif app["stage"] == "review" and not trusted:
+            refresh_grade(db, job_id)
     for alias in aliases(job):
+        if not first and not trusted and alias not in aliases(previous):
+            continue
         db.execute("INSERT OR IGNORE INTO identities VALUES(?,?)", (alias, job_id))
     db.execute(
         """INSERT INTO sightings VALUES(?,?,?,?,?) ON CONFLICT(job_id,source,url)
@@ -214,6 +278,26 @@ def refresh_grade(db, job_id):
         (score["decision"], score["score"], dump(score), now(), job_id),
     )
     return score
+
+
+@tool(owner=True)
+def reassess_job(store, job_id: str):
+    with store.tx() as db:
+        app = application(db, job_id)
+        require(
+            app["stage"] == "review" and not app["stopped"] and not outstanding(db, job_id),
+            "Reassess an unattempted posting.",
+        )
+        result = refresh_grade(db, job_id)
+        event(db, "posting_reassessed", job_id, decision=result["decision"], score=result["score"])
+        return result
+
+
+@tool(owner=True)
+def import_url(store, url: str, company: str = ""):
+    from .readers import import_posting
+
+    return import_job(store, import_posting(url, company=company))
 
 
 def hold_reason(job, result, prefs):
@@ -288,6 +372,7 @@ def prepare_application(store, job_id: str):
         require(a["stage"] == "review", "Review a new posting before preparing it.")
         data = job_data(db, job_id)
         data["trusted_source"] = True
+        data["owner_reviewed"] = True
         db.execute("UPDATE jobs SET data=? WHERE id=?", (dump(data), job_id))
         return {"stage": queue_application(db, job_id)}
 

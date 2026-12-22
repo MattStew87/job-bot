@@ -321,9 +321,15 @@ def test_hiring_thread_fetches_only_direct_verified_ats_links():
                             "children": [{"text": f'<a href="{LEVER}">Reply</a>'}],
                         },
                         {"text": f'<p>No longer hiring</p><a href="{ASHBY}">Expired</a>'},
+                        {"text": f'<p>Former opening</p><a href="{LEVER}">Old job</a>'},
+                        {"text": f'<p>New link</p><a href="{GH}4">Removed</a>'},
                     ],
                 }
             )
+        if path == "/v0/postings/example":
+            return "[]"
+        if path == "/v1/boards/example/jobs/1234":
+            raise readers.ReadError("Unavailable", status=404)
         if path == "/v1/boards/example/jobs/123":
             return json.dumps(
                 {

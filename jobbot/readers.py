@@ -57,6 +57,10 @@ _UNSAFE_RANGES = tuple(
 )
 
 
+class MissingPosting(ValueError):
+    """An external reference was absent from a complete employer board."""
+
+
 class ReadError(ValueError):
     def __init__(self, message: str, *, status: int | None = None):
         super().__init__(message)
@@ -628,7 +632,7 @@ def _import_posting(session: _Session, url: str, company: str) -> dict:
         for job in _ats(session, kind, board, company or board):
             if key in identities(job):
                 return job
-        raise ValueError("The referenced posting was absent from the complete employer board")
+        raise MissingPosting("The referenced posting was absent from the complete employer board")
     final, payload = session.read(requested)
     initial_platform = [key for key in identities({"url": url}) if not key.startswith("url:")]
     if initial_platform and not set(initial_platform).intersection(identities({"url": final})):
@@ -689,7 +693,14 @@ def _hiring_thread(session: _Session, locator: str) -> list[dict]:
         raise ValueError("The hiring thread exceeded its posting limit")
     jobs = []
     for link in links:
-        job = _import_posting(session, link, "")
+        try:
+            job = _import_posting(session, link, "")
+        except MissingPosting:
+            continue
+        except ReadError as exc:
+            if exc.status in {404, 410}:
+                continue
+            raise
         jobs.append({**job, "source": f"hn:{number}"})
     return _distinct(jobs)
 
