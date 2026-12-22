@@ -1,0 +1,1004 @@
+[
+  {
+    "kind": "ashby",
+    "name": "Abridge",
+    "locator": "abridge",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Affirm",
+    "locator": "affirm",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Airbnb",
+    "locator": "airbnb",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Airbyte",
+    "locator": "airbyte",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Ambience Healthcare",
+    "locator": "ambiencehealthcare",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Amplitude",
+    "locator": "amplitude",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Anyscale",
+    "locator": "anyscale",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Apollo",
+    "locator": "apollo",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Artie",
+    "locator": "artie",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Asana",
+    "locator": "asana",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Ashby",
+    "locator": "ashby",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Astronomer",
+    "locator": "astronomer",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Attio",
+    "locator": "attio",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Authzed",
+    "locator": "authzed",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Automox",
+    "locator": "automox",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Baseten",
+    "locator": "baseten",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "BitGo",
+    "locator": "bitgo",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Braintrust",
+    "locator": "braintrust",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Braze",
+    "locator": "braze",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Bubble",
+    "locator": "bubble",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Calendly",
+    "locator": "calendly",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Canonical",
+    "locator": "canonical",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Cartesia",
+    "locator": "cartesia",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Cerebras",
+    "locator": "cerebras",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Checkly",
+    "locator": "checkly",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "CircleCI",
+    "locator": "circleci",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "ClickHouse",
+    "locator": "clickhouse",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "ClickUp",
+    "locator": "clickup",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Close",
+    "locator": "close",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Cloudflare",
+    "locator": "cloudflare",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Cockroach Labs",
+    "locator": "cockroachlabs",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Cognition",
+    "locator": "cognition",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Cohere",
+    "locator": "cohere",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Coinbase",
+    "locator": "coinbase",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Column",
+    "locator": "column",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Composio",
+    "locator": "composio",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Contentful",
+    "locator": "contentful",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Contentstack",
+    "locator": "contentstack",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Coursera",
+    "locator": "coursera",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Cribl",
+    "locator": "cribl",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Crusoe",
+    "locator": "crusoe",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Datadog",
+    "locator": "datadog",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Decagon",
+    "locator": "decagon",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Deepgram",
+    "locator": "deepgram",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Discord",
+    "locator": "discord",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Doppler",
+    "locator": "doppler",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Dropbox",
+    "locator": "dropbox",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Duolingo",
+    "locator": "duolingo",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Dust",
+    "locator": "dust",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "E2B",
+    "locator": "e2b",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Elastic",
+    "locator": "elastic",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "ElevenLabs",
+    "locator": "elevenlabs",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "EliseAI",
+    "locator": "eliseai",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Exa",
+    "locator": "exa",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Figma",
+    "locator": "figma",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Firecrawl",
+    "locator": "firecrawl",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Fullstory",
+    "locator": "fullstory",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "GitLab",
+    "locator": "gitlab",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Grafana Labs",
+    "locator": "grafanalabs",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Granola",
+    "locator": "granola",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Harvey",
+    "locator": "harvey",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Hex",
+    "locator": "hex",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Hightouch",
+    "locator": "hightouch",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Infisical",
+    "locator": "infisical",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Inngest",
+    "locator": "inngest",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Instacart",
+    "locator": "instacart",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Intercom",
+    "locator": "intercom",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Knock",
+    "locator": "knock",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Kong",
+    "locator": "kong",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Lambda",
+    "locator": "lambda",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "LangChain",
+    "locator": "langchain",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Lattice",
+    "locator": "lattice",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "LaunchDarkly",
+    "locator": "launchdarkly",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Letta",
+    "locator": "letta",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Lightdash",
+    "locator": "lightdash",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Linear",
+    "locator": "linear",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "LiveKit",
+    "locator": "livekit",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "LlamaIndex",
+    "locator": "llamaindex",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Lyft",
+    "locator": "lyft",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Materialize",
+    "locator": "materialize",
+    "enabled": true
+  },
+  {
+    "kind": "lever",
+    "name": "Matillion",
+    "locator": "matillion",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Mattermost",
+    "locator": "mattermost",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "MeridianLink",
+    "locator": "meridianlink",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Method",
+    "locator": "method",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Mixpanel",
+    "locator": "mixpanel",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Modal",
+    "locator": "modal",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Modern Treasury",
+    "locator": "moderntreasury",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "MongoDB",
+    "locator": "mongodb",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Monzo",
+    "locator": "monzo",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "MotherDuck",
+    "locator": "motherduck",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Mozilla",
+    "locator": "mozilla",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Mux",
+    "locator": "mux",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "n8n",
+    "locator": "n8n",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Nabla",
+    "locator": "nabla",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Netlify",
+    "locator": "netlify",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "New Relic",
+    "locator": "newrelic",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Newsela",
+    "locator": "newsela",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Notion",
+    "locator": "notion",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Okta",
+    "locator": "okta",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "PagerDuty",
+    "locator": "pagerduty",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Parallel",
+    "locator": "parallel",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Perplexity",
+    "locator": "perplexity",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Persona",
+    "locator": "persona",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Pinecone",
+    "locator": "pinecone",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Pinterest",
+    "locator": "pinterest",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Plaid",
+    "locator": "plaid",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Plain",
+    "locator": "plain",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Poolside",
+    "locator": "poolside",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "PostHog",
+    "locator": "posthog",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Prefect",
+    "locator": "prefect",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Qualtrics",
+    "locator": "qualtrics",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Railway",
+    "locator": "railway",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Ramp",
+    "locator": "ramp",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Reddit",
+    "locator": "reddit",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Reducto",
+    "locator": "reducto",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Relevance AI",
+    "locator": "relevanceai",
+    "enabled": true
+  },
+  {
+    "kind": "remotive",
+    "name": "Remotive",
+    "locator": "software-dev",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Render",
+    "locator": "render",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Replit",
+    "locator": "replit",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Resend",
+    "locator": "resend",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Robinhood",
+    "locator": "robinhood",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Roblox",
+    "locator": "roblox",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Rogo",
+    "locator": "rogo",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Rubrik",
+    "locator": "rubrik",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Runpod",
+    "locator": "runpod",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Runway",
+    "locator": "runway",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Sanity",
+    "locator": "sanity",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Sardine",
+    "locator": "sardine",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Scalar",
+    "locator": "scalar",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Scale AI",
+    "locator": "scaleai",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Sierra",
+    "locator": "sierra",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Sift",
+    "locator": "sift",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "SigNoz",
+    "locator": "signoz",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "SingleStore",
+    "locator": "singlestore",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Smartsheet",
+    "locator": "smartsheet",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Socket",
+    "locator": "socket",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Speakeasy",
+    "locator": "speakeasy",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Squarespace",
+    "locator": "squarespace",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Steel",
+    "locator": "steel",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Stripe",
+    "locator": "stripe",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Suno",
+    "locator": "suno",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Supabase",
+    "locator": "supabase",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Svix",
+    "locator": "svix",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Synthesia",
+    "locator": "synthesia",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Tavus",
+    "locator": "tavus",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Temporal",
+    "locator": "temporal",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "The Trade Desk",
+    "locator": "thetradedesk",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Tiger Data",
+    "locator": "tigerdata",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Together AI",
+    "locator": "togetherai",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Twilio",
+    "locator": "twilio",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Twitch",
+    "locator": "twitch",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Unit",
+    "locator": "unit",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Unstructured",
+    "locator": "unstructured",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Vanta",
+    "locator": "vanta",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Vercel",
+    "locator": "vercel",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Weaviate",
+    "locator": "weaviate",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Webflow",
+    "locator": "webflow",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Wikimedia",
+    "locator": "wikimedia",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Wiz",
+    "locator": "wizinc",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Workato",
+    "locator": "workato",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "WorkOS",
+    "locator": "workos",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Zapier",
+    "locator": "zapier",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Zed",
+    "locator": "zed",
+    "enabled": true
+  },
+  {
+    "kind": "ashby",
+    "name": "Zilliz",
+    "locator": "zilliz",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "ZoomInfo",
+    "locator": "zoominfo",
+    "enabled": true
+  },
+  {
+    "kind": "lever",
+    "name": "Zoox",
+    "locator": "zoox",
+    "enabled": true
+  },
+  {
+    "kind": "greenhouse",
+    "name": "Zscaler",
+    "locator": "zscaler",
+    "enabled": true
+  }
+]
