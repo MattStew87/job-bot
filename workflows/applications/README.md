@@ -1,5 +1,7 @@
 # Applications
 
+Use the [interactive application](interactive.md), [recovery](recovery.md) and [question collection](questions.md) playbooks for claimed work. The local browser handles approved native forms at an exact HTTPS destination. It disables page scripts and refuses redirects. Send unfamiliar controls and script-driven pages to an interactive owner.
+
 **Start** — Dot starts a search with the saved criteria and a batch limit. Load the approved résumé, answer library, and application permissions locally.
 
 ```mermaid

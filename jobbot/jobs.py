@@ -1,0 +1,323 @@
+import json
+import re
+from datetime import UTC, datetime
+from difflib import SequenceMatcher
+from urllib.parse import urlsplit
+
+from . import graph, saic
+from .commands import tool
+from .config import preferences
+from .db import dump, event, key, now, one, require, setting
+from .postings import canonical_url, identities, specific_link
+from .qualification import grade
+
+
+def employer_id(value):
+    return re.sub(
+        r"\s+(inc|llc|corp|corporation|ltd|limited)$", "", " ".join(re.findall(r"\w+", value.casefold()))
+    )
+
+
+def normalize_job(data):
+    require(isinstance(data, dict), "Expected one posting.")
+    job = dict(data)
+    for attr in ("company", "title", "url"):
+        require(
+            isinstance(job.get(attr), str) and job[attr].strip(),
+            "Provide an employer, title and job URL.",
+        )
+        job[attr] = job[attr].strip()
+    for attr in (
+        "company",
+        "title",
+        "description",
+        "location",
+        "apply_url",
+        "source",
+        "requisition",
+        "posted_at",
+    ):
+        require(isinstance(job.get(attr, ""), str), "Posting fields must be text.")
+    require(
+        len(dump(job)) < 250000 and len(job["title"]) < 500 and len(job["company"]) < 300,
+        "Posting too long.",
+    )
+    job["url"] = canonical_url(job["url"])
+    require(specific_link(job["url"]), "Use a specific posting link.")
+    if job.get("apply_url"):
+        job["apply_url"] = canonical_url(job["apply_url"])
+        require(specific_link(job["apply_url"]), "Verify the application route for this opening.")
+    if job.get("expires"):
+        try:
+            deadline = datetime.fromisoformat(job["expires"])
+            if deadline.tzinfo is None:
+                deadline = deadline.replace(tzinfo=UTC)
+            if deadline.timestamp() <= now():
+                job["closed"] = True
+        except (TypeError, ValueError, OverflowError):
+            job["expiry_unverified"] = True
+    if employer_id(job["company"]) in {"saic", "science applications international"} or any(
+        saic.is_posting(job.get(k, "")) for k in ("url", "apply_url")
+    ):
+        job["manual"] = True
+    return job
+
+
+def evaluate_job(db, job):
+    result = grade(job, setting(db, "profile", {}), preferences(db))
+    if (job.get("expiry_unverified") or job.get("possible_repost")) and result["decision"] == "eligible":
+        result.update(decision="insufficient", score=0)
+        result["reasons"].append("Verify posting history or expiration before applying.")
+    return result
+
+
+def aliases(job):
+    found = identities(job)
+    if job.get("requisition"):
+        found.append("company-req:" + employer_id(job["company"]) + ":" + job["requisition"].casefold())
+    return sorted(set(found))
+
+
+def same_opening(db, job):
+    keys = aliases(job)
+    require(keys, "Posting lacks a stable identity.")
+    matches = {
+        row[0]
+        for alias in keys
+        for row in db.execute("SELECT job_id FROM identities WHERE alias=?", (alias,))
+    }
+    require(len(matches) < 2, "Posting aliases refer to different jobs. Review the route.")
+    if matches:
+        return next(iter(matches)), False
+    description = " ".join(job.get("description", "").lower().split())
+    if len(description) < 80:
+        return None, False
+    for row in db.execute(
+        """SELECT id,data FROM jobs WHERE employer=? AND lower(title)=lower(?)
+                          ORDER BY updated DESC LIMIT 100""",
+        (employer_id(job["company"]), job["title"]),
+    ):
+        old = json.loads(row["data"])
+        if old.get("location", "").casefold() != job.get("location", "").casefold():
+            continue
+        if old.get("requisition") and job.get("requisition"):
+            continue
+        before = " ".join(old.get("description", "").lower().split())
+        if before == description:
+            return row["id"], False
+        if SequenceMatcher(None, before[:2500], description[:2500]).ratio() >= 0.89:
+            return None, True
+    return None, False
+
+
+def strategy(job, prefs):
+    if job.get("manual"):
+        return "manual"
+    host = urlsplit(job.get("apply_url") or job["url"]).hostname
+    if host in prefs["browser_hosts"] and host not in prefs["dot_hosts"]:
+        return "browser"
+    return "dot"
+
+
+def record_job(db, data, *, trusted=False, external_id=None, assessment=None):
+    job = normalize_job(data)
+    company = employer_id(job["company"])
+    require(company, "Invalid employer.")
+    job_id, repost = same_opening(db, job)
+    first = not job_id
+    if first:
+        job_id = external_id or key()
+        job["trusted_source"] = trusted
+        if repost:
+            job["possible_repost"] = True
+        result = assessment if assessment is not None and not repost else evaluate_job(db, job)
+        db.execute("INSERT OR IGNORE INTO companies VALUES(?,?)", (company, job["company"]))
+        db.execute(
+            "INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (
+                job_id,
+                company,
+                job["title"],
+                dump(job),
+                int(bool(job.get("manual"))),
+                result["decision"],
+                result["score"],
+                dump(result),
+                now(),
+                now(),
+            ),
+        )
+        db.execute(
+            """INSERT INTO applications(job_id,stage,strategy,created,updated)
+                   VALUES(?,?,?,?,?)""",
+            (
+                job_id,
+                "closed" if job.get("closed") else "review",
+                strategy(job, preferences(db)),
+                now(),
+                now(),
+            ),
+        )
+        event(db, "posting_reviewed", job_id, decision=result["decision"], score=result["score"])
+    else:
+        old = one(db, "SELECT * FROM jobs WHERE id=?", (job_id,))
+        require(old["employer"] == company, "Posting employer conflicts with saved history.")
+        if trusted and job.get("closed"):
+            close_posting(db, job_id)
+    for alias in aliases(job):
+        db.execute("INSERT OR IGNORE INTO identities VALUES(?,?)", (alias, job_id))
+    db.execute(
+        """INSERT INTO sightings VALUES(?,?,?,?,?) ON CONFLICT(job_id,source,url)
+               DO UPDATE SET last_seen=excluded.last_seen""",
+        (job_id, job.get("source", "direct"), job["url"], now(), now()),
+    )
+    return job_id, first
+
+
+def job_data(db, job_id):
+    saved = one(db, "SELECT data FROM jobs WHERE id=?", (job_id,))
+    require(saved, "Unknown job.")
+    return json.loads(saved[0])
+
+
+def application(db, job_id):
+    a = one(db, "SELECT * FROM applications WHERE job_id=?", (job_id,))
+    require(a, "Application not found.")
+    return a
+
+
+def outstanding(db, job_id):
+    return one(db, "SELECT * FROM attempts WHERE job_id=? AND state<>'disproved'", (job_id,))
+
+
+def close_posting(db, job_id):
+    a = application(db, job_id)
+    if (
+        outstanding(db, job_id)
+        or a["applied_at"]
+        or a["stage"] in {"closed", "skipped", "rejected", "interview", "offer"}
+    ):
+        return
+    db.execute(
+        "UPDATE applications SET stage='closed',stopped=1,updated=? WHERE job_id=?", (now(), job_id)
+    )
+    if a["node_id"]:
+        graph.transition(db, a["node_id"], "cancelled", reason="Employer closed this opening.")
+    event(db, "posting_closed", job_id)
+
+
+def refresh_grade(db, job_id):
+    job = normalize_job(job_data(db, job_id))
+    score = evaluate_job(db, job)
+    db.execute(
+        "UPDATE jobs SET decision=?,score=?,grade=?,updated=? WHERE id=?",
+        (score["decision"], score["score"], dump(score), now(), job_id),
+    )
+    return score
+
+
+def hold_reason(job, result, prefs):
+    name = employer_id(job["company"])
+    if name in {employer_id(x) for x in prefs["referral_companies"]}:
+        return "A referral opportunity is recorded for this employer."
+    if result["score"] >= prefs["hold_score"] and name in {
+        employer_id(x) for x in prefs["priority_companies"]
+    }:
+        return "A strong match at a priority employer merits a hiring manager search."
+    return None
+
+
+def queue_application(db, job_id):
+    a = application(db, job_id)
+    job = job_data(db, job_id)
+    require(
+        not a["stopped"] and not a["hold"] and not outstanding(db, job_id) and not a["applied_at"],
+        "Stopped, held or previously attempted.",
+    )
+    require(not job.get("manual"), "Manual review only.")
+    if a["node_id"] and a["stage"] != "review":
+        return a["stage"]
+    prefs = preferences(db)
+    result = refresh_grade(db, job_id)
+    require(
+        result["decision"] == "eligible" and result["score"] >= prefs["min_score"],
+        "Check eligibility and score.",
+    )
+    route = strategy(job, prefs)
+    hold = None if a["released"] else hold_reason(job, result, prefs)
+    run, _ = graph.start(db, "application", job_id, {}, budget=30)
+    node = graph.add(
+        db,
+        run,
+        "apply",
+        job_id,
+        route="dot" if route == "dot" else "local",
+        resource="browser:" + job_id,
+        wait="waiting_person" if hold else None,
+    )
+    if hold:
+        graph.add(
+            db,
+            run,
+            "research",
+            job_id,
+            route="dot",
+            payload={"company": job["company"], "title": job["title"], "url": job["url"]},
+        )
+    stage = "held" if hold else "ready"
+    db.execute(
+        "UPDATE applications SET node_id=?,stage=?,strategy=?,hold=?,updated=? WHERE job_id=?",
+        (node, stage, route, hold, now(), job_id),
+    )
+    event(db, "networking_hold" if hold else "application_ready", job_id, reason=hold)
+    return stage
+
+
+@tool()
+def import_job(store, job: dict):
+    with store.tx() as db:
+        job_id, created = record_job(db, job)
+        row = one(db, "SELECT decision,score FROM jobs WHERE id=?", (job_id,))
+        return {"job_id": job_id, "created": created, **dict(row)}
+
+
+@tool(owner=True)
+def prepare_application(store, job_id: str):
+    with store.tx() as db:
+        a = application(db, job_id)
+        require(a["stage"] == "review", "Review a new posting before preparing it.")
+        data = job_data(db, job_id)
+        data["trusted_source"] = True
+        db.execute("UPDATE jobs SET data=? WHERE id=?", (dump(data), job_id))
+        return {"stage": queue_application(db, job_id)}
+
+
+@tool(owner=True)
+def release_hold(store, job_id: str):
+    with store.tx() as db:
+        a = application(db, job_id)
+        require(a["hold"] and a["stage"] == "held" and not a["stopped"], "No active hold.")
+        db.execute(
+            "UPDATE applications SET hold=NULL,released=?,stage='ready',updated=? WHERE job_id=?",
+            (now(), now(), job_id),
+        )
+        graph.resume(db, a["node_id"], "waiting_person")
+        event(db, "hold_released", job_id)
+        return {"released": True}
+
+
+@tool(owner=True)
+def skip_job(store, job_id: str):
+    with store.tx() as db:
+        a = application(db, job_id)
+        require(
+            not a["applied_at"] and not outstanding(db, job_id),
+            "Reconcile the previous submission first.",
+        )
+        db.execute(
+            "UPDATE applications SET stage='skipped',stopped=1,updated=? WHERE job_id=?", (now(), job_id)
+        )
+        if a["node_id"]:
+            graph.transition(db, a["node_id"], "cancelled", reason="Skipped by owner")
+        event(db, "job_skipped", job_id)
+        return {"skipped": True}

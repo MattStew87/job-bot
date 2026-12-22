@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<main data-selected-posting data-posting-id="347">
+  <h1>Systems Engineer</h1>
+  <p data-company>Example Works</p>
+  <p data-job-description>Build tools for scientific simulations.</p>
+  <form data-application-form>
+    <div aria-hidden="true">
+      <label for="name">Full name</label>
+      <input id="name" name="name" required>
+    </div>
+    <label>Start window
+      <select name="start" required>
+        <option disabled selected value="">Select one</option>
+        <option value="two">Two weeks</option>
+        <option value="four">Four weeks</option>
+      </select>
+    </label>
+    <fieldset aria-describedby="condition">
+      <legend>Availability attestation</legend>
+      <p id="condition">I can work Saturdays during the first six weeks.</p>
+      <label><input type="radio" name="availability" value="y" required>Yes</label>
+      <label><input type="radio" name="availability" value="n">No</label>
+    </fieldset>
+    <label>Résumé <input type="file" name="resume" accept=".pdf"></label>
+    <label hidden>Hidden question <input name="hidden" disabled></label>
+    <label>Optional question <textarea name="optional"></textarea></label>
+    <button type="submit">Submit application</button>
+    <button type="button">Review</button>
+  </form>
+  <aside aria-label="Recommended jobs">
+    <h2>Similar Systems Engineer</h2>
+    <p>Unrelated Works</p>
+    <a href="https://unrelated.example/jobs/199/apply">Apply</a>
+  </aside>
+</main>

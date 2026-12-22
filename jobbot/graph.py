@@ -4,6 +4,7 @@ import json
 from typing import Literal
 
 from .commands import tool
+from .config import authorized
 from .db import dump, event, key, now, one, require, rows, setting
 
 READY = {"local": "ready", "dot": "waiting_dot", "model": "waiting_model"}
@@ -251,8 +252,8 @@ def get_work(store):
             db,
             "SELECT n.id,n.step,n.subject,n.reason"
             + _AVAILABLE
-            + " AND r.used<r.budget ORDER BY n.due,n.rowid LIMIT 50",
-            ("dot", "waiting_dot", now()),
+            + " AND r.used<r.budget AND (n.step<>'apply' OR ?) ORDER BY n.due,n.rowid LIMIT 50",
+            ("dot", "waiting_dot", now(), authorized(db)),
         )
 
 
