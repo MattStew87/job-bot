@@ -9,7 +9,7 @@ from pathlib import Path
 
 import uvicorn
 
-from . import gmail, inbox
+from . import activation, gmail, inbox
 from .api import app_for, launch_key
 from .commands import dispatch, schemas
 from .db import ROOT, Problem, Store, private_path, require, save_setting, setting
@@ -45,8 +45,20 @@ def parser():
     cli.add_argument("--home", type=Path, help="Private data directory outside the checkout")
     cli.add_argument("--port", type=int, default=8787)
     sub = cli.add_subparsers(dest="command", required=True)
-    for name in ["init", "serve", "open", "stop", "health", "backup", "tools"]:
+    for name in [
+        "init",
+        "serve",
+        "open",
+        "stop",
+        "health",
+        "backup",
+        "tools",
+        "review-restore",
+        "provider-key",
+    ]:
         sub.add_parser(name)
+    for name in ["authorize", "disable"]:
+        sub.add_parser(name).add_argument("permission", choices=tuple(activation.DESCRIPTIONS))
     restore = sub.add_parser("restore")
     restore.add_argument("snapshot", type=Path)
     restore.add_argument("destination", type=Path)
@@ -68,6 +80,14 @@ def run(args):
         return check_database(Store.restore(args.snapshot, args.destination))
     store = Store(args.home)
     match args.command:
+        case "review-restore":
+            return activation.review_restore(store)
+        case "provider-key":
+            return activation.save_provider_key(store)
+        case "authorize":
+            return activation.authorize(store, args.permission)
+        case "disable":
+            return activation.disable_permission(store, args.permission)
         case "connect-gmail":
             path = private_path(args.client)
             require(
@@ -99,12 +119,13 @@ def run(args):
 
 
 def main():
+    sys.stdin.reconfigure(encoding="utf-8-sig")
     sys.stdout.reconfigure(encoding="utf-8")
     try:
         result = run(parser().parse_args())
         if result is not None:
             print(json.dumps(result, ensure_ascii=False, indent=2))
-    except (Problem, OSError, ValueError, sqlite3.Error, gmail.GmailError) as exc:
+    except (Problem, OSError, ValueError, sqlite3.Error, gmail.GmailError, EOFError) as exc:
         reason = str(exc) if isinstance(exc, (Problem, gmail.GmailError)) else type(exc).__name__
         print(json.dumps({"error": reason}), file=sys.stderr)
         return 1

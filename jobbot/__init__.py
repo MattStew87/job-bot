@@ -1,9 +1,11 @@
 """Local, permission-controlled employment workflows."""
 
+from . import activation as activation
 from . import advice as advice
 from . import applications as applications
 from . import config as config
 from . import contact_options as contact_options
+from . import dashboard as dashboard
 from . import delivery as delivery
 from . import discovery as discovery
 from . import graph as graph

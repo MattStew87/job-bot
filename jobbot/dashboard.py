@@ -1,0 +1,284 @@
+"""Read models for the owner's dashboard and a minimal daily handoff."""
+
+import json
+from datetime import datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+from . import discovery, graph, jobs, scheduler
+from .commands import tool
+from .config import approved_resume
+from .db import one, require, rows, setting
+
+HISTORY = """ FROM applications a JOIN jobs j ON j.id=a.job_id JOIN companies c ON c.id=j.employer
+       LEFT JOIN nodes n ON n.id=a.node_id LEFT JOIN runs r ON r.id=n.run_id """
+EVALUATED = """SELECT subject id FROM events WHERE kind IN ('posting_reviewed','posting_reassessed') AND at>=:begin AND at<:end
+              UNION SELECT job_id FROM search_hits WHERE at>=:begin AND at<:end"""
+INTERVIEWS = """SELECT job_id FROM outcome_events WHERE kind='interview' AND active=1
+                GROUP BY job_id HAVING min(at)>=:begin AND min(at)<:end"""
+UNCERTAIN = """a.job_id IN (SELECT job_id FROM attempts WHERE state IN ('uncertain','reserved'))"""
+RECOVERY = f"""a.stopped=0 AND a.applied_at IS NULL AND
+    (a.stage IN ('verification','recovery') OR n.state IN ('blocked','failed'))
+    AND NOT ({UNCERTAIN})"""
+VIEWS = {
+    "all": "1",
+    "in_progress": """a.stage IN ('in_progress','recovery','verification','ready','held','needs_answer')
+        AND a.stopped=0 AND r.control IN ('active','paused')""",
+    "review": "a.stage='review' AND j.decision<>'unsuitable'",
+    "clarify": "a.stage='review' AND j.decision IN ('insufficient','clarify')",
+    "unsuitable": "j.decision='unsuitable'",
+    "held": "a.stage='held' AND a.stopped=0",
+    "needs_answer": "a.stage='needs_answer' AND a.stopped=0",
+    "awaiting_confirmation": UNCERTAIN,
+    "applied": "a.stage='applied'",
+    "interview": "a.stage='interview'",
+    "offer": "a.stage='offer'",
+    "rejected": "a.stage='rejected'",
+    "closed": "a.stage IN ('closed','skipped')",
+    "recovery": RECOVERY,
+    "manual": "j.manual=1",
+    "confirmed_today": "a.applied_at>=:begin AND a.applied_at<:end",
+    "evaluated_today": f"j.id IN ({EVALUATED})",
+    "invitations_today": f"j.id IN ({INTERVIEWS})",
+    "saic": """a.job_id IN (SELECT job_id FROM search_hits WHERE run_id=:saic AND route='manual')""",
+}
+SORT = {
+    "recent": "a.updated DESC,a.rowid DESC",
+    "company": "c.name COLLATE NOCASE,j.title COLLATE NOCASE",
+    "score": "j.score DESC,a.updated DESC",
+    "applied": "a.applied_at DESC",
+    "interview": "a.interview_at IS NOT NULL,julianday(a.interview_at)",
+}
+
+
+def period(db, ago=0):
+    schedule = scheduler.schedule(db)
+    today = scheduler.local_time(schedule, "daily").date() - timedelta(days=ago)
+    tz = None if schedule.timezone == "local" else ZoneInfo(schedule.timezone)
+    start = datetime.combine(today, time.min, tzinfo=tz)
+    return {
+        "date": today.isoformat(),
+        "begin": int(start.timestamp()),
+        "end": int((start + timedelta(days=1)).timestamp()),
+    }
+
+
+def counts(db, day):
+    query = f"""SELECT
+        (SELECT count(*) FROM ({EVALUATED})) evaluated,
+        (SELECT count(*) FROM applications WHERE applied_at>=:begin AND applied_at<:end) confirmed,
+        (SELECT count(DISTINCT job_id) FROM attempts WHERE dispatched>=:begin AND dispatched<:end) attempted,
+        (SELECT count(*) FROM outreach_drafts WHERE created>=:begin AND created<:end) drafts,
+        (SELECT count(*) FROM outreach_attempts WHERE state='sent' AND resolved>=:begin AND resolved<:end) sent,
+        (SELECT count(*) FROM networking_replies WHERE received>=:begin AND received<:end) replies,
+        (SELECT count(*) FROM ({INTERVIEWS})) interviews"""
+    return {"date": day["date"], **dict(one(db, query, day))}
+
+
+def _daily(db):
+    day = period(db)
+    waiting = one(
+        db,
+        f"""SELECT
+        (SELECT count(*) FROM (SELECT q.topic,q.scope FROM questions q JOIN applications a ON q.job_id=a.job_id
+            WHERE q.answer_id IS NULL AND a.stage='needs_answer' AND a.stopped=0 GROUP BY q.topic,q.scope)) questions,
+        (SELECT count(*) FROM outreach_drafts WHERE state='review') drafts,
+        (SELECT count(*) FROM outreach_attempts WHERE state='uncertain') deliveries,
+        (SELECT count(*) FROM applications WHERE stage='held' AND stopped=0) holds,
+        (SELECT count(*) FROM attempts WHERE state IN ('uncertain','reserved')) uncertain,
+        (SELECT count(*) {HISTORY} WHERE {RECOVERY}) recovery,
+        (SELECT count(*) FROM mail_messages WHERE review=1) mail,
+        (SELECT count(*) FROM jobs j JOIN applications a ON a.job_id=j.id WHERE {VIEWS["clarify"]}) clarify""",
+    )
+    work = one(
+        db,
+        """SELECT
+        (SELECT count(*) FROM nodes n JOIN runs r ON r.id=n.run_id WHERE n.step='apply' AND n.state='running' AND r.control='active') applying,
+        (SELECT count(*) FROM nodes n JOIN runs r ON r.id=n.run_id WHERE n.step='research' AND n.state='running' AND r.control='active') researching,
+        (SELECT count(*) FROM nodes n JOIN runs r ON r.id=n.run_id WHERE n.step='apply' AND n.state IN ('ready','waiting_dot') AND r.control='active') queued,
+        (SELECT count(*) FROM nodes n JOIN runs r ON r.id=n.run_id WHERE n.state='waiting_dot' AND r.control='active') waiting_dot,
+        (SELECT count(*) FROM nodes n JOIN runs r ON r.id=n.run_id WHERE n.state='blocked' AND r.control='active') blocked""",
+    )
+    session = one(db, "SELECT id FROM runs WHERE kind='daily' AND trigger_key=?", (day["date"],))
+    result = discovery.results(db, session[0], 0) if session else None
+    if result:
+        result.pop("jobs")
+    last = setting(db, "mail_status", {}).get("state", "idle")
+    return {
+        "today": counts(db, day),
+        "waiting": dict(waiting),
+        "work": dict(work),
+        "search": result,
+        "mail": {
+            "scheduled": scheduler.schedule(db).inbox,
+            "last_success": setting(db, "mail_success"),
+            "state": last,
+        },
+    }
+
+
+@tool()
+def get_daily_summary(store):
+    """Read counts without names, contact details, addresses, messages or answers."""
+    with store.tx(write=False) as db:
+        return _daily(db)
+
+
+@tool(owner=True)
+def overview(store):
+    with store.tx(write=False) as db:
+        summary = _daily(db)
+        profile = setting(db, "profile", {})
+        setup = {
+            "profile": bool(profile.get("name") and profile.get("email")),
+            "resume": bool(approved_resume(db)),
+            "preferences": bool(setting(db, "preferences", {}).get("roles")),
+        }
+        activity = rows(
+            db,
+            """SELECT e.id,e.kind,e.at,j.title,c.name company,j.id job_id
+            FROM events e LEFT JOIN jobs j ON e.subject=j.id LEFT JOIN companies c ON c.id=j.employer
+            WHERE e.kind NOT IN ('posting_reviewed','application_ready','workflow_finished','application_started',
+            'networking_query_completed','mail_sync_started','mail_dispatch_checked','outreach_reserved','outreach_dispatch_consumed')
+            ORDER BY e.id DESC LIMIT 10""",
+        )
+        return {
+            **summary,
+            "setup": setup,
+            "activity": activity,
+            "week": [counts(db, period(db, d)) for d in range(6, 0, -1)] + [summary["today"]],
+        }
+
+
+@tool(owner=True)
+def list_applications(
+    store,
+    search: str = "",
+    employer: str = "",
+    view: str = "all",
+    sort: str = "recent",
+    limit: int = 40,
+    offset: int = 0,
+):
+    require(view in VIEWS and sort in SORT, "Choose a valid filter or sort.")
+    require(
+        1 <= limit <= 100 and 0 <= offset < 2**31 and len(search) <= 300, "Use a valid application page."
+    )
+    with store.tx(write=False) as db:
+        params = {
+            **period(db),
+            "saic": setting(db, "latest_saic"),
+            "q": search.strip(),
+            "company": employer,
+            "limit": limit,
+            "offset": offset,
+        }
+        where = (
+            HISTORY
+            + " WHERE ("
+            + VIEWS[view]
+            + """) AND (:company='' OR j.employer=:company)
+            AND (:q='' OR instr(lower(c.name||' '||j.title||' '||coalesce(json_extract(j.data,'$.requisition'),'')
+                ||' '||coalesce(json_extract(j.data,'$.location'),'')||' '||coalesce(json_extract(j.data,'$.source'),'')),lower(:q)))"""
+        )
+        items = rows(
+            db,
+            """SELECT j.id job_id,c.name company,j.title,j.score,j.decision,j.manual,a.stage,a.applied_at,
+            a.updated,a.interview_stage,a.interview_at,a.hold,n.state work,r.control,
+            json_extract(j.data,'$.location') location,json_extract(j.data,'$.arrangement') arrangement,
+            json_extract(j.data,'$.salary_min') salary_min,json_extract(j.data,'$.salary_max') salary_max,
+            json_extract(j.data,'$.requisition') requisition"""
+            + where
+            + " ORDER BY "
+            + SORT[sort]
+            + ",a.job_id LIMIT :limit OFFSET :offset",
+            params,
+        )
+        return {
+            "items": items,
+            "total": one(db, "SELECT count(*)" + where, params)[0],
+            "employers": rows(db, "SELECT id,name FROM companies ORDER BY name COLLATE NOCASE"),
+        }
+
+
+@tool(owner=True)
+def application_detail(store, job_id: str):
+    with store.tx(write=False) as db:
+        app = dict(jobs.application(db, job_id))
+        job = one(db, "SELECT data, grade FROM jobs WHERE id=?", (job_id,))
+        attempts = rows(
+            db,
+            """SELECT t.id,t.state,t.created,t.dispatched,t.resolved,s.answers,s.resume_id
+              FROM attempts t LEFT JOIN submission_answers s ON s.attempt_id=t.id WHERE t.job_id=? ORDER BY t.rowid DESC""",
+            (job_id,),
+        )
+        for attempt in attempts:
+            attempt["answers"] = json.loads(attempt["answers"] or "[]")
+        docs = rows(
+            db,
+            """SELECT id,name,approved,kind FROM documents WHERE id=?
+            OR id IN (SELECT s.resume_id FROM attempts t JOIN submission_answers s ON s.attempt_id=t.id WHERE t.job_id=?)""",
+            (app["resume_id"], job_id),
+        )
+        responses = rows(
+            db,
+            "SELECT field,prompt,answer,evidence,at FROM responses WHERE job_id=? ORDER BY rowid",
+            (job_id,),
+        )
+        proofs = rows(
+            db, "SELECT kind,ref,detail,at FROM proofs WHERE job_id=? ORDER BY at DESC", (job_id,)
+        )
+        for proof in proofs:
+            proof["detail"] = json.loads(proof["detail"])
+        workflow = rows(
+            db,
+            """SELECT t.at,t.state,t.reason FROM transitions t WHERE t.node_id=? ORDER BY t.id""",
+            (app["node_id"],),
+        )
+        events = rows(
+            db, "SELECT kind,at FROM events WHERE subject=? ORDER BY id DESC LIMIT 100", (job_id,)
+        )
+        outcomes = rows(
+            db,
+            "SELECT kind,at,interview_stage,interview_at,active FROM outcome_events WHERE job_id=? ORDER BY at DESC,id DESC",
+            (job_id,),
+        )
+        return {
+            "application": app,
+            "posting": json.loads(job["data"]),
+            "grade": json.loads(job["grade"]),
+            "proofs": proofs,
+            "responses": responses,
+            "attempts": attempts,
+            "documents": docs,
+            "workflow": workflow,
+            "events": events,
+            "outcomes": outcomes,
+            "message_count": one(db, "SELECT count(*) FROM mail_messages WHERE job_id=?", (job_id,))[0],
+        }
+
+
+@tool(owner=True)
+def work_issues(store):
+    with store.tx(write=False) as db:
+        return rows(
+            db,
+            """SELECT n.id,n.step,n.state,n.reason,n.updated,r.kind,r.id run_id
+            FROM nodes n JOIN runs r ON n.run_id=r.id WHERE r.control='active'
+            AND n.state IN ('blocked','waiting_service','failed') ORDER BY n.updated DESC LIMIT 100""",
+        )
+
+
+@tool(owner=True)
+def resume_research(store, node_id: str):
+    with store.tx() as db:
+        graph.active(db)
+        node = one(
+            db,
+            """SELECT n.step,n.state FROM nodes n JOIN runs r ON n.run_id=r.id WHERE n.id=?
+            AND n.route='dot' AND n.step IN ('research','supplement','review_mail','investigate')
+            AND r.control='active'""",
+            (node_id,),
+        )
+        require(node and node["state"] == "blocked", "Choose an active interrupted research task.")
+        graph.resume(db, node_id, "blocked")
+        return {"resumed": True}

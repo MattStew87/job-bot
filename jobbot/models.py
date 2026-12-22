@@ -76,6 +76,10 @@ def set_model_settings(store, purpose: Purpose, config: ModelSettings | None):
                 "Cached input price cannot exceed the regular input price.",
             )
             configured[purpose] = config.model_dump()
+        if setting(db, "model_settings", {}) != configured:
+            permissions = setting(db, "permissions", {})
+            permissions.pop("models", None)
+            save_setting(db, "permissions", permissions)
         save_setting(db, "model_settings", configured)
         event(db, "model_settings_changed", purpose, configured=config is not None)
     return model_settings(store)

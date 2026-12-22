@@ -1,4 +1,5 @@
 from .commands import tool
+from .config import authorized
 from .db import event, now, one, require, rows, save_setting, setting, verify
 
 
@@ -6,13 +7,21 @@ from .db import event, now, one, require, rows, save_setting, setting, verify
 def system_status(store):
     with store.tx(write=False) as db:
         heartbeat = setting(db, "worker", {})
+        permissions = setting(db, "permissions", {})
         return {
             "worker": "online" if heartbeat.get("at", 0) > now() - 30 else "offline",
             "heartbeat": heartbeat.get("at"),
             "paused": setting(db, "paused", False),
             "restored": setting(db, "restored", False),
             "schema": one(db, "PRAGMA user_version")[0],
-            "permissions": setting(db, "permissions", {}),
+            "permissions": {
+                "applications": authorized(db),
+                "outreach": permissions.get("outreach") is True,
+                "channels": permissions.get("channels", [])
+                if permissions.get("outreach") is True
+                else [],
+                "models": permissions.get("models") is True,
+            },
             "connections": {
                 k: (store.root / f"{k}.dpapi").is_file() for k in ("gmail-read", "gmail-send", "openai")
             },

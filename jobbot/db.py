@@ -147,6 +147,8 @@ class Store:
 
     @classmethod
     def restore(cls, snapshot: Path, destination: Path):
+        from .activation import quarantine
+
         snapshot = private_path(snapshot)
         destination = private_path(destination)
         require(snapshot.is_file(), "Select a Job Bot backup.")
@@ -166,6 +168,7 @@ class Store:
             save_setting(db, "restored", True)
             save_setting(db, "permissions", {})
             save_setting(db, "schedules", {})
+            quarantine(db)
             db.execute("DELETE FROM logins")
             event(db, "backup_restored")
         return restored

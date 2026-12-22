@@ -1,0 +1,118 @@
+import json
+
+import pytest
+from factory import configured, posting, queued
+from test_applications import claim, reserve
+from test_outreach import drafts
+
+from jobbot import applications as apps
+from jobbot import dashboard, graph, knowledge, outcomes
+from jobbot.commands import dispatch
+from jobbot.db import Problem, one
+
+
+def test_counts_are_distinct_current_and_contain_no_candidate_context(store):
+    configured(store)
+    job_id = queued(store)
+    token = claim(store, job_id)
+    attempt = reserve(store, job_id, token)
+    apps.begin_dispatch(store, job_id, token, attempt)
+    summary = dispatch(store, "get_daily_summary", {})
+    assert (
+        summary["today"]["confirmed"],
+        summary["today"]["attempted"],
+        summary["waiting"]["uncertain"],
+    ) == (0, 1, 1)
+    assert "Test Candidate" not in json.dumps(summary)
+    apps.resolve_submission(store, job_id, "confirmed", "Owner verified receipt AB123", True)
+    outcomes.set_outcome(store, job_id, "interview")
+    outcomes.set_interview(store, job_id, "scheduled", "2027-05-02T12:00:00-05:00")
+    drafts(store)
+    summary = dashboard.get_daily_summary(store)
+    assert summary["today"]["confirmed"] == summary["today"]["interviews"] == 1
+    assert summary["waiting"]["drafts"] == 2
+    assert summary["waiting"]["uncertain"] == 0
+    assert summary["today"]["evaluated"] == 1
+    assert "example.com" not in json.dumps(summary)
+    data = dispatch(store, "overview", {}, owner=True)
+    assert len(data["week"]) == 7 and data["week"][-1] == summary["today"]
+    assert data["setup"]["resume"] and data["setup"]["preferences"]
+    assert data["activity"]
+
+
+def test_application_detail_is_owner_only_includes_frozen_proof_and_no_lease(store):
+    configured(store)
+    job_id = queued(store)
+    token = claim(store, job_id)
+    attempt = reserve(store, job_id, token)
+    apps.begin_dispatch(store, job_id, token, attempt)
+    apps.resolve_submission(store, job_id, "confirmed", "Owner verified receipt AB123", True)
+    with pytest.raises(Problem):
+        dispatch(store, "application_detail", {"job_id": job_id})
+    with store.tx() as db:
+        db.execute("DELETE FROM responses WHERE job_id=?", (job_id,))
+    detail = dashboard.application_detail(store, job_id)
+    assert detail["documents"][0]["name"] == "Resume.pdf"
+    assert detail["attempts"][0]["answers"][0]["answer"] == "Test Candidate"
+    assert detail["posting"]["description"] == posting()["description"]
+    assert detail["proofs"][0]["detail"]["evidence"] == "Owner verified receipt AB123"
+    assert token not in json.dumps(detail)
+    assert detail["workflow"][-1]["state"] == "done"
+
+
+def test_history_filters_sort_and_source_search(store):
+    configured(store)
+    first = queued(store)
+    second = queued(store, 348, company="My Synthetic Company", source="careers")
+    apps.resolve_submission(store, second, "confirmed", "Provider reference 1239876", True)
+    outcomes.set_outcome(store, second, "interview")
+    assert dashboard.list_applications(store, view="interview")["items"][0]["job_id"] == second
+    assert dashboard.list_applications(store, view="confirmed_today")["total"] == 1
+    assert dashboard.list_applications(store, view="evaluated_today")["total"] == 2
+    assert dashboard.list_applications(store, search="348")["total"] == 1
+    assert (
+        dashboard.list_applications(store, search="synthetic")["items"][0]["company"]
+        == "My Synthetic Company"
+    )
+    assert dashboard.list_applications(store, search="%")["total"] == 0
+    assert dashboard.list_applications(store, employer="example works")["total"] == 1
+    assert (
+        dashboard.list_applications(store, sort="company", limit=1, offset=1)["items"][0]["job_id"]
+        == second
+    )
+    assert dashboard.list_applications(store, view="in_progress")["items"][0]["job_id"] == first
+    for name in ["sort", "view"]:
+        with pytest.raises(Problem):
+            dispatch(store, "list_applications", {name: "invalid"}, owner=True)
+
+
+def test_grouped_questions_and_stale_browser_are_actionable(store):
+    configured(store)
+    for number in [347, 348]:
+        job_id = queued(store, number)
+        token = claim(store, job_id)
+        apps.get_candidate_context(
+            store, job_id, token, [knowledge.Field(prompt="Name a tool for dependency review")]
+        )
+        apps.record_application_progress(store, job_id, token, "questions")
+    assert dashboard.get_daily_summary(store)["waiting"]["questions"] == 1
+    job_id = queued(store, 349, company="West Coast Lab")
+    claim(store, job_id)
+    with store.tx() as db:
+        db.execute("UPDATE nodes SET expires=0 WHERE subject=?", (job_id,))
+        graph.expire(db)
+        assert one(db, "SELECT state FROM nodes WHERE subject=?", (job_id,))[0] == "blocked"
+    assert dashboard.get_daily_summary(store)["waiting"]["recovery"] == 1
+    assert dashboard.list_applications(store, view="recovery")["items"][0]["job_id"] == job_id
+
+
+def test_cancel_preserves_history_without_reporting_an_active_application(store):
+    configured(store)
+    job_id = queued(store)
+    with store.tx(write=False) as db:
+        run = one(db, "SELECT run_id FROM nodes WHERE subject=?", (job_id,))[0]
+    graph.control_run(store, run, "cancel")
+    assert dashboard.list_applications(store, view="in_progress")["total"] == 0
+    assert dashboard.list_applications(store, view="all")["total"] == 1
+    assert dashboard.list_applications(store, view="closed")["total"] == 1
+    assert not graph.get_work(store)
