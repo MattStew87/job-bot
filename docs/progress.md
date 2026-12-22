@@ -1,0 +1,16 @@
+# Implementation checklist
+
+The [assignment](../IMPLEMENTATION_PLAN.md) defines the acceptance criteria. Check a phase after its isolated verification passes. Record external account checks separately.
+
+- [x] 0. Inspect both repositories, Windows and supported integrations. Record the [design](architecture.md) and [migration inventory](migration.md).
+- [ ] 1. Private storage, installation, backups, publication checks and local dashboard.
+- [ ] 2. Resumable work, concurrent claims and the local Dot interface.
+- [ ] 3. Evidence, scoped answers, application routing and receipts.
+- [ ] 4. Discovery, qualification, usage and separate employer review.
+- [ ] 5. Gmail sync, reconciliation, interviews and outcomes.
+- [ ] 6. Networking, research, holds, exact approvals and delivery.
+- [ ] 7. Dashboard interactions and accessible layouts at two sizes.
+- [ ] 8. Migration, evaluation, restart, CI, deployment and install checks.
+- [ ] 9. Isolated daily run, final audit, synchronized commits and activation guide.
+
+Production schedules, real applications, paid model calls and outbound communications stay off during development.
