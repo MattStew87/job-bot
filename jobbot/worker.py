@@ -3,7 +3,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import applications, browser, discovery, graph, inbox, scheduler
+from . import applications, browser, delivery, discovery, graph, inbox, network, scheduler
 from .config import authorized, preferences
 from .db import Problem, Store, event, key, now, rows, save_setting, setting
 
@@ -41,6 +41,8 @@ class Worker:
         self.running = set()
         self.mail_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mail-sync")
         self.mail_task = None
+        self.sender = ThreadPoolExecutor(max_workers=1, thread_name_prefix="approved-mail")
+        self.sending = None
 
     def heartbeat(self):
         with self.store.tx() as db:
@@ -64,6 +66,7 @@ class Worker:
             scheduler.due(self.store)
             with self.store.tx() as db:
                 graph.expire(db)
+                network.retire_searches(db)
         with self.store.tx(write=False) as db:
             if setting(db, "paused") or setting(db, "restored"):
                 return
@@ -74,6 +77,8 @@ class Worker:
             self.mail_task = None
         if not self.mail_task and inbox.due(self.store):
             self.mail_task = self.mail_pool.submit(inbox.sync_once, self.store, scheduled=True)
+        if (not self.sending or self.sending.done()) and (draft := delivery.pending_email(self.store)):
+            self.sending = self.sender.submit(delivery.process_email, self.store, draft)
         while len(self.running) < slots and not self.halt.is_set():
             lease = discovery.claim_search(self.store, self.id)
             if lease:
@@ -106,9 +111,11 @@ class Worker:
         with self.store.tx() as db:
             if setting(db, "worker", {}).get("id") == self.id:
                 save_setting(db, "shutdown", self.id)
-        self.thread.join(timeout=10)
+        if self.thread.is_alive():
+            self.thread.join(timeout=10)
         self.pool.shutdown(wait=True, cancel_futures=True)
         self.mail_pool.shutdown(wait=True, cancel_futures=True)
+        self.sender.shutdown(wait=True, cancel_futures=True)
         with self.store.tx() as db:
             if setting(db, "worker", {}).get("id") == self.id:
                 save_setting(db, "worker", {})

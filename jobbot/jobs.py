@@ -340,14 +340,9 @@ def queue_application(db, job_id):
         wait="waiting_person" if hold else None,
     )
     if hold:
-        graph.add(
-            db,
-            run,
-            "research",
-            job_id,
-            route="dot",
-            payload={"company": job["company"], "title": job["title"], "url": job["url"]},
-        )
+        from .network import begin_search
+
+        begin_search(db, job_id=job_id, job=job, trigger="job:" + job_id)
     stage = "held" if hold else "ready"
     db.execute(
         "UPDATE applications SET node_id=?,stage=?,strategy=?,hold=?,updated=? WHERE job_id=?",
@@ -375,6 +370,32 @@ def prepare_application(store, job_id: str):
         data["owner_reviewed"] = True
         db.execute("UPDATE jobs SET data=? WHERE id=?", (dump(data), job_id))
         return {"stage": queue_application(db, job_id)}
+
+
+@tool(owner=True)
+def hold_application(store, job_id: str, reason: str):
+    from .network import begin_search
+
+    require(0 < len(reason.strip()) <= 500, "Provide a short reason for this hold.")
+    with store.tx() as db:
+        a = application(db, job_id)
+        node = one(db, "SELECT state FROM nodes WHERE id=?", (a["node_id"],))
+        require(
+            a["stage"] == "ready"
+            and not a["stopped"]
+            and not a["applied_at"]
+            and not outstanding(db, job_id)
+            and node
+            and node["state"] in {"ready", "waiting_dot"},
+            "Hold a queued application before it starts.",
+        )
+        graph.transition(db, a["node_id"], "waiting_person", reason=reason)
+        db.execute(
+            "UPDATE applications SET hold=?,released=NULL,stage='held',updated=? WHERE job_id=?",
+            (reason, now(), job_id),
+        )
+        event(db, "networking_hold", job_id, reason=reason)
+        return begin_search(db, job_id=job_id, job=job_data(db, job_id))
 
 
 @tool(owner=True)

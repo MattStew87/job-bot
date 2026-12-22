@@ -5,7 +5,7 @@ import re
 from collections import defaultdict
 from itertools import islice
 
-from . import gmail, graph, jobs, mail_rules, outcomes, scheduler, vault
+from . import gmail, graph, jobs, mail_rules, outcomes, outreach, scheduler, vault
 from .commands import tool
 from .db import Problem, dump, event, key, now, one, require, rows, save_setting, setting
 
@@ -100,7 +100,10 @@ def ingest(db, message):
         return False
     trusted = message.get("sender_verified") is True
     addressed = recipient_matches(message, setting(db, "mailbox"))
-    conversation = None
+    reply = outreach.match_reply(db, message) if trusted and addressed else None
+    conversation = reply["conversation_id"] if reply else None
+    if conversation:
+        kind = "networking"
     if (
         kind == "other"
         and not conversation

@@ -54,18 +54,22 @@ def save_schedules(store, schedules: Schedules):
 
 def due(store, *, at=None):
     from .discovery import start_search
+    from .network import daily
 
     launched = []
     with store.tx() as db:
         if setting(db, "paused") or setting(db, "restored"):
             return []
         config = schedule(db)
-        for kind in ("daily", "saic"):
-            if not getattr(config, kind) or not setting(db, "preferences", {}).get("roles"):
+        for kind in ("daily", "saic", "networking"):
+            if not getattr(config, kind) or (
+                kind != "networking" and not setting(db, "preferences", {}).get("roles")
+            ):
                 continue
             current = local_time(config, kind, at)
             if current.strftime("%H:%M") >= getattr(config, kind + "_time"):
-                result = start_search(db, kind, current.date().isoformat())
+                day = current.date().isoformat()
+                result = daily(db, day) if kind == "networking" else start_search(db, kind, day)
                 if result["created"]:
                     launched.append(result)
     return launched

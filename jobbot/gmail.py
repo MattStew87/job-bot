@@ -601,6 +601,7 @@ class GmailClient:
         body: str,
         thread_id: str | None = None,
         in_reply_to: str | None = None,
+        internet_message_id: str | None = None,
         references: str | None = None,
         attachments: list[tuple[str, bytes]] | None = None,
     ) -> dict:
@@ -624,6 +625,10 @@ class GmailClient:
         if self.mailbox:
             mime["From"] = self.mailbox
         mime["Subject"] = subject
+        if internet_message_id is not None:
+            if not _MESSAGE_ID.fullmatch(internet_message_id):
+                raise ValueError("The Message-ID header is invalid.")
+            mime["Message-ID"] = internet_message_id
         if in_reply_to:
             reference_ids = references.split() if references else []
             if (references and ("\n" in references or "\r" in references)) or any(

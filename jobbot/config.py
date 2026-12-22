@@ -178,6 +178,10 @@ def approve_document(store, document_id: str, approved: bool):
         doc = one(db, "SELECT * FROM documents WHERE id=?", (document_id,))
         require(doc, "Document not found.")
         db.execute("UPDATE documents SET approved=? WHERE id=?", (approved, document_id))
+        if not approved:
+            from .outreach import revoke_pending
+
+            revoke_pending(db, document_id=document_id)
         if doc["kind"] == "resume" and (approved or setting(db, "resume") == document_id):
             save_setting(db, "resume", document_id if approved else None)
             revoke_applications(db)

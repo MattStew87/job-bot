@@ -294,6 +294,10 @@ def report_task(
             and node["step"] in {"supplement", "investigate", "research", "review_mail"},
             "Use the dedicated workflow command.",
         )
+        require(
+            node["step"] != "research" or outcome != "complete",
+            "Record each query with save_contact_research until the target or a limit is reached.",
+        )
         advance(
             db,
             node_id,
