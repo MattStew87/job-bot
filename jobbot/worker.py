@@ -3,7 +3,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import applications, browser, discovery, graph, scheduler
+from . import applications, browser, discovery, graph, inbox, scheduler
 from .config import authorized, preferences
 from .db import Problem, Store, event, key, now, rows, save_setting, setting
 
@@ -39,6 +39,8 @@ class Worker:
         self.next_housekeeping = 0
         self.pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="local-work")
         self.running = set()
+        self.mail_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mail-sync")
+        self.mail_task = None
 
     def heartbeat(self):
         with self.store.tx() as db:
@@ -66,6 +68,12 @@ class Worker:
             if setting(db, "paused") or setting(db, "restored"):
                 return
             slots = preferences(db)["workers"]
+        if self.mail_task and self.mail_task.done():
+            if error := self.mail_task.exception():
+                logging.warning("Inbox check interrupted (%s)", type(error).__name__)
+            self.mail_task = None
+        if not self.mail_task and inbox.due(self.store):
+            self.mail_task = self.mail_pool.submit(inbox.sync_once, self.store, scheduled=True)
         while len(self.running) < slots and not self.halt.is_set():
             lease = discovery.claim_search(self.store, self.id)
             if lease:
@@ -100,6 +108,7 @@ class Worker:
                 save_setting(db, "shutdown", self.id)
         self.thread.join(timeout=10)
         self.pool.shutdown(wait=True, cancel_futures=True)
+        self.mail_pool.shutdown(wait=True, cancel_futures=True)
         with self.store.tx() as db:
             if setting(db, "worker", {}).get("id") == self.id:
                 save_setting(db, "worker", {})

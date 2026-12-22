@@ -1,0 +1,409 @@
+"""Single-mailbox sync with one transaction per checkpoint and no send permission."""
+
+import json
+import re
+from collections import defaultdict
+from itertools import islice
+
+from . import gmail, graph, jobs, mail_rules, outcomes, scheduler, vault
+from .commands import tool
+from .db import Problem, dump, event, key, now, one, require, rows, save_setting, setting
+
+DAY = 86400
+
+
+def connect(store, scope=gmail.READ_SCOPE):
+    name = "gmail-read" if scope == gmail.READ_SCOPE else "gmail-send"
+    with store.tx(write=False) as db:
+        account = setting(db, "mailbox")
+    return gmail.connect(
+        scope,
+        lambda: vault.get(store.root, name),
+        lambda value: vault.put(store.root, name, value),
+        mailbox=account,
+    )
+
+
+def authorize(store, client, scope):
+    name = "gmail-read" if scope == gmail.READ_SCOPE else "gmail-send"
+    with store.tx(write=False) as db:
+        expected = setting(db, "mailbox")
+    account = gmail.authorize(
+        client, scope, lambda value: vault.put(store.root, name, value), mailbox=expected
+    )
+    with store.tx() as db:
+        require(setting(db, "mailbox", account) == account, "Use the original mailbox for this profile.")
+        save_setting(db, "mailbox", account)
+        if scope == gmail.READ_SCOPE:
+            save_setting(db, "mail_due", 0)
+        else:
+            permissions = setting(db, "permissions", {})
+            permissions.pop("outreach", None)
+            save_setting(db, "permissions", permissions)
+        event(db, "gmail_authorized", name)
+    return {"connected": name}
+
+
+def history(db):
+    threads = defaultdict(list)
+    for row in db.execute(
+        "SELECT DISTINCT thread_id,job_id FROM mail_messages WHERE job_id IS NOT NULL"
+    ):
+        threads[row["job_id"]].append(row["thread_id"])
+    result = []
+    for (
+        row
+    ) in db.execute("""SELECT a.job_id,a.applied_at,coalesce(a.attempted_at,t.first_try) attempted_at,
+             c.name,j.title,json_extract(j.data,'$.url') url,json_extract(j.data,'$.requisition') requisition,
+             json_extract(j.data,'$.employer_domain') domain FROM applications a JOIN jobs j ON j.id=a.job_id
+             JOIN companies c ON c.id=j.employer LEFT JOIN
+             (SELECT job_id,min(dispatched) first_try FROM attempts WHERE dispatched IS NOT NULL GROUP BY job_id) t
+             ON t.job_id=a.job_id WHERE a.applied_at IS NOT NULL OR a.attempted_at IS NOT NULL OR t.first_try IS NOT NULL"""):
+        result.append(
+            {
+                "id": row["job_id"],
+                "company": row["name"],
+                "title": row["title"],
+                "url": row["url"],
+                "employer_domain": row["domain"],
+                "requisition": row["requisition"],
+                "attempted_at": row["attempted_at"],
+                "applied_at": row["applied_at"],
+                "thread_ids": threads[row["job_id"]],
+            }
+        )
+    return result
+
+
+def recipient_matches(message, mailbox):
+    return not mailbox or (
+        mail_rules.address(message.get("recipient", "")) == mailbox
+        and (not message.get("delivered_to") or mail_rules.address(message["delivered_to"]) == mailbox)
+    )
+
+
+def ingest(db, message):
+    require(
+        type(message.get("received_at")) is int and message["received_at"] > 0, "Invalid mail timestamp."
+    )
+    mid, thread, at = message["id"], message["thread_id"], message["received_at"]
+    if one(
+        db,
+        "SELECT id FROM mail_messages WHERE id=? UNION ALL SELECT id FROM verification_mail WHERE id=?",
+        (mid, mid),
+    ):
+        return False
+    kind = mail_rules.classify(message)
+    if kind == "verification":
+        if message.get("sender_verified") is True and at >= now() - 900:
+            db.execute("INSERT INTO verification_mail VALUES(?,?,?,NULL)", (mid, message["sender"], at))
+        return False
+    trusted = message.get("sender_verified") is True
+    addressed = recipient_matches(message, setting(db, "mailbox"))
+    conversation = None
+    if (
+        kind == "other"
+        and not conversation
+        and not (
+            trusted
+            and one(
+                db,
+                "SELECT 1 FROM mail_messages WHERE thread_id=? AND sender=? AND verified AND job_id IS NOT NULL",
+                (thread, message["sender"]),
+            )
+        )
+    ):
+        return False
+    job_id = (
+        None
+        if conversation or not addressed or kind == "alert"
+        else mail_rules.match(message, history(db))
+    )
+    if job_id and kind in outcomes.STAGES:
+        app = jobs.application(db, job_id)
+        if not app["applied_at"] and not app["attempted_at"]:
+            job_id = None
+    review = not job_id and not conversation and kind != "alert"
+    node = None
+    if review:
+        run, _ = graph.start(db, "mail_review", mid, {}, budget=3)
+        node = graph.add(
+            db, run, "review_mail", mid, route="dot", payload={"category": kind, "received": at}
+        )
+    db.execute(
+        """INSERT INTO mail_threads VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET
+               latest=max(latest,excluded.latest),first_seen=min(first_seen,excluded.first_seen)""",
+        (thread, at, at),
+    )
+    db.execute(
+        """INSERT INTO mail_messages(id,thread_id,sender,verified,received_at,subject,body,
+            internet_message_id,links,category,conversation_id,review,node_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (
+            mid,
+            thread,
+            message["sender"],
+            trusted,
+            at,
+            message["subject"][:1000],
+            message["body"][:40000],
+            message.get("internet_message_id"),
+            dump(mail_rules.alert_links(message)),
+            kind,
+            conversation,
+            review,
+            node,
+        ),
+    )
+    if job_id:
+        outcomes.attach(db, job_id, mid, kind, "rules")
+    event(db, "mail_received", mid, category=kind, review=review)
+    return True
+
+
+def due(store):
+    with store.tx(write=False) as db:
+        return (
+            not setting(db, "paused")
+            and not setting(db, "restored")
+            and (
+                setting(db, "mail_requested", False)
+                or scheduler.schedule(db).inbox
+                and setting(db, "mail_due", 0) <= now()
+            )
+        )
+
+
+def acquire(db):
+    graph.active(db)
+    graph.expire(db)
+    if one(db, "SELECT 1 FROM nodes WHERE resource='gmail:read' AND state='running'"):
+        return None
+    run, _ = graph.start(db, "gmail", key(), {}, budget=1)
+    node = graph.add(db, run, "sync_inbox", "gmail", resource="gmail:read", max_failures=1)
+    return graph.claim(db, "mail-worker", node_id=node, ttl=900)
+
+
+@tool()
+def inbox_status(store):
+    with store.tx(write=False) as db:
+        return {
+            **setting(db, "mail_status", {"state": "idle"}),
+            "scheduled": scheduler.schedule(db).inbox,
+            "last_success": setting(db, "mail_success"),
+            "next_check": setting(db, "mail_due"),
+            "pending": one(db, "SELECT count(*) FROM mail_messages WHERE review=1")[0],
+        }
+
+
+def sync_once(store, *, client=None, scheduled=False):
+    with store.tx() as db:
+        if scheduled and setting(db, "mail_requested"):
+            save_setting(db, "mail_requested", False)
+            scheduled = False
+        if scheduled and not scheduler.schedule(db).inbox:
+            return {"state": "disabled"}
+        if not (lease := acquire(db)):
+            return {"state": "busy"}
+        cursor = setting(db, "mail_cursor")
+        last = setting(db, "mail_success")
+        since = setting(db, "mail_since") or max(0, (last - DAY if last else now() - 30 * DAY))
+        save_setting(db, "mail_since", since)
+        save_setting(db, "mail_status", {"state": "reading", "at": now()})
+    count = 0
+    state = "catching_up"
+    try:
+        reader = client or connect(store)
+        for page, position in islice(reader.sync(cursor, page_size=20, since=since), 5):
+            with store.tx() as db:
+                graph.owned(db, lease["id"], lease["token"])
+                require(not scheduled or scheduler.schedule(db).inbox, "Mail monitoring paused.")
+                require(setting(db, "mail_cursor") == cursor, "Mailbox cursor changed.")
+                require(
+                    reader.mailbox
+                    and reader.mailbox == position.get("mailbox")
+                    and reader.mailbox == setting(db, "mailbox", reader.mailbox),
+                    "Mailbox identity changed.",
+                )
+                save_setting(db, "mailbox", reader.mailbox)
+                received = sum(ingest(db, m) for m in sorted(page, key=lambda m: m["received_at"]))
+                db.execute("DELETE FROM verification_mail WHERE received_at<?", (now() - 900,))
+                db.execute("UPDATE nodes SET expires=? WHERE id=?", (now() + 900, lease["id"]))
+                save_setting(db, "mail_cursor", position)
+                count += received
+                cursor = position
+        if cursor and cursor["phase"] == "history" and not cursor.get("page_token"):
+            state = "ok"
+    except gmail.GmailError as exc:
+        state = "auth_required" if exc.status in {401, 403} else "retry"
+    except (KeyError, TypeError, ValueError, OSError):
+        state = "retry"
+    with store.tx() as db:
+        try:
+            graph.owned(db, lease["id"], lease["token"], check_active=False)
+        except Problem:
+            return {"state": "interrupted"}
+        result = {"state": state, "at": now(), "received": count}
+        valid = state in {"ok", "catching_up"}
+        if state == "ok":
+            save_setting(db, "mail_success", now())
+            save_setting(db, "mail_since", None)
+        failures = 0 if valid else setting(db, "mail_failures", 0) + 1
+        save_setting(db, "mail_failures", failures)
+        wait = {
+            "ok": scheduler.schedule(db).inbox_minutes * 60,
+            "catching_up": 5,
+            "auth_required": 1800,
+            "retry": min(1800, 15 * 2 ** min(7, failures)),
+        }[state]
+        save_setting(db, "mail_due", now() + wait)
+        save_setting(db, "mail_status", result)
+        graph.transition(
+            db,
+            lease["id"],
+            "done" if valid else "failed",
+            reason="" if valid else state,
+            checkpoint=result,
+        )
+        event(db, "mail_checked", lease["run_id"], state=state, received=count)
+        return result
+
+
+@tool()
+def check_inbox(store):
+    with store.tx() as db:
+        graph.active(db)
+        require((store.root / "gmail-read.dpapi").is_file(), "Connect Gmail read access first.")
+        previous = setting(db, "mail_status", {})
+        require(previous.get("at", 0) <= now() - 30, "A recent check is already recorded.")
+        save_setting(db, "mail_requested", True)
+        return {"requested": True}
+
+
+@tool(owner=True)
+def list_mail(store, review: bool = False, job_id: str | None = None, before: int | None = None):
+    with store.tx(write=False) as db:
+        items = rows(
+            db,
+            """SELECT rowid position,* FROM mail_messages
+             WHERE (NOT ? OR review) AND (? IS NULL OR job_id=?) AND (? IS NULL OR rowid<?)
+             ORDER BY rowid DESC LIMIT 100""",
+            (review, job_id, job_id, before, before),
+        )
+        for item in items:
+            item["links"] = json.loads(item["links"])
+        return items
+
+
+@tool()
+def review_mail_context(store, node_id: str, token: str):
+    with store.tx(write=False) as db:
+        node = graph.owned(db, node_id, token)
+        require(node["step"] == "review_mail", "Claim a mail review first.")
+        msg = one(db, "SELECT * FROM mail_messages WHERE node_id=? AND review=1", (node_id,))
+        require(msg, "Message already handled.")
+        excerpt = msg["subject"] + "\n" + msg["body"][:700]
+        excerpt = re.sub(r"\S*@\S+|https?://\S+|\+?\d[ ()-]*(?:\d[ ()-]*){8,}", "[omitted]", excerpt)
+        return {
+            "category": msg["category"],
+            "sender_domain": msg["sender"].partition("@")[2],
+            "verified": bool(msg["verified"]),
+            "excerpt": excerpt[:600],
+            "received": msg["received_at"],
+        }
+
+
+@tool(owner=True)
+def issuer_rules(store):
+    with store.tx(write=False) as db:
+        return setting(db, "issuers", {})
+
+
+@tool(owner=True)
+def set_issuers(store, company: str, issuers: list[str]):
+    employer = jobs.employer_id(company)
+    require(employer and len(issuers) <= 20, "Check the employer name and approved issuers.")
+    allowed = sorted({i.casefold().strip() for i in issuers})
+    for issuer in allowed:
+        require(
+            mail_rules.address(issuer) == issuer
+            and issuer
+            or re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z]{2,}", issuer),
+            "Use an exact sender or domain.",
+        )
+    with store.tx() as db:
+        mappings = setting(db, "issuers", {})
+        if allowed:
+            mappings[employer] = allowed
+        else:
+            mappings.pop(employer, None)
+        save_setting(db, "issuers", mappings)
+        event(db, "issuer_rules_updated", employer)
+        return mappings
+
+
+def bound_challenge(db, job_id, mid):
+    graph.active(db)
+    message = one(db, "SELECT * FROM verification_mail WHERE id=? AND consumed IS NULL", (mid,))
+    require(message and message["received_at"] >= now() - 900, "This verification is unavailable.")
+    job = jobs.job_data(db, job_id)
+    employer = jobs.employer_id(job["company"])
+    allowed = setting(db, "issuers", {}).get(employer, [])
+    sender = message["sender"]
+    issuer = next((v for v in (sender, sender.rpartition("@")[2]) if v in allowed), None)
+    require(issuer, "Verify this issuer with the employer before proceeding.")
+    address = mail_rules.address(setting(db, "profile", {}).get("email", ""))
+    require(address and setting(db, "mailbox") == address, "Confirm the application recipient.")
+    recent = rows(
+        db,
+        """SELECT a.job_id,coalesce(a.attempted_at,n.updated) started FROM applications a
+             JOIN jobs j ON j.id=a.job_id LEFT JOIN nodes n ON n.id=a.node_id
+             WHERE j.employer=? AND a.stage IN ('awaiting_confirmation','verification','in_progress')
+             AND a.stopped=0 AND a.hold IS NULL AND coalesce(a.attempted_at,n.updated) BETWEEN ? AND ?""",
+        (employer, now() - 900, message["received_at"]),
+    )
+    require(
+        len(recent) == 1 and recent[0]["job_id"] == job_id, "A unique recent application is required."
+    )
+    return {
+        "issuer": issuer,
+        "recipient": address,
+        "employer": job["company"],
+        "attempted_at": recent[0]["started"],
+    }
+
+
+def verification(store, job_id, message_id, *, client=None):
+    with store.tx(write=False) as db:
+        criteria = bound_challenge(db, job_id, message_id)
+    try:
+        reader = client or connect(store)
+        require(reader.mailbox == criteria["recipient"], "Check Gmail access.")
+        code = reader.verification_code(message_id, **criteria, now=now())
+    except gmail.GmailError:
+        raise Problem("Check Gmail access and retry verification.") from None
+    require(code, "Could not verify a unique code for this application.")
+    with store.tx() as db:
+        require(bound_challenge(db, job_id, message_id) == criteria, "Verification criteria changed.")
+        db.execute("UPDATE verification_mail SET consumed=? WHERE id=?", (now(), message_id))
+    return {"code": code}
+
+
+@tool(owner=True)
+def verification_messages(store, job_id: str):
+    with store.tx(write=False) as db:
+        available = []
+        for msg in rows(
+            db,
+            "SELECT id,sender,received_at FROM verification_mail WHERE consumed IS NULL ORDER BY received_at DESC LIMIT 10",
+        ):
+            try:
+                bound_challenge(db, job_id, msg["id"])
+            except Problem:
+                continue
+            available.append(msg)
+        return available
+
+
+@tool(owner=True)
+def read_verification(store, job_id: str, message_id: str):
+    return verification(store, job_id, message_id)

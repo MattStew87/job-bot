@@ -9,9 +9,10 @@ from pathlib import Path
 
 import uvicorn
 
+from . import gmail, inbox
 from .api import app_for, launch_key
 from .commands import dispatch, schemas
-from .db import ROOT, Problem, Store, require, save_setting, setting
+from .db import ROOT, Problem, Store, private_path, require, save_setting, setting
 from .system import check_database
 from .worker import Worker
 
@@ -52,6 +53,11 @@ def parser():
     call = sub.add_parser("tool")
     call.add_argument("name")
     call.add_argument("--stdin", action="store_true", help="Read a JSON object from stdin")
+    auth = sub.add_parser(
+        "connect-gmail", help="Grant a single Gmail permission in Google's consent window."
+    )
+    auth.add_argument("scope", choices=("read", "send"))
+    auth.add_argument("client", type=Path, help="Desktop OAuth client file outside Git")
     return cli
 
 
@@ -62,6 +68,14 @@ def run(args):
         return check_database(Store.restore(args.snapshot, args.destination))
     store = Store(args.home)
     match args.command:
+        case "connect-gmail":
+            path = private_path(args.client)
+            require(
+                path.is_file() and path.stat().st_size <= 65536,
+                "Choose a private desktop OAuth JSON file.",
+            )
+            scope = gmail.READ_SCOPE if args.scope == "read" else gmail.SEND_SCOPE
+            return inbox.authorize(store, json.loads(path.read_bytes()), scope)
         case "init" | "health":
             return check_database(store)
         case "serve":
@@ -90,8 +104,8 @@ def main():
         result = run(parser().parse_args())
         if result is not None:
             print(json.dumps(result, ensure_ascii=False, indent=2))
-    except (Problem, OSError, ValueError, sqlite3.Error) as exc:
-        reason = str(exc) if isinstance(exc, Problem) else type(exc).__name__
+    except (Problem, OSError, ValueError, sqlite3.Error, gmail.GmailError) as exc:
+        reason = str(exc) if isinstance(exc, (Problem, gmail.GmailError)) else type(exc).__name__
         print(json.dumps({"error": reason}), file=sys.stderr)
         return 1
     return 0

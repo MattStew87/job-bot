@@ -465,7 +465,12 @@ def resolve_submission(
             if app["stopped"] or app["hold"]:
                 stage = "skipped" if app["stopped"] else "held"
             if stage == "ready":
-                route = one(db, "SELECT route FROM nodes WHERE id=?", (app["node_id"],))[0]
+                node = one(db, "SELECT run_id,route FROM nodes WHERE id=?", (app["node_id"],))
+                db.execute(
+                    "UPDATE runs SET control='active',finished=NULL WHERE id=? AND control='complete'",
+                    (node["run_id"],),
+                )
+                route = node["route"]
                 graph.transition(db, app["node_id"], graph.READY[route])
             db.execute(
                 "UPDATE applications SET stage=?,blocker=NULL,attempted_at=NULL,updated=? WHERE job_id=?",

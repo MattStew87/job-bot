@@ -1,0 +1,145 @@
+import pytest
+
+from jobbot.mail_rules import alert_links, classify, match, verification_code
+
+
+@pytest.fixture
+def msg():
+    return {
+        "id": "mail1",
+        "thread_id": "thread1",
+        "sender": "Recruiting <jobs@example.com>",
+        "recipient": "candidate@example.test",
+        "subject": "We received your application for Software Engineer at Example Labs.",
+        "body": "Thank you for applying.",
+        "received_at": 102,
+        "sender_verified": True,
+    }
+
+
+@pytest.fixture
+def job():
+    return {
+        "id": "job1",
+        "company": "Example Labs",
+        "title": "Software Engineer",
+        "url": "https://example.com/jobs/software-engineer",
+        "requisition": "REQ-42",
+        "attempted_at": 100,
+        "applied_at": None,
+        "thread_ids": [],
+    }
+
+
+@pytest.mark.parametrize(
+    ("subject", "body", "kind"),
+    [
+        ("Application update", "We will not move forward with your application.", "rejection"),
+        ("Interview invitation", "Select a time.", "interview"),
+        ("Next step", "Please complete the technical assessment.", "assessment"),
+        ("Your job offer", "", "offer"),
+        ("New jobs for you", "", "alert"),
+        ("Regarding a position", "Are you open to a new role?", "recruiter"),
+        ("Your access code is 456789", "", "verification"),
+        ("Update", "We're reviewing the progress today.", "other"),
+        (
+            "Re: Application received",
+            "Can you tell me more?\n\nOn Tuesday, Example wrote:\nYour application was received.",
+            "other",
+        ),
+        ("Application received", "We regret to inform you we will not be moving forward.", "rejection"),
+        (
+            "Application received",
+            "If you're a match, we may schedule an interview. Thank you for applying.",
+            "receipt",
+        ),
+    ],
+)
+def test_classifies_job_mail(subject, body, kind):
+    assert classify({"subject": subject, "body": body}) == kind
+
+
+def test_matches_unique_role_with_employer_and_application_evidence(msg, job):
+    assert classify(msg) == "receipt"
+    assert match(msg, [job]) == "job1"
+    assert match({**msg, "sender_verified": False}, [job]) is None
+    assert match({**msg, "received_at": 99}, [job]) is None
+    assert match(msg, [{**job, "attempted_at": None}]) is None
+    assert match(msg, [job, {**job, "id": "job2"}]) is None
+    assert match({**msg, "sender": "jobs@example.com.untrusted.test"}, [job]) is None
+    assert match(msg, [{**job, "title": "Senior Software Engineer"}]) is None
+
+
+def test_thread_and_requisition_evidence_fail_closed_on_conflict(msg, job):
+    company_only = {**msg, "subject": "Thank you for applying to Example Labs"}
+    assert match(company_only, [job]) is None
+    assert match(company_only, [{**job, "thread_ids": ["thread1"]}]) == "job1"
+    assert match({**company_only, "body": "Requisition: REQ-42"}, [job]) == "job1"
+    wrong_job = {**job, "id": "job2", "title": "Analyst", "thread_ids": ["thread1"]}
+    assert match(msg, [job, wrong_job]) is None
+    assert match({**msg, "body": "Job ID: REQ-98"}, [job]) is None
+    assert match({**msg, "body": "Application for Analyst role."}, [job]) is None
+    assert match({**msg, "body": "Application for Software Engineer at Other Employer."}, [job]) is None
+
+
+def test_shared_ats_requires_employer_and_role_or_requisition(msg, job, monkeypatch):
+    monkeypatch.setattr("jobbot.mail_rules._ATS_DOMAINS", ("board.example.test",))
+    ats = {**msg, "sender": "jobs@board.example.test"}
+    assert match(ats, [job]) == "job1"
+    assert match({**ats, "subject": "Application received: Software Engineer"}, [job]) is None
+    assert match({**ats, "subject": "Application received at Example Labs"}, [job]) is None
+
+
+def test_alerts_return_only_clean_posting_urls_from_authenticated_source(msg):
+    alert = {
+        **msg,
+        "subject": "Your new jobs",
+        "body": (
+            "https://example.com/jobs/123?tracker=private#anchor\n"
+            "https://example.com/jobs/123\n"
+            "https://example.com/jobs/redirect/1\n"
+            "https://example.com/jobs/\x25123%2f..%2f1\n"
+            "https://example.com.untrusted.test/jobs/1\n"
+            "https://example.com@untrusted.test/jobs/1\n"
+            "http://example.com/jobs/3\n"
+            "https://example.com/login\n"
+        ),
+        "links": ["https://example.com/positions/4?token=hidden"],
+    }
+    assert alert_links(alert) == ["https://example.com/jobs/123", "https://example.com/positions/4"]
+    assert alert_links({**alert, "sender_verified": False}) == []
+
+
+def test_verification_code_is_bound_to_issuer_recipient_employer_and_attempt(msg):
+    message = {
+        **msg,
+        "sender": "verification@example.com",
+        "subject": "Verify your email for Example Labs",
+        "body": "Use this verification code:\n\n123456",
+        "delivered_to": "candidate@example.test",
+    }
+    criteria = dict(
+        issuer="verification@example.com",
+        recipient="candidate@example.test",
+        employer="Example Labs",
+        attempted_at=100,
+        now=110,
+    )
+    assert verification_code(message, **criteria) == "123456"
+    for changes in [
+        {"issuer": "other@example.com"},
+        {"issuer": "example.com.untrusted.test"},
+        {"recipient": "different@example.test"},
+        {"employer": "Other Labs"},
+        {"attempted_at": 103},
+        {"now": 1001},
+    ]:
+        assert verification_code(message, **(criteria | changes)) is None
+    assert verification_code({**message, "sender_verified": False}, **criteria) is None
+    assert verification_code({**message, "delivered_to": "elsewhere@example.test"}, **criteria) is None
+    assert (
+        verification_code(
+            {**message, "body": "Use this verification code: 123456 or 543210"}, **criteria
+        )
+        is None
+    )
