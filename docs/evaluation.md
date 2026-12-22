@@ -8,6 +8,7 @@ npm.cmd run build
 .\.venv\Scripts\python.exe -m tools.evaluate --gate
 .\.venv\Scripts\python.exe -m tools.evaluate --cases evals/independent.json --gate
 .\.venv\Scripts\python.exe -m tools.evaluate --cases evals/holdout.json --gate --details
+.\.venv\Scripts\python.exe -m tools.evaluate --cases evals/field.json --gate --details
 ```
 
 ## Qualification
@@ -19,10 +20,13 @@ Each independent writer used fictional facts and wrote labels before running the
 | qualification | 84.38% | 87.10% | 67/80 | 80/80 |
 | independent | 83.33% | 89.29% | 70/84 | 84/84 |
 | holdout | 84.91% | 86.54% | 101/120 | 118/120 |
+| field | 79.07% | 62.96% | 83/120 | 119/120 |
 
-The last cohort was frozen before scoring at commit `382147a`. Its first run wrongly approved eight cases and missed seven eligible jobs. Scoped residence, language, shift requirements, degree alternatives and professional experience drove the changes. The replay has 100% binary precision and recall across the three unchanged files. Two conflicting postings get clarify instead of insufficient. Both still require review. The command also reports unknowns held, hard exclusions, review retention, false rejections, missed eligible roles, a confusion matrix and a dataset hash.
+The holdout cohort was frozen before scoring at commit `382147a`. Its first run wrongly approved eight cases and missed seven eligible jobs. Scoped residence, language, shift requirements, degree alternatives and professional experience drove the changes. The replay has 100% binary precision and recall across the first three unchanged files. Two conflicting postings get clarify instead of insufficient. Both still require review.
 
-All three sets now serve as regression tests. They do not estimate live accuracy. Exact labels are judgment calls, the geography rules do not calculate travel distances and unfamiliar language can still hide a requirement. Preserve initial predictions when adding a fresh set. Freeze it before inspection. Never edit labels to pass the gate.
+The field cohort was frozen at SHA-256 `e6242cdcffa15d8ce31111c984dcf270fe21e0979b16274004f336f0d52305b3` and first run with the grader in `b7f2996`. Longer postings exposed title-only filtering, mixed priorities in a sentence and incomplete tool and employment context. The first run missed 20 of 54 eligible openings, wrongly approved nine and hard-rejected 15 that deserved retention. The revised rules reach 53/54 recall and 53/53 precision on replay. One API ownership record does not establish two years of REST work. That posting remains in review.
+
+All four sets now serve as regression tests. They do not estimate live accuracy. The command reports unknowns held, hard exclusions, review retention, false rejections, missed eligible roles, a confusion matrix and a dataset hash. Exact labels are judgment calls, the geography rules do not calculate travel distances and unfamiliar language can still hide a requirement. Preserve initial predictions when adding a fresh set. Freeze it before inspection. Never edit labels to pass the gate.
 
 ## Other evidence
 

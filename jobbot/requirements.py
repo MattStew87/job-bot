@@ -15,12 +15,15 @@ def contains(text: str, term: str) -> bool:
 
 PREFERRED = re.compile(
     r"\b(?:prefer(?:red|s)?|a plus|nice[ -]to[ -]have|bonus(?: points)?|desirable|ideally|optional|"
-    r"not (?:strictly )?(?:required|mandatory)|helpful|would be (?:useful|welcome|beneficial))\b",
+    r"ideal (?:applicant|candidate)|not (?:strictly )?(?:required|mandatory)|"
+    r"no (?:prior )?(?:[\w+#.-]+ ){0,4}experience (?:is )?(?:required|necessary)|"
+    r"helpful|would be (?:useful|welcome|beneficial))\b",
     re.I,
 )
 REQUIRED = re.compile(
     r"\b(?:must(?:[- ]have)?|(?:is |are )?required|minimum|mandatory|essential|need to|"
-    r"(?:we|you|candidates?|applicants?) (?:need|require)|requires)\b",
+    r"(?:we|you|candidates?|applicants?) (?:need|require|expect)|requires|requirements include|"
+    r"(?:is|are) necessary|firm requirement)\b",
     re.I,
 )
 HEADING = re.compile(
@@ -47,6 +50,42 @@ class Clause:
         if preference:
             return "preferred"
         return self.section
+
+
+def _priority_groups(text: str) -> list[str]:
+    if not REQUIRED.search(text) or not PREFERRED.search(text):
+        return [text]
+    # Keep lists together until an explicit change of priority.
+    groups = []
+    start = 0
+    priority = ""
+    for item in re.finditer(r"(?:^|,\s+|\s+and\s+)(.+?)(?=,\s+|\s+and\s+|$)", text, re.I):
+        marker = Clause(item[1]).priority
+        if marker and priority and priority != marker:
+            groups.append(text[start : item.start()])
+            start = item.start(1)
+        priority = marker or priority
+    return [*groups, text[start:]]
+
+
+def _conditions(part: str, section: str) -> list[Clause]:
+    first = YEARS.search(part)
+    if not first:
+        return [Clause(part, section)]
+    priority = Clause(part, section).priority
+    prefix = re.search(r"\s+and\s+(?:have )?(?:at least )?$", part[: first.start()], re.I)
+    conditions = []
+    if prefix:
+        conditions.append(Clause(part[: prefix.start()], priority))
+        part = part[prefix.end() :]
+    pieces = re.split(
+        r"(?:\s+and\s+|,\s+(?:plus\s+)?)(?=(?:knowledge of|proficiency (?:in|with)|familiarity with|expertise in|"
+        r"exposure to|fluency in|(?:be )?comfortable (?:in|with)|(?:have )?experience (?:in|with))\b)"
+        rf"|(?<=experience)\s+and\s+(?!(?:at least )?{NUMBER}\b)",
+        part,
+        flags=re.I,
+    )
+    return conditions + [Clause(piece, priority) for piece in pieces]
 
 
 def clauses(description: str) -> list[Clause]:
@@ -84,20 +123,8 @@ def clauses(description: str) -> list[Clause]:
         ):
             if not (part := part.strip()):
                 continue
-            if REQUIRED.search(part) and PREFERRED.search(part):
-                parts = re.split(r",\s+|\s+and\s+", part, flags=re.I)
-                if all(REQUIRED.search(p) or PREFERRED.search(p) for p in parts):
-                    result.extend(Clause(p, section) for p in parts)
-                    continue
-            pieces = [part]
-            if YEARS.search(part):
-                pieces = re.split(
-                    r"\s+and\s+(?=(?:knowledge of|proficiency in|familiarity with|expertise in)\b)"
-                    rf"|(?<=experience)\s+and\s+(?!{NUMBER}\b)",
-                    part,
-                    flags=re.I,
-                )
-            result.extend(Clause(piece, Clause(part, section).priority) for piece in pieces)
+            for group in _priority_groups(part):
+                result.extend(_conditions(group, section))
     return result
 
 
@@ -109,7 +136,7 @@ WORDS = {
 }
 NUMBER = rf"(?:\d+(?:\.\d+)?|{'|'.join(WORDS)})"
 YEARS = re.compile(
-    rf"(?<![\w.,])(?P<number>{NUMBER})(?:\s*\((?P<digits>\d+)\))?\s*"
+    rf"(?<![\w.,])(?P<number>{NUMBER}|a(?= (?:full )?(?:year|month)\b))(?:\s*\((?P<digits>\d+)\))?\s*"
     rf"(?:\+|(?:[-–—]|to)\s*{NUMBER}\+?|or more)?\s*[- ]?\s*(?:full\s+)?(?P<unit>years?|yrs?|months?)\b",
     re.I,
 )
@@ -121,7 +148,23 @@ EMPLOYMENT_TERM = re.compile(
 
 
 def tenure_mentions(text: str) -> list[re.Match[str]]:
-    return [match for match in YEARS.finditer(text) if not EMPLOYMENT_TERM.match(text, match.end())]
+    return [
+        match
+        for match in YEARS.finditer(text)
+        if not EMPLOYMENT_TERM.match(text, match.end())
+        and not (
+            match["number"].lower() == "a"
+            and re.search(r"(?:\d[kK]?|once|twice|times?)\s+$", text[: match.start()])
+        )
+    ]
+
+
+def duration_years(match: re.Match[str]) -> float:
+    number = (match["digits"] or match["number"]).casefold()
+    if number == "a":
+        number = "one"
+    years = float(WORDS[number] if number in WORDS else number)
+    return years / 12 if match["unit"].casefold().startswith("month") else years
 
 
 EXPERIENCE = re.compile(
@@ -148,12 +191,14 @@ PEOPLE_MANAGEMENT = re.compile(
     re.I,
 )
 LANGUAGE = re.compile(
-    r"\b(?:fluen(?:t|cy)|bilingual|multilingual|native speaker|speak|spoken and written|written and spoken)\b",
+    r"\b(?:fluen(?:t|cy)|bilingual|multilingual|native speaker|speak|spoken and written|written and spoken|"
+    r"(?:calls?|meetings?|conversations?|interviews?) in (?:both )?(?-i:[A-Z])\w+ and (?-i:[A-Z])\w+)\b",
     re.I,
 )
+STANDARD = re.compile(r"\b(?:ISO[ -]?\d{4,5}|HIPAA|GDPR|PCI[- ]DSS|SOC 2)\b", re.I)
 AVAILABILITY = re.compile(
     r"\b(?:on[- ]call|weekends?|(?:rotating|night|overnight|evening) shifts?|"
-    r"(?:shift|pager|support) rotation|willing(?:ness)? to travel)\b",
+    r"(?:shift|pager|support) rotation|willing(?:ness)? to travel|overnight|saturdays?|sundays?)\b",
     re.I,
 )
 TOOLS = (
@@ -211,13 +256,41 @@ TOOLS = (
     "NumPy",
     "PyTorch",
     "TensorFlow",
+    "gRPC",
+    "REST",
+    "GraphQL",
 )
-TOOL_ALIASES = {"postgres": "postgresql", "golang": "go", "google cloud": "gcp", "nodejs": "node.js"}
+TOOL_ALIASES = {
+    "postgres": "postgresql",
+    "golang": "go",
+    "google cloud": "gcp",
+    "nodejs": "node.js",
+    "rest api": "rest",
+    "rest apis": "rest",
+    "restful": "rest",
+    "amazon web services": "aws",
+    "apache airflow": "airflow",
+    "apache kafka": "kafka",
+    "apache spark": "spark",
+}
 
 
 def tool_key(text: str) -> str:
     key = normalized(text)
     return TOOL_ALIASES.get(key, key)
+
+
+def language_requirement(text: str) -> bool:
+    def keep_spoken(match: re.Match[str]) -> str:
+        if all(tool_key(word) in _TECHNOLOGIES for word in match.groups() if word):
+            return ""
+        return match[0]
+
+    language = re.sub(r"(?i:\bfluen(?:t|cy) in )([\w+#]+)(?: and ([A-Z]\w+))?", keep_spoken, text)
+    return bool(LANGUAGE.search(language))
+
+
+_TECHNOLOGIES = {tool_key(name) for name in TOOLS}
 
 
 def listed_skills(clause: Clause) -> tuple[str, ...]:
@@ -255,17 +328,20 @@ def mentioned_tools(text: str, known_skills: set[str]) -> tuple[str, ...]:
     # Technology names outside the dictionary still require evidence in explicit skill slots.
     slots = re.findall(
         r"(?i:\b(?:experience (?:with|in|using)|knowledge of|proficiency (?:with|in)|"
-        r"familiarity with|expertise in|know|either|or|and))\s+([A-Z][a-zA-Z0-9+#.-]{1,32})\b",
+        r"familiarity with|expertise in|worked with|know|either|or|and))\s+([A-Z][a-zA-Z0-9+#.-]{1,32})\b",
         text,
     )
-    extra = (
-        slots
-        if re.search(r"\b(?:experience|familiarity|proficiency|knowledge|expertise|know)\b", text, re.I)
-        else ()
-    )
+    extra = []
+    if re.search(
+        r"\b(?:experience|familiarity|proficiency|knowledge|expertise|know|worked with)\b", text, re.I
+    ):
+        extra = [slot for slot in slots if slot not in {"Apache", "Google", "Amazon", "Microsoft"}]
+    standards = STANDARD.findall(text)
     return tuple(
         dict.fromkeys(
-            tool_key(tool) for tool in (*TOOLS, *sorted(known_skills), *extra) if contains(text, tool)
+            tool_key(tool)
+            for tool in (*TOOLS, *TOOL_ALIASES, *sorted(known_skills), *extra, *standards)
+            if contains(text, tool)
         )
     )
 
@@ -335,10 +411,7 @@ def experience_requirements(clause: Clause, known_skills: set[str]) -> list[Expe
     )
     result = []
     for i, match in enumerate(numbers):
-        number = (match["digits"] or match["number"]).casefold()
-        years = float(WORDS[number] if number in WORDS else number)
-        if match["unit"].casefold().startswith("month"):
-            years /= 12
+        years = duration_years(match)
         start = 0 if i == 0 else match.start()
         end = numbers[i + 1].start() if i + 1 < len(numbers) else len(text)
         phrase = text[start:end].strip(" ,")
@@ -350,7 +423,7 @@ def experience_requirements(clause: Clause, known_skills: set[str]) -> list[Expe
             unnamed = re.search(
                 r"\b(?:experience (?:with|in|using)|using|working with)\s+([\w+#.-]+(?:\s+[\w+#.-]+){0,2})"
                 r"|^(?:of|in|with)\s+([\w+#.-]+(?:\s+[\w+#.-]+){0,3}?)\s+experience\b"
-                r"|^(?:of|in|with)\s+([\w+#.-]+)(?=\s+(?:is )?required\b|$)",
+                r"|^(?:of|in|with|as(?: an?)?)\s+([\w-]+ engineer(?:ing)?|[\w+#.-]+)(?=\s+(?:is )?required\b|[.]?$)",
                 tail,
                 re.I,
             )
@@ -363,16 +436,21 @@ def experience_requirements(clause: Clause, known_skills: set[str]) -> list[Expe
                     re.I,
                 ):
                     tools = (tool_key(subject),)
-        priority = Clause(phrase, clause.section).priority
-        personal = r"\b(?:personal|side|academic|hobby|school|portfolio|coursework|projects? (?:count|accepted))\b"
-        professional = r"\b(?:professional|production|industry|enterprise|commercial|employment|paid)\b"
+        priority = Clause(phrase, clause.priority).priority
+        personal = (
+            r"\b(?:personal|side|academic|hobby|school|portfolio|coursework|projects? (?:count|accepted)|"
+            r"open[- ]source|outside (?:paid )?employment)\b"
+        )
+        professional = (
+            r"\b(?:professional(?:ly)?|production|industry|enterprise|commercial|employment|paid)\b"
+        )
         if re.search(personal, phrase, re.I) and not re.search(
             r"\b(?:excluding|does not include|does not count|only)\b", phrase, re.I
         ):
             scope = "coding"
         elif re.search(professional, phrase, re.I):
             scope = "professional"
-        elif re.search(r"\b(?:coding|programming)\b", phrase, re.I):
+        elif re.search(r"\b(?:coding|programming|writing code)\b", phrase, re.I):
             scope = "coding"
         else:
             scope = "general"
@@ -406,7 +484,9 @@ def base_salaries(posting: list[Clause]) -> list[tuple[int | None, int | None]]:
     result = []
     for clause in posting:
         text = clause.text
-        if not re.search(r"\b(?:salary|base (?:pay|compensation)|annual pay|pay range)\b", text, re.I):
+        if not re.search(
+            r"\b(?:salar(?:y|ies)|base (?:pay|compensation)|annual pay|pay range)\b", text, re.I
+        ):
             continue
         if re.search(
             r"\b(?:CAD|AUD|NZD|SGD|HKD|EUR|GBP|hourly|daily|per (?:hour|day|week|month)|total compensation|OTE)\b|(?:CA|AU|C|A)\$|/\s*(?:hr|h|mo|wk)\b",
@@ -423,7 +503,7 @@ def base_salaries(posting: list[Clause]) -> list[tuple[int | None, int | None]]:
         if not high:
             if re.search(r"\b(?:up to|maximum|ceiling)\b", text[: match.start()], re.I):
                 low, high = None, low
-            elif not re.search(r"\b(?:from|starting at|min(?:imum)?|at least)\b|\+", text, re.I):
+            elif not re.search(r"\b(?:from|start(?:s|ing)? at|min(?:imum)?|at least)\b|\+", text, re.I):
                 high = low
         if (high or low or 0) >= 1_000 and (low is None or high is None or low <= high):
             result.append((low, high))

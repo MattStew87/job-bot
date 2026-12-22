@@ -1,0 +1,2304 @@
+{
+  "profile": {
+    "location": "Denver, CO",
+    "country": "US",
+    "state": "CO",
+    "skills": [
+      "Python",
+      "SQL",
+      "PostgreSQL",
+      "AWS",
+      "Docker",
+      "Apache Kafka",
+      "Apache Airflow",
+      "dbt",
+      "TypeScript",
+      "REST APIs",
+      "FastAPI",
+      "Git",
+      "Linux",
+      "ETL",
+      "Redis",
+      "data modeling",
+      "CI/CD"
+    ],
+    "missing_skills": [
+      "Java",
+      "C#",
+      "Apache Spark",
+      "Terraform",
+      "Go",
+      "Scala",
+      "Snowflake",
+      "Kubernetes",
+      "PHP",
+      "Ruby"
+    ],
+    "years_professional": 5,
+    "years_coding": 8,
+    "tool_years": {
+      "Python": 8,
+      "SQL": 6,
+      "PostgreSQL": 5,
+      "AWS": 3,
+      "Docker": 4,
+      "Apache Kafka": 2,
+      "Apache Airflow": 3,
+      "dbt": 2,
+      "TypeScript": 3,
+      "FastAPI": 3,
+      "Redis": 2
+    },
+    "professional_tool_years": {
+      "Python": 5,
+      "SQL": 5,
+      "PostgreSQL": 4,
+      "AWS": 3,
+      "Docker": 4,
+      "Apache Kafka": 2,
+      "Apache Airflow": 3,
+      "dbt": 2,
+      "TypeScript": 1,
+      "FastAPI": 3,
+      "Redis": 2
+    },
+    "employment": [
+      {
+        "role": "Backend Engineer",
+        "duration": "3 years",
+        "work": "Shipped Python and FastAPI services on AWS for a wholesale marketplace. Owned the order API, PostgreSQL schemas, Redis caching, Kafka consumers, and an on-call rotation. Wrote scheduled data imports in Airflow."
+      },
+      {
+        "role": "Data Engineer",
+        "duration": "2 years",
+        "work": "Developed Python ETL and SQL models for retail inventory. Built dbt tests, reconciled warehouse feeds and maintained Docker builds."
+      }
+    ],
+    "projects": [
+      {
+        "title": "Trail conditions service",
+        "work": "Maintained a TypeScript client and Python API for volunteer trail reports."
+      }
+    ],
+    "authorized": true,
+    "needs_sponsorship": false,
+    "us_citizen": true,
+    "clearance": "None",
+    "can_obtain_clearance": true
+  },
+  "preferences": {
+    "roles": [
+      "Backend Engineer",
+      "Data Engineer",
+      "Platform Engineer"
+    ],
+    "arrangements": [
+      "remote",
+      "hybrid"
+    ],
+    "min_salary": 105000,
+    "excluded_companies": [
+      "Kitebarrow Retail",
+      "Frostloom Health"
+    ]
+  },
+  "cases": [
+    {
+      "id": "f001",
+      "job": {
+        "company": "Pinehush Music",
+        "title": "Backend Engineer",
+        "url": "https://jobs.example.test/pinehush-music/PIN-56104",
+        "source": "careers",
+        "requisition": "PIN-56104",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Develop Python APIs for concert inventory and maintain PostgreSQL tables. A minimum of four years of paid development work is required. We cannot sponsor employment visas now or in the future.",
+        "salary_min": 112000,
+        "salary_max": 152000
+      },
+      "expected": "eligible",
+      "why": "The applicant has sufficient employment history and needs no sponsorship."
+    },
+    {
+      "id": "f002",
+      "job": {
+        "company": "Juniper Plume",
+        "title": "Backend Developer",
+        "url": "https://jobs.example.test/juniper-plume/JUN-25000",
+        "source": "careers",
+        "requisition": "JUN-25000",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Our small team maintains the API behind custom furniture orders. We need a developer with two to four years of Python experience or equivalent skills. More experienced candidates are welcome at the same salary band.",
+        "salary_min": 114000,
+        "salary_max": 148000
+      },
+      "expected": "eligible",
+      "why": "The applicant exceeds the Python minimum and the company accepts greater experience."
+    },
+    {
+      "id": "f003",
+      "job": {
+        "company": "Beacondrift Marine",
+        "title": "Backend Engineer, Port Systems",
+        "url": "https://jobs.example.test/beacondrift-marine/BEA-73507",
+        "source": "careers",
+        "requisition": "BEA-73507",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Create a Python API for scheduling vessel inspections. All members of this contract must be US citizens. Maritime experience is a plus.",
+        "salary_min": 123000,
+        "salary_max": 163000
+      },
+      "expected": "clarify",
+      "why": "The applicant's citizenship is unknown. Work authorization alone is insufficient.",
+      "profile": {
+        "us_citizen": null
+      }
+    },
+    {
+      "id": "f004",
+      "job": {
+        "company": "Clayfern Studio",
+        "title": "Backend Software Engineer",
+        "url": "https://jobs.example.test/clayfern-studio/CLA-76049",
+        "source": "careers",
+        "requisition": "CLA-76049",
+        "location": "Colorado, United States",
+        "arrangement": "remote",
+        "description": "Write customer-facing endpoints and migrate order records into PostgreSQL. We require Python, SQL and experience participating in an on-call rotation. Knowledge of our printing process can be learned here.",
+        "salary_min": 115000,
+        "salary_max": 141000,
+        "required_skills": [
+          "Python",
+          "SQL"
+        ]
+      },
+      "expected": "eligible",
+      "why": "The order API and on-call work provide direct experience."
+    },
+    {
+      "id": "f005",
+      "job": {
+        "company": "Larkblade Consulting",
+        "title": "Data Engineer, Civic Services",
+        "url": "https://jobs.example.test/larkblade-consulting/LAR-52082",
+        "source": "careers",
+        "requisition": "LAR-52082",
+        "location": "United States",
+        "arrangement": "remote",
+        "description": "Help local agencies exchange records using Python and SQL. Some of our federal contracts require security clearances. This municipal assignment requires no clearance and is open to all candidates authorized to work in the US.",
+        "salary_min": 113000,
+        "salary_max": 139000
+      },
+      "expected": "eligible",
+      "why": "The specific project requires authorization alone, which the applicant has.",
+      "profile": {
+        "us_citizen": false,
+        "can_obtain_clearance": false
+      }
+    },
+    {
+      "id": "f006",
+      "job": {
+        "company": "Linden Crate",
+        "title": "Platform Engineer, Developer Tools",
+        "url": "https://jobs.example.test/linden-crate/LIN-89961",
+        "source": "careers",
+        "requisition": "LIN-89961",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Standardize Docker builds and maintain our CI/CD templates. Three years of professional engineering experience and hands-on Linux work are required. Kubernetes experience would be helpful as we plan next year's migration.",
+        "salary_min": 124000,
+        "salary_max": 160000,
+        "skills": [
+          "Linux",
+          "Docker",
+          "CI/CD"
+        ],
+        "preferred_skills": [
+          "Kubernetes"
+        ]
+      },
+      "expected": "eligible",
+      "why": "Linux, Docker and professional tenure are documented. Kubernetes is preferred."
+    },
+    {
+      "id": "f007",
+      "job": {
+        "company": "Pocketfir Media",
+        "title": "Backend Engineer",
+        "url": "https://jobs.example.test/pocketfir-media/POC-81093",
+        "source": "careers",
+        "requisition": "POC-81093",
+        "location": "Colorado, United States",
+        "arrangement": "remote",
+        "description": "Build customer profile services in Python and handle user data exports. We require experience implementing OAuth 2.0 authorization flows. Knowledge of Redis is preferred.",
+        "salary_min": 126000,
+        "salary_max": 160000,
+        "required_skills": [
+          "Python",
+          "OAuth 2.0"
+        ],
+        "preferred_skills": [
+          "Redis"
+        ]
+      },
+      "expected": "clarify",
+      "why": "API development does not confirm OAuth implementation experience."
+    },
+    {
+      "id": "f008",
+      "job": {
+        "company": "Riverbell Rentals",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/riverbell-rentals/RIV-80863",
+        "source": "careers",
+        "requisition": "RIV-80863",
+        "location": "United States",
+        "arrangement": "remote",
+        "description": "Write Python data imports and SQL checks for damage claims. Minimum experience is 18 months in a professional data engineering role. Knowledge of Airflow would help you get started.",
+        "salary_min": 111000,
+        "salary_max": 141000
+      },
+      "expected": "eligible",
+      "why": "Two years as a data engineer exceed the eighteen-month threshold."
+    },
+    {
+      "id": "f009",
+      "job": {
+        "company": "Harborweft Energy",
+        "title": "Backend Engineer",
+        "url": "https://jobs.example.test/harborweft-energy/HAR-96295",
+        "source": "careers",
+        "requisition": "HAR-96295",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Build Python ingestion endpoints for smart meters. The role includes mandatory travel to customer sites across the US for up to two weeks per month. Candidates must be willing to travel at that frequency.",
+        "salary_min": 136000,
+        "salary_max": 173000
+      },
+      "expected": "clarify",
+      "why": "Willingness to travel half of each month is unknown."
+    },
+    {
+      "id": "f010",
+      "job": {
+        "company": "Trellis Shell",
+        "title": "Backend Engineer, Cart",
+        "url": "https://jobs.example.test/trellis-shell/TRE-10539",
+        "source": "careers",
+        "requisition": "TRE-10539",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Develop Python APIs that apply bundle discounts to online orders. This role requires three years of professional software development experience. We can teach the details of pricing rules.",
+        "salary_min": 123000,
+        "salary_max": 158000,
+        "required_years": 3
+      },
+      "expected": "clarify",
+      "why": "The applicant's record has no professional tenure to verify the three-year minimum.",
+      "profile": {
+        "years_professional": null,
+        "employment": [],
+        "professional_tool_years": {}
+      }
+    },
+    {
+      "id": "f011",
+      "job": {
+        "company": "Ridgeflax Design",
+        "title": "Backend Engineer",
+        "url": "https://jobs.example.test/ridgeflax-design/RID-28338",
+        "source": "careers",
+        "requisition": "RID-28338",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Help customers change existing print orders without losing their place in the queue. We require Python and two years of professional coding experience. Our team meets in downtown Denver on Wednesdays.",
+        "salary_min": 116000,
+        "salary_max": 141000
+      },
+      "expected": "eligible",
+      "why": "Denver hybrid work and required Python experience both fit.",
+      "preferences": {
+        "locations": [
+          "Denver, CO"
+        ]
+      }
+    },
+    {
+      "id": "f012",
+      "job": {
+        "company": "Timberink Books",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/timberink-books/TIM-55026",
+        "source": "careers",
+        "requisition": "TIM-55026",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Publish sales and royalty tables for our finance partners. Strong SQL and experience with at least one of Airflow, Dagster or Prefect are essential. Our existing jobs use Airflow.",
+        "salary_min": 116000,
+        "salary_max": 144000
+      },
+      "expected": "eligible",
+      "why": "SQL and Airflow satisfy the two requirements."
+    },
+    {
+      "id": "f013",
+      "job": {
+        "company": "Oriole Slate",
+        "title": "Backend Engineer, Returns",
+        "url": "https://jobs.example.test/oriole-slate/ORI-59423",
+        "source": "careers",
+        "requisition": "ORI-59423",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Write Python services for shipping refunds and maintain the order ledger. Hands-on experience with a relational database such as MySQL or PostgreSQL is a requirement. We provide training on carrier claims.",
+        "salary_min": 121000,
+        "salary_max": 157000
+      },
+      "expected": "eligible",
+      "why": "PostgreSQL is an accepted relational database."
+    },
+    {
+      "id": "f014",
+      "job": {
+        "company": "Driftwood Atlas",
+        "title": "Platform Engineer, CI",
+        "url": "https://jobs.example.test/driftwood-atlas/DRI-67206",
+        "source": "careers",
+        "requisition": "DRI-67206",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Maintain shared Linux runners, help teams move to Docker, and shorten build times. Candidates must be available for a weekly overnight Saturday maintenance window. Prior CI/CD experience required.",
+        "salary_min": 119000,
+        "salary_max": 145000
+      },
+      "expected": "clarify",
+      "why": "Saturday overnight availability is unknown."
+    },
+    {
+      "id": "f015",
+      "job": {
+        "company": "Northfen Mutual",
+        "title": "Backend Engineer, Enrollment",
+        "url": "https://jobs.example.test/northfen-mutual/NOR-20553",
+        "source": "careers",
+        "requisition": "NOR-20553",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "You will implement policy changes in Python and review API designs. We require a minimum of six years of professional software engineering experience. Insurance experience is optional.",
+        "salary_min": 128000,
+        "salary_max": 155000
+      },
+      "expected": "unsuitable",
+      "why": "Five professional years fall short even with additional personal coding experience."
+    },
+    {
+      "id": "f016",
+      "job": {
+        "company": "Spruce Reef Labs",
+        "title": "Backend Engineer, Identity",
+        "url": "https://jobs.example.test/spruce-reef-labs/SPR-72618",
+        "source": "careers",
+        "requisition": "SPR-72618",
+        "location": "United States",
+        "arrangement": "unknown",
+        "description": "Our identity service handles password resets for school portals. Own the Python service, write tests and update our REST API documentation. The team serves districts across the country.",
+        "salary_min": 125000,
+        "salary_max": 163000
+      },
+      "expected": "insufficient",
+      "why": "The listing does not establish whether the required work arrangement is available."
+    },
+    {
+      "id": "f017",
+      "job": {
+        "company": "Rainquill Insurance",
+        "title": "Senior Backend Engineer",
+        "url": "https://jobs.example.test/rainquill-insurance/RAI-72767",
+        "source": "careers",
+        "requisition": "RAI-72767",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Build policy renewal APIs using Python and PostgreSQL. A minimum of five years of professional software development experience is required. We also value prior insurance industry experience.",
+        "salary_min": 152000,
+        "salary_max": 176000,
+        "required_years": 5
+      },
+      "expected": "unsuitable",
+      "why": "The role exceeds the applicant's explicit four-year cap on required experience.",
+      "preferences": {
+        "max_required_years": 4
+      }
+    },
+    {
+      "id": "f018",
+      "job": {
+        "company": "Prismbark Safety",
+        "title": "Platform Engineer",
+        "url": "https://jobs.example.test/prismbark-safety/PRI-24559",
+        "source": "careers",
+        "requisition": "PRI-24559",
+        "location": "United States",
+        "arrangement": "remote",
+        "description": "Support container builds for emergency notification services. You must have at least two years administering production OpenShift clusters. Linux troubleshooting skills are also required.",
+        "salary_min": 122000,
+        "salary_max": 153000,
+        "required_skills": [
+          "Linux",
+          "OpenShift"
+        ]
+      },
+      "expected": "clarify",
+      "why": "OpenShift administration is unverified."
+    },
+    {
+      "id": "f019",
+      "job": {
+        "company": "Alpine Bobbin",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/alpine-bobbin/ALP-35660",
+        "source": "careers",
+        "requisition": "ALP-35660",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Join the exchange team maintaining Python and SQL integrations with state agencies. This is a salaried position. Pay is set by the state where the employee resides and will be shared after screening.",
+        "salary_min": null,
+        "salary_max": null
+      },
+      "expected": "insufficient",
+      "why": "There is no applicable salary band for the Colorado applicant."
+    },
+    {
+      "id": "f020",
+      "job": {
+        "company": "Aspenflock Interiors",
+        "title": "Backend Engineer",
+        "url": "https://jobs.example.test/aspenflock-interiors/ASP-18155",
+        "source": "careers",
+        "requisition": "ASP-18155",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Assist with the next phase of our sales application. The job description is being updated following a reorganization. We will publish the new responsibilities and required qualifications shortly.",
+        "salary_min": 117000,
+        "salary_max": 150000
+      },
+      "expected": "insufficient",
+      "why": "Responsibilities and qualifications are missing while the opening is revised."
+    },
+    {
+      "id": "f021",
+      "job": {
+        "company": "Mica Trellis",
+        "title": "Software Engineer, Integrations",
+        "url": "https://jobs.example.test/mica-trellis/MIC-38327",
+        "source": "careers",
+        "requisition": "MIC-38327",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Own backend API integrations between our warehouse and supplier systems. We expect fluency in Python and an understanding of REST APIs. You'll partner with front-end engineers on error messages.",
+        "salary_min": 116000,
+        "salary_max": 148000,
+        "required_skills": [
+          "Python",
+          "REST APIs"
+        ]
+      },
+      "expected": "eligible",
+      "why": "The main work is backend integration and both required skills are present."
+    },
+    {
+      "id": "f022",
+      "job": {
+        "company": "Hemlock Ripple",
+        "title": "Backend Engineer",
+        "url": "https://jobs.example.test/hemlock-ripple/HEM-72066",
+        "source": "careers",
+        "requisition": "HEM-72066",
+        "location": "United States",
+        "arrangement": "remote",
+        "description": "Work with designers on appointment reminders and implement REST endpoints in Python. All applicants need current US employment authorization. Direct experience with SMS providers is a bonus.",
+        "salary_min": 113000,
+        "salary_max": 140000
+      },
+      "expected": "eligible",
+      "why": "Authorization and service development experience are established."
+    },
+    {
+      "id": "f023",
+      "job": {
+        "company": "Quarrybell Systems",
+        "title": "Software Developer, Service Integrations",
+        "url": "https://jobs.example.test/quarrybell-systems/QUA-79779",
+        "source": "careers",
+        "requisition": "QUA-79779",
+        "location": "United States",
+        "arrangement": "remote",
+        "description": "Write and support REST endpoints for supplier returns. You should have two years of paid software experience and be comfortable in either Python or Java. We train new hires on the warehouse hardware.",
+        "salary_min": 111000,
+        "salary_max": 139000
+      },
+      "expected": "eligible",
+      "why": "This is backend development and Python satisfies the language choice."
+    },
+    {
+      "id": "f024",
+      "job": {
+        "company": "Riverwisp Transit",
+        "title": "API Developer",
+        "url": "https://jobs.example.test/riverwisp-transit/RIV-76497",
+        "source": "careers",
+        "requisition": "RIV-76497",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Maintain Python endpoints for prepaid fare cards. You must be legally authorized to work in the United States. We can sponsor a future visa extension for an employee with current authorization.",
+        "salary_min": 117000,
+        "salary_max": 144000
+      },
+      "expected": "eligible",
+      "why": "The applicant has current authorization and future sponsorship is available.",
+      "profile": {
+        "us_citizen": false,
+        "needs_sponsorship": true
+      }
+    },
+    {
+      "id": "f025",
+      "job": {
+        "company": "Glasswing Counter",
+        "title": "Platform Engineer",
+        "url": "https://jobs.example.test/glasswing-counter/GLA-21044",
+        "source": "careers",
+        "requisition": "GLA-21044",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Build CI/CD templates and package services with Docker. Annual base salaries start at $118,000 for this US role, with final compensation based on experience. Python scripting skills are required.",
+        "salary_min": null,
+        "salary_max": null
+      },
+      "expected": "eligible",
+      "why": "The stated starting base clears the floor and the applicant has Python and Docker."
+    },
+    {
+      "id": "f026",
+      "job": {
+        "company": "Vellum Harbor",
+        "title": "Backend Developer",
+        "url": "https://jobs.example.test/vellum-harbor/VEL-47861",
+        "source": "careers",
+        "requisition": "VEL-47861",
+        "location": "United States",
+        "arrangement": "remote",
+        "description": "Join the team behind our digital permissions service. You will maintain a Python API and PostgreSQL database. The recruiter will review the compensation package on the first call.",
+        "salary_min": null,
+        "salary_max": null
+      },
+      "expected": "insufficient",
+      "why": "No compensation figure is available to compare to the pay floor."
+    },
+    {
+      "id": "f027",
+      "job": {
+        "company": "Mintglass Freight",
+        "title": "Data Engineer, Routing",
+        "url": "https://jobs.example.test/mintglass-freight/MIN-27563",
+        "source": "careers",
+        "requisition": "MIN-27563",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Rebuild the daily feeds that assign packages to delivery routes. This hire must have production experience with both Python and Apache Spark. We work in the Denver office on Tuesdays and Thursdays.",
+        "salary_min": 119000,
+        "salary_max": 151000
+      },
+      "expected": "unsuitable",
+      "why": "Spark is mandatory and explicitly absent."
+    },
+    {
+      "id": "f028",
+      "job": {
+        "company": "Mosspeak Clinics",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/mosspeak-clinics/MOS-49321",
+        "source": "careers",
+        "requisition": "MOS-49321",
+        "location": "United States (CO, NM, UT or WY)",
+        "arrangement": "remote",
+        "description": "Process weekly appointment extracts with Python and SQL. Remote employees must live in Colorado, New Mexico, Utah or Wyoming. Healthcare industry experience is welcome but optional.",
+        "salary_min": 115000,
+        "salary_max": 139000
+      },
+      "expected": "eligible",
+      "why": "Colorado is an approved state and the applicant uses both required languages."
+    },
+    {
+      "id": "f029",
+      "job": {
+        "company": "Hearthrail Electric",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/hearthrail-electric/HEA-11477",
+        "source": "careers",
+        "requisition": "HEA-11477",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Process meter files using Python and produce audited tables for billing. Experience with either Scala or Rust is mandatory for maintaining our reader library. SQL proficiency is required.",
+        "salary_min": 115000,
+        "salary_max": 147000
+      },
+      "expected": "clarify",
+      "why": "Scala is explicitly missing and Rust experience is unknown."
+    },
+    {
+      "id": "f030",
+      "job": {
+        "company": "Moonreed Education",
+        "title": "Software Engineer, Backend",
+        "url": "https://jobs.example.test/moonreed-education/MOO-63262",
+        "source": "careers",
+        "requisition": "MOO-63262",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Build Python services that handle class rosters and synchronize school calendars. Three years of experience are required. We offer visa sponsorship and consider applicants nationwide.",
+        "salary_min": 123000,
+        "salary_max": 164000
+      },
+      "expected": "eligible",
+      "why": "The applicant meets the experience requirement and sponsorship is offered.",
+      "profile": {
+        "us_citizen": false,
+        "needs_sponsorship": true
+      }
+    },
+    {
+      "id": "f031",
+      "job": {
+        "company": "Lilacbow Telecom",
+        "title": "Platform Engineer",
+        "url": "https://jobs.example.test/lilacbow-telecom/LIL-76793",
+        "source": "careers",
+        "requisition": "LIL-76793",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Build tooling for our Linux hosts and take a turn on our operations rota. Candidates must have previously managed an engineering team of at least three direct reports for a year. The role remains hands-on.",
+        "salary_min": 128000,
+        "salary_max": 173000
+      },
+      "expected": "clarify",
+      "why": "The profile does not state whether the applicant has managed direct reports."
+    },
+    {
+      "id": "f032",
+      "job": {
+        "company": "Mossbell Utilities",
+        "title": "Backend Engineer",
+        "url": "https://jobs.example.test/mossbell-utilities/MOS-42088",
+        "source": "careers",
+        "requisition": "MOS-42088",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Write REST endpoints for our water usage application and support occasional field inspections. A current driver's license is mandatory for use of a company vehicle. Candidates should be comfortable developing in Python.",
+        "salary_min": 115000,
+        "salary_max": 149000
+      },
+      "expected": "clarify",
+      "why": "The applicant's license status is unknown."
+    },
+    {
+      "id": "f033",
+      "job": {
+        "company": "Quillridge Freight",
+        "title": "Backend Engineer",
+        "url": "https://jobs.example.test/quillridge-freight/QUI-89705",
+        "source": "careers",
+        "requisition": "QUI-89705",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Ship a stable web API for third-party carriers. This role is open to US residents in every state except Alaska, Colorado and Hawaii. Two years of professional Python development are necessary.",
+        "salary_min": 118000,
+        "salary_max": 157000
+      },
+      "expected": "unsuitable",
+      "why": "The residence exclusion explicitly includes Colorado."
+    },
+    {
+      "id": "f034",
+      "job": {
+        "company": "Cinderflock Stores",
+        "title": "API Engineer",
+        "url": "https://jobs.example.test/cinderflock-stores/CIN-88148",
+        "source": "careers",
+        "requisition": "CIN-88148",
+        "location": "United States",
+        "arrangement": "remote",
+        "description": "Build REST integrations with supplier systems. Candidates should have a minimum of two years of experience using FastAPI or Flask. We accept both paid and open source development work.",
+        "salary_min": 112000,
+        "salary_max": 151000
+      },
+      "expected": "eligible",
+      "why": "Three years of FastAPI satisfy one of the alternatives."
+    },
+    {
+      "id": "f035",
+      "job": {
+        "company": "Creeklight Outdoors",
+        "title": "Backend Developer",
+        "url": "https://jobs.example.test/creeklight-outdoors/CRE-69276",
+        "source": "careers",
+        "requisition": "CRE-69276",
+        "location": "United States",
+        "arrangement": "remote",
+        "description": "Build APIs for a rental equipment reservation system. We require Python experience and two years working with REST services. Our team has been remote since its formation eight years ago.",
+        "salary_min": 117000,
+        "salary_max": 152000
+      },
+      "expected": "eligible",
+      "why": "Three years on the order API meet the minimum. Team age is unrelated to applicant tenure."
+    },
+    {
+      "id": "f036",
+      "job": {
+        "company": "Birchplume Logistics",
+        "title": "Machine Learning Scientist",
+        "url": "https://jobs.example.test/birchplume-logistics/BIR-47883",
+        "source": "careers",
+        "requisition": "BIR-47883",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Develop new demand forecasting methods and publish findings at research conferences. The data engineering team owns production pipelines and backend APIs. This role is dedicated to statistical research.",
+        "salary_min": 145000,
+        "salary_max": 195000
+      },
+      "expected": "unsuitable",
+      "why": "The research role is outside the requested engineering specialties."
+    },
+    {
+      "id": "f037",
+      "job": {
+        "company": "Pinwheel Maize",
+        "title": "Backend Engineer",
+        "url": "https://jobs.example.test/pinwheel-maize/PIN-63725",
+        "source": "careers",
+        "requisition": "PIN-63725",
+        "location": "United States",
+        "arrangement": "remote",
+        "description": "Manage the subscription renewal service and participate in design reviews. Applicants must hold current AWS Certified Developer – Associate certification. We cover future renewal fees.",
+        "salary_min": 123000,
+        "salary_max": 166000
+      },
+      "expected": "clarify",
+      "why": "Using AWS does not establish a current certification."
+    },
+    {
+      "id": "f038",
+      "job": {
+        "company": "Frostharbor Paper",
+        "title": "Platform Engineer, Developer Services",
+        "url": "https://jobs.example.test/frostharbor-paper/FRO-39865",
+        "source": "careers",
+        "requisition": "FRO-39865",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Operate a self-service build platform for internal engineering teams. We require two years of professional software experience, strong Python and familiarity with Linux. Our senior engineers offer training in infrastructure as code.",
+        "salary_min": 124000,
+        "salary_max": 158000
+      },
+      "expected": "eligible",
+      "why": "The applicant meets the tenure, Python and Linux requirements."
+    },
+    {
+      "id": "f039",
+      "job": {
+        "company": "Copper Oar Media",
+        "title": "Backend Engineer II",
+        "url": "https://jobs.example.test/copper-oar-media/COP-92570",
+        "source": "careers",
+        "requisition": "COP-92570",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Own a Python service that generates syndication feeds. We accept a bachelor's degree in computer science or four years of professional software development. Experience with news publishing is a plus.",
+        "salary_min": 127000,
+        "salary_max": 167000
+      },
+      "expected": "eligible",
+      "why": "Four years of professional experience can substitute for the degree."
+    },
+    {
+      "id": "f040",
+      "job": {
+        "company": "Ochre Ridge Media",
+        "title": "Platform Engineer, Internal Tools",
+        "url": "https://jobs.example.test/ochre-ridge-media/OCH-27047",
+        "source": "careers",
+        "requisition": "OCH-27047",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Maintain the deployment service for our newsroom applications. This role requires two years of professional AWS experience plus one year of Docker experience. Python is preferred for internal scripts.",
+        "salary_min": 116000,
+        "salary_max": 149000
+      },
+      "expected": "eligible",
+      "why": "The AWS and Docker thresholds are met individually."
+    },
+    {
+      "id": "f041",
+      "job": {
+        "company": "Paperbloom Press",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/paperbloom-press/PAP-18140",
+        "source": "careers",
+        "requisition": "PAP-18140",
+        "location": "Colorado, United States",
+        "arrangement": "remote",
+        "description": "Build SQL models for publication schedules and author payments. A bachelor's degree in computer science is required under our customer agreement. We are unable to accept experience in place of a degree.",
+        "salary_min": 107000,
+        "salary_max": 136000
+      },
+      "expected": "clarify",
+      "why": "The profile provides no degree information."
+    },
+    {
+      "id": "f042",
+      "job": {
+        "company": "Kitebarrow Retail",
+        "title": "Backend Engineer II",
+        "url": "https://jobs.example.test/kitebarrow-retail/KIT-50820",
+        "source": "careers",
+        "requisition": "KIT-50820",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Work with our merchandising group on a Python inventory service. We need REST API experience, comfort with SQL and at least three years in software. This is a nationwide remote opening.",
+        "salary_min": 129000,
+        "salary_max": 160000
+      },
+      "expected": "unsuitable",
+      "why": "This employer is on the exclusion list."
+    },
+    {
+      "id": "f043",
+      "job": {
+        "company": "Amber Reel",
+        "title": "Data Platform Engineer",
+        "url": "https://jobs.example.test/amber-reel/AMB-29574",
+        "source": "careers",
+        "requisition": "AMB-29574",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Create shared monitoring and ingestion tools for a distributed analytics team. We need four years of experience designing production data systems with Apache Spark or five years with Scala. Experience with Python is welcome.",
+        "salary_min": 135000,
+        "salary_max": 166000
+      },
+      "expected": "unsuitable",
+      "why": "Neither mandatory technology alternative is present."
+    },
+    {
+      "id": "f044",
+      "job": {
+        "company": "Parcelpine Supply",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/parcelpine-supply/PAR-34014",
+        "source": "careers",
+        "requisition": "PAR-34014",
+        "location": "Denver, CO",
+        "arrangement": "unknown",
+        "description": "Replace handwritten purchase order checks with Python validation scripts. SQL experience is essential. Each department sets its own office schedule and the hiring team will discuss work options during interviews.",
+        "salary_min": 109000,
+        "salary_max": 137000
+      },
+      "expected": "insufficient",
+      "why": "The team has not specified whether it offers remote or hybrid work."
+    },
+    {
+      "id": "f045",
+      "job": {
+        "company": "Sparrow Spool",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/sparrow-spool/SPA-81405",
+        "source": "careers",
+        "requisition": "SPA-81405",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Improve inventory reconciliation with SQL and dbt models. We normally look for a bachelor's degree, but accept two years of professional data engineering in its place. Experience with inventory systems is a plus.",
+        "salary_min": 125000,
+        "salary_max": 155000
+      },
+      "expected": "eligible",
+      "why": "Two years as a data engineer fulfill the degree alternative."
+    },
+    {
+      "id": "f046",
+      "job": {
+        "company": "Granary Torch",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/granary-torch/GRA-72403",
+        "source": "careers",
+        "requisition": "GRA-72403",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Develop SQL models for livestock transactions and operate Python ETL jobs. All engineering positions require authorization to work in the United States at the time of application. Sponsorship is not available.",
+        "salary_min": 119000,
+        "salary_max": 143000
+      },
+      "expected": "unsuitable",
+      "why": "The applicant lacks the required current work authorization.",
+      "profile": {
+        "authorized": false,
+        "needs_sponsorship": true,
+        "us_citizen": false
+      }
+    },
+    {
+      "id": "f047",
+      "job": {
+        "company": "Marshflute Foods",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/marshflute-foods/MAR-65507",
+        "source": "careers",
+        "requisition": "MAR-65507",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Maintain daily models for our supply buyers. Strong SQL and production Snowflake experience are nonnegotiable. Familiarity with dbt or another transformation tool is preferred.",
+        "salary_min": 118000,
+        "salary_max": 148000,
+        "required_skills": [
+          "SQL",
+          "Snowflake"
+        ],
+        "preferred_skills": [
+          "dbt"
+        ]
+      },
+      "expected": "unsuitable",
+      "why": "The profile explicitly rules out Snowflake."
+    },
+    {
+      "id": "f048",
+      "job": {
+        "company": "Pinyon Weave",
+        "title": "Backend Engineer II",
+        "url": "https://jobs.example.test/pinyon-weave/PIN-55241",
+        "source": "careers",
+        "requisition": "PIN-55241",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Own the APIs that reserve inventory across independent stores. We need three or more years building software professionally, proficiency in Python and experience with a relational database. Familiarity with Go is a plus.",
+        "salary_min": 118000,
+        "salary_max": 147000,
+        "required_years": 3,
+        "required_skills": [
+          "Python"
+        ],
+        "preferred_skills": [
+          "Go"
+        ]
+      },
+      "expected": "eligible",
+      "why": "Five years in software and hands-on Python and PostgreSQL meet the minimums."
+    },
+    {
+      "id": "f049",
+      "job": {
+        "company": "Ashwing Fulfillment",
+        "title": "Software Engineer, Data Infrastructure",
+        "url": "https://jobs.example.test/ashwing-fulfillment/ASH-82425",
+        "source": "careers",
+        "requisition": "ASH-82425",
+        "location": "Mountain or Pacific time zones, US",
+        "arrangement": "remote",
+        "description": "Build and operate Kafka pipelines for our order ledger. You must reside in the Mountain or Pacific time zone and have a year of Kafka experience. Python and SQL are our main development tools.",
+        "salary_min": 127000,
+        "salary_max": 172000
+      },
+      "expected": "eligible",
+      "why": "Denver is in Mountain time and the applicant's Kafka work exceeds one year."
+    },
+    {
+      "id": "f050",
+      "job": {
+        "company": "Snowmoss Robotics",
+        "title": "Software Engineer II",
+        "url": "https://jobs.example.test/snowmoss-robotics/SNO-65408",
+        "source": "careers",
+        "requisition": "SNO-65408",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "This evergreen posting covers our product engineering group. Open teams change frequently and include embedded hardware, desktop applications and cloud services. Responsibilities and qualifications will be included in the specific requisition.",
+        "salary_min": 124000,
+        "salary_max": 159000
+      },
+      "expected": "insufficient",
+      "why": "The posting omits which role is open and its duties."
+    },
+    {
+      "id": "f051",
+      "job": {
+        "company": "Kettlebraid Labs",
+        "title": "Platform Engineer",
+        "url": "https://jobs.example.test/kettlebraid-labs/KET-44316",
+        "source": "careers",
+        "requisition": "KET-44316",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Build deployment tooling for Python services running on AWS. Remote work is supported on Fridays. Engineers work in the Denver office the other four days.",
+        "salary_min": 128000,
+        "salary_max": 150000
+      },
+      "expected": "unsuitable",
+      "why": "Weekly office attendance conflicts with the remote-only preference.",
+      "preferences": {
+        "arrangements": [
+          "remote"
+        ]
+      }
+    },
+    {
+      "id": "f052",
+      "job": {
+        "company": "Spruceloom Crafts",
+        "title": "API Developer",
+        "url": "https://jobs.example.test/spruceloom-crafts/SPR-54655",
+        "source": "careers",
+        "requisition": "SPR-54655",
+        "location": "United States",
+        "arrangement": "unknown",
+        "description": "Maintain Python services for online purchases and debug PostgreSQL queries. We have offices in several states and also employ remote staff. Work arrangements vary by role.",
+        "salary_min": 115000,
+        "salary_max": 155000
+      },
+      "expected": "insufficient",
+      "why": "The general policy does not specify the arrangement for this opening."
+    },
+    {
+      "id": "f053",
+      "job": {
+        "company": "Mica Terrace",
+        "title": "Platform Engineer",
+        "url": "https://jobs.example.test/mica-terrace/MIC-59775",
+        "source": "careers",
+        "requisition": "MIC-59775",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Build a self-service container registry and maintain Docker images on AWS. Applicants must have three years of AWS experience. A cloud certification and prior work with Kubernetes are nice to have.",
+        "salary_min": 125000,
+        "salary_max": 170000
+      },
+      "expected": "eligible",
+      "why": "AWS tenure meets the minimum and certifications and Kubernetes are optional."
+    },
+    {
+      "id": "f054",
+      "job": {
+        "company": "Beadroot Agriculture",
+        "title": "Platform Engineer",
+        "url": "https://jobs.example.test/beadroot-agriculture/BEA-69606",
+        "source": "careers",
+        "requisition": "BEA-69606",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Build shared Python command-line tools for farm scheduling applications. We value Linux and Git proficiency and require experience with both. Our team works on site in Denver twice per week.",
+        "salary_min": 113000,
+        "salary_max": 148000,
+        "required_skills": [
+          "Git",
+          "Linux"
+        ]
+      },
+      "expected": "eligible",
+      "why": "The applicant knows both tools and accepts the hybrid schedule."
+    },
+    {
+      "id": "f055",
+      "job": {
+        "company": "Valegrove Supply",
+        "title": "Developer Experience Engineer",
+        "url": "https://jobs.example.test/valegrove-supply/VAL-89028",
+        "source": "careers",
+        "requisition": "VAL-89028",
+        "location": "United States",
+        "arrangement": "remote",
+        "description": "Build the internal platform that developers use to deploy and monitor Python services. Maintain CI/CD workflows, package Docker images and document Linux setup. Two years of engineering experience are required.",
+        "salary_min": 128000,
+        "salary_max": 174000
+      },
+      "expected": "eligible",
+      "why": "The duties match platform engineering and the applicant knows the listed tools."
+    },
+    {
+      "id": "f056",
+      "job": {
+        "company": "Violet Ridge Supply",
+        "title": "Engineering Associate",
+        "url": "https://jobs.example.test/violet-ridge-supply/VIO-25516",
+        "source": "careers",
+        "requisition": "VIO-25516",
+        "location": "United States",
+        "arrangement": "remote",
+        "description": "Work with a cross-functional team on our next generation of products. Assignments may fall in sales support, manufacturing or software. Team allocation and responsibilities will be determined after hiring.",
+        "salary_min": 109000,
+        "salary_max": 137000
+      },
+      "expected": "insufficient",
+      "why": "The listing does not establish a matching engineering role."
+    },
+    {
+      "id": "f057",
+      "job": {
+        "company": "Waterwheel Junction",
+        "title": "Platform Engineer",
+        "url": "https://jobs.example.test/waterwheel-junction/WAT-89328",
+        "source": "careers",
+        "requisition": "WAT-89328",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Maintain a shared developer environment and automate setup on Linux. Required tools are listed in the technical supplement linked in our application portal. Please review that document before applying.",
+        "salary_min": 120000,
+        "salary_max": 153000
+      },
+      "expected": "insufficient",
+      "why": "The listing refers to a missing supplement for its mandatory tools."
+    },
+    {
+      "id": "f058",
+      "job": {
+        "company": "Briarbrick Manufacturing",
+        "title": "Platform Engineer",
+        "url": "https://jobs.example.test/briarbrick-manufacturing/BRI-97618",
+        "source": "careers",
+        "requisition": "BRI-97618",
+        "location": "Boulder, CO",
+        "arrangement": "onsite",
+        "description": "Manage a shared build service for our test labs and improve Linux deployment scripts. All employees on the lab team must work at the Boulder site every weekday. Occasional remote meetings with suppliers are part of the job.",
+        "salary_min": 140000,
+        "salary_max": 178000
+      },
+      "expected": "unsuitable",
+      "why": "The role is fully onsite despite remote meetings."
+    },
+    {
+      "id": "f059",
+      "job": {
+        "company": "Clearthatch Lighting",
+        "title": "Backend Engineer",
+        "url": "https://jobs.example.test/clearthatch-lighting/CLE-63105",
+        "source": "careers",
+        "requisition": "CLE-63105",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Our dealer portal needs a Python service for pricing custom orders. We require PostgreSQL experience and two years of professional software development. Applications for this position have now closed.",
+        "salary_min": 122000,
+        "salary_max": 152000,
+        "closed": true
+      },
+      "expected": "unsuitable",
+      "why": "The posting is closed to applications."
+    },
+    {
+      "id": "f060",
+      "job": {
+        "company": "Horizon Braid",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/horizon-braid/HOR-50097",
+        "source": "careers",
+        "requisition": "HOR-50097",
+        "location": "United States",
+        "arrangement": "remote",
+        "description": "Use SQL and Python to combine daily sales feeds from regional partners. Two years of development experience are required. The salary will depend on the chosen work location.",
+        "salary_min": null,
+        "salary_max": null
+      },
+      "expected": "eligible",
+      "why": "The applicant accepts missing pay information and meets the stated qualifications.",
+      "preferences": {
+        "apply_with_missing_terms": true
+      }
+    },
+    {
+      "id": "f061",
+      "job": {
+        "company": "Marigold Relay",
+        "title": "Platform Engineer",
+        "url": "https://jobs.example.test/marigold-relay/MAR-78581",
+        "source": "careers",
+        "requisition": "MAR-78581",
+        "location": "Phoenix, AZ",
+        "arrangement": "hybrid",
+        "description": "Improve the Linux build environment for our product teams. Engineers spend three days each week at our Phoenix office, with the remaining days at home. We provide relocation support.",
+        "salary_min": 130000,
+        "salary_max": 169000
+      },
+      "expected": "unsuitable",
+      "why": "Phoenix is outside the applicant's allowed locations.",
+      "preferences": {
+        "locations": [
+          "Denver, CO",
+          "Boulder, CO"
+        ]
+      }
+    },
+    {
+      "id": "f062",
+      "job": {
+        "company": "Saffron Latch",
+        "title": "Data Operations Analyst",
+        "url": "https://jobs.example.test/saffron-latch/SAF-90763",
+        "source": "careers",
+        "requisition": "SAF-90763",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Review manual data entry queues, correct mailing addresses and answer questions from field offices. Our data engineers maintain the underlying SQL pipelines. No programming is involved in this analyst role.",
+        "salary_min": 109000,
+        "salary_max": 127000
+      },
+      "expected": "unsuitable",
+      "why": "The analyst handles manual records rather than building data systems."
+    },
+    {
+      "id": "f063",
+      "job": {
+        "company": "Hearthspur Education",
+        "title": "Data Engineer I",
+        "url": "https://jobs.example.test/hearthspur-education/HEA-62299",
+        "source": "careers",
+        "requisition": "HEA-62299",
+        "location": "Colorado, United States",
+        "arrangement": "remote",
+        "description": "Keep school enrollment data current in our reporting warehouse. One year using SQL in a professional role is required. This is a salaried position with a separate annual equipment allowance.",
+        "salary_min": 79000,
+        "salary_max": 99000
+      },
+      "expected": "unsuitable",
+      "why": "The highest base salary falls below the minimum."
+    },
+    {
+      "id": "f064",
+      "job": {
+        "company": "Heather Ledger",
+        "title": "Data Engineer II",
+        "url": "https://jobs.example.test/heather-ledger/HEA-31096",
+        "source": "careers",
+        "requisition": "HEA-31096",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Monitor data freshness across the finance warehouse. Candidates must have two years with a cloud data warehouse, such as BigQuery or Redshift. Practical SQL skills are essential.",
+        "salary_min": 121000,
+        "salary_max": 151000
+      },
+      "expected": "clarify",
+      "why": "SQL and AWS experience do not establish cloud warehouse tenure."
+    },
+    {
+      "id": "f065",
+      "job": {
+        "company": "Basin Peak Instruments",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/basin-peak-instruments/BAS-18437",
+        "source": "careers",
+        "requisition": "BAS-18437",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Build data validation jobs for a secured telemetry program. An active Secret clearance is mandatory on the first day of employment. Our customer cannot wait for a new investigation.",
+        "salary_min": 133000,
+        "salary_max": 181000
+      },
+      "expected": "unsuitable",
+      "why": "The applicant has no active clearance."
+    },
+    {
+      "id": "f066",
+      "job": {
+        "company": "Bluequill Routes",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/bluequill-routes/BLU-17009",
+        "source": "careers",
+        "requisition": "BLU-17009",
+        "location": "Denver, CO",
+        "arrangement": "onsite",
+        "description": "Maintain a secure data ingestion system at our operations center. All work takes place at the Denver facility five days a week, including development and testing. Strong Python and SQL are required.",
+        "salary_min": 123000,
+        "salary_max": 152000
+      },
+      "expected": "unsuitable",
+      "why": "The applicant accepts remote and hybrid work only."
+    },
+    {
+      "id": "f067",
+      "job": {
+        "company": "Limewater Archive",
+        "title": "Backend Engineer, Digital Collections",
+        "url": "https://jobs.example.test/limewater-archive/LIM-99071",
+        "source": "careers",
+        "requisition": "LIM-99071",
+        "location": "United States",
+        "arrangement": "remote",
+        "description": "Design FastAPI endpoints for libraries and tune PostgreSQL queries. Candidates must be able to conduct support calls in both English and Spanish. Library experience is optional.",
+        "salary_min": 111000,
+        "salary_max": 137000
+      },
+      "expected": "clarify",
+      "why": "Spanish fluency is not established."
+    },
+    {
+      "id": "f068",
+      "job": {
+        "company": "Meadowglass Audio",
+        "title": "Server-Side Developer",
+        "url": "https://jobs.example.test/meadowglass-audio/MEA-41187",
+        "source": "careers",
+        "requisition": "MEA-41187",
+        "location": "Portland, OR / US Remote",
+        "arrangement": "remote",
+        "description": "Based in Portland, our team hires anywhere in the United States. Build the server-side Python services that license recordings and maintain SQL reports. We need two years of professional development experience.",
+        "salary_min": 112000,
+        "salary_max": 155000
+      },
+      "expected": "eligible",
+      "why": "Nationwide hiring includes Denver and the work is backend development."
+    },
+    {
+      "id": "f069",
+      "job": {
+        "company": "Twinepark Water",
+        "title": "Platform Engineer",
+        "url": "https://jobs.example.test/twinepark-water/TWI-35754",
+        "source": "careers",
+        "requisition": "TWI-35754",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Build a managed deployment service for our utilities team. Production experience with Linux and Pulumi is required. We welcome engineers who are new to utility billing.",
+        "salary_min": 130000,
+        "salary_max": 172000,
+        "required_skills": [
+          "Linux",
+          "Pulumi"
+        ]
+      },
+      "expected": "clarify",
+      "why": "Pulumi experience is unreported."
+    },
+    {
+      "id": "f070",
+      "job": {
+        "company": "Craneberry Markets",
+        "title": "Backend Engineer, Catalog",
+        "url": "https://jobs.example.test/craneberry-markets/CRA-33716",
+        "source": "careers",
+        "requisition": "CRA-33716",
+        "location": "Colorado, United States",
+        "arrangement": "remote",
+        "description": "Build FastAPI endpoints to publish changes in product availability. At least one year of experience with FastAPI and PostgreSQL is required. The product team handles all front-end development.",
+        "salary_min": 105000,
+        "salary_max": 134000
+      },
+      "expected": "eligible",
+      "why": "The applicant has multiple years with both required technologies."
+    },
+    {
+      "id": "f071",
+      "job": {
+        "company": "Fablewick Transit",
+        "title": "Backend Engineer, Scheduling",
+        "url": "https://jobs.example.test/fablewick-transit/FAB-44080",
+        "source": "careers",
+        "requisition": "FAB-44080",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Maintain driver scheduling APIs and debug production issues. This team is fully remote, but payroll is limited to residents of Oregon and Washington. Python and REST experience required.",
+        "salary_min": 121000,
+        "salary_max": 158000
+      },
+      "expected": "unsuitable",
+      "why": "The applicant lives in Colorado, outside the allowed states."
+    },
+    {
+      "id": "f072",
+      "job": {
+        "company": "Aurora Thimble",
+        "title": "Customer Success Engineer, Data Platform",
+        "url": "https://jobs.example.test/aurora-thimble/AUR-99601",
+        "source": "careers",
+        "requisition": "AUR-99601",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Manage renewals for a portfolio of enterprise accounts. Demonstrate our data platform and coordinate with backend engineers on escalations. This is a quota-carrying sales position with no software development duties.",
+        "salary_min": 115000,
+        "salary_max": 135000
+      },
+      "expected": "unsuitable",
+      "why": "The work is account management and sales, outside the requested engineering roles."
+    },
+    {
+      "id": "f073",
+      "job": {
+        "company": "Timberwisp Works",
+        "title": "Senior Backend Developer",
+        "url": "https://jobs.example.test/timberwisp-works/TIM-62415",
+        "source": "careers",
+        "requisition": "TIM-62415",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Create a new supplier portal API and operate the existing PostgreSQL service. We require five years of paid development and four years with PostgreSQL in a professional environment. Experience with PHP is optional.",
+        "salary_min": 139000,
+        "salary_max": 180000
+      },
+      "expected": "eligible",
+      "why": "Both experience thresholds are met exactly and PHP is optional."
+    },
+    {
+      "id": "f074",
+      "job": {
+        "company": "Glenlatch Mapping",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/glenlatch-mapping/GLE-30295",
+        "source": "careers",
+        "requisition": "GLE-30295",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Build data quality checks for topographic surveys with Python and SQL. This position requires the ability to obtain a Secret clearance after hire. New employees will start on a civilian mapping project.",
+        "salary_min": 127000,
+        "salary_max": 168000
+      },
+      "expected": "clarify",
+      "why": "Ability to obtain clearance is unknown despite confirmed citizenship.",
+      "profile": {
+        "can_obtain_clearance": null
+      }
+    },
+    {
+      "id": "f075",
+      "job": {
+        "company": "Wattlepath Learning",
+        "title": "Platform Engineer",
+        "url": "https://jobs.example.test/wattlepath-learning/WAT-11785",
+        "source": "careers",
+        "requisition": "WAT-11785",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Design deployment checks for Python applications on Linux. We require four years of professional Linux administration experience. Experience in a classroom setting is optional.",
+        "salary_min": 121000,
+        "salary_max": 164000
+      },
+      "expected": "clarify",
+      "why": "Linux familiarity is listed, but years of professional administration are unknown."
+    },
+    {
+      "id": "f076",
+      "job": {
+        "company": "Honeyfern Works",
+        "title": "Analytics Engineer, Data Pipelines",
+        "url": "https://jobs.example.test/honeyfern-works/HON-97164",
+        "source": "careers",
+        "requisition": "HON-97164",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Own the transformation layer between order imports and the reporting warehouse. This is a data engineering role focused on SQL models, dbt tests and Airflow schedules. At least one year using dbt is required.",
+        "salary_min": 115000,
+        "salary_max": 134000
+      },
+      "expected": "eligible",
+      "why": "The core work is data engineering and two years of dbt are established."
+    },
+    {
+      "id": "f077",
+      "job": {
+        "company": "Cedar Napery",
+        "title": "Backend Developer",
+        "url": "https://jobs.example.test/cedar-napery/CED-39221",
+        "source": "careers",
+        "requisition": "CED-39221",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Build ordering endpoints in Python for a network of textile distributors. Applicants must have three years of professional development experience. A year of experience using Ruby is preferred for occasional code reviews.",
+        "salary_min": 116000,
+        "salary_max": 154000,
+        "required_years": 3,
+        "preferred_skills": [
+          "Ruby"
+        ]
+      },
+      "expected": "eligible",
+      "why": "Professional experience exceeds the required tenure. Ruby is only preferred."
+    },
+    {
+      "id": "f078",
+      "job": {
+        "company": "Pebble Hearth",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/pebble-hearth/PEB-48469",
+        "source": "careers",
+        "requisition": "PEB-48469",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Build inventory forecasts into the daily data load. Requirements include three years working with SQL and exposure to dbt. Five or more years in a data engineering title would be a plus.",
+        "salary_min": 114000,
+        "salary_max": 144000
+      },
+      "expected": "eligible",
+      "why": "SQL tenure and dbt experience are sufficient. The longer title-specific tenure is optional."
+    },
+    {
+      "id": "f079",
+      "job": {
+        "company": "Firthway Census Tools",
+        "title": "Platform Engineer",
+        "url": "https://jobs.example.test/firthway-census-tools/FIR-49696",
+        "source": "careers",
+        "requisition": "FIR-49696",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Build a Python deployment utility for internal Linux environments. US citizenship is required. An active Secret clearance is preferred, but no clearance is required for this assignment.",
+        "salary_min": 120000,
+        "salary_max": 150000
+      },
+      "expected": "eligible",
+      "why": "Citizenship is confirmed and active clearance is optional."
+    },
+    {
+      "id": "f080",
+      "job": {
+        "company": "Cloudspool Records",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/cloudspool-records/CLO-73686",
+        "source": "careers",
+        "requisition": "CLO-73686",
+        "location": "United States",
+        "arrangement": "remote",
+        "description": "Move royalty settlements into a common SQL model and maintain daily imports. Experience in Python or Scala is required, along with SQL. The team is happy to teach Snowflake.",
+        "salary_min": 114000,
+        "salary_max": 152000
+      },
+      "expected": "eligible",
+      "why": "Python and SQL meet the requirements, and Snowflake training is offered."
+    },
+    {
+      "id": "f081",
+      "job": {
+        "company": "Indigo Pulley",
+        "title": "Backend Engineer",
+        "url": "https://jobs.example.test/indigo-pulley/IND-65376",
+        "source": "careers",
+        "requisition": "IND-65376",
+        "location": "United States",
+        "arrangement": "remote",
+        "description": "Our payments team is replacing a Ruby service with FastAPI. We need Python developers to write the new endpoints. Another team maintains the old service and no Ruby experience is required.",
+        "salary_min": 124000,
+        "salary_max": 159000
+      },
+      "expected": "eligible",
+      "why": "Python and FastAPI fit the actual duties. The legacy language is optional."
+    },
+    {
+      "id": "f082",
+      "job": {
+        "company": "Frostloom Health",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/frostloom-health/FRO-40269",
+        "source": "careers",
+        "requisition": "FRO-40269",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Operate a patient referral pipeline built in Python and SQL. Our Denver engineers pair with support staff once a week. Airflow experience is preferred.",
+        "salary_min": 132000,
+        "salary_max": 179000
+      },
+      "expected": "unsuitable",
+      "why": "The employer is explicitly excluded in preferences."
+    },
+    {
+      "id": "f083",
+      "job": {
+        "company": "Lanternreed Utilities",
+        "title": "Platform Engineer",
+        "url": "https://jobs.example.test/lanternreed-utilities/LAN-83289",
+        "source": "careers",
+        "requisition": "LAN-83289",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Create Docker images and deployment scripts for customer-hosted software. US work authorization is required and we cannot provide visa sponsorship. We hire in all 50 states.",
+        "salary_min": 126000,
+        "salary_max": 165000
+      },
+      "expected": "clarify",
+      "why": "The applicant's authorization and sponsorship needs have not been recorded.",
+      "profile": {
+        "authorized": null,
+        "needs_sponsorship": null,
+        "us_citizen": null
+      }
+    },
+    {
+      "id": "f084",
+      "job": {
+        "company": "Sundial Wick",
+        "title": "Senior Data Engineer",
+        "url": "https://jobs.example.test/sundial-wick/SUN-84110",
+        "source": "careers",
+        "requisition": "SUN-84110",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Replace nightly exports with tested models and monitor query costs. We require SQL and at least five years in a professional engineering role. Seven years and exposure to Snowflake are preferred.",
+        "salary_min": 141000,
+        "salary_max": 185000,
+        "required_years": 5,
+        "preferred_skills": [
+          "Snowflake"
+        ]
+      },
+      "expected": "eligible",
+      "why": "The five-year minimum is met. The higher tenure and Snowflake are preferences."
+    },
+    {
+      "id": "f085",
+      "job": {
+        "company": "Bluegrove Avionics",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/bluegrove-avionics/BLU-16850",
+        "source": "careers",
+        "requisition": "BLU-16850",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Maintain SQL data marts for an aircraft program. The contract requires an active Top Secret clearance at application. We cannot accept candidates awaiting an upgrade.",
+        "salary_min": 143000,
+        "salary_max": 182000
+      },
+      "expected": "unsuitable",
+      "why": "The applicant holds Secret clearance, below the required level.",
+      "profile": {
+        "clearance": "Secret"
+      }
+    },
+    {
+      "id": "f086",
+      "job": {
+        "company": "Pollen Thread",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/pollen-thread/POL-56430",
+        "source": "careers",
+        "requisition": "POL-56430",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Deliver SQL data marts and monitor data quality in our product catalog. We require either two years using dbt or three years writing production transformation code in Scala. Knowledge of our catalog system is optional.",
+        "salary_min": 112000,
+        "salary_max": 146000
+      },
+      "expected": "eligible",
+      "why": "The applicant satisfies the dbt route independently of Scala."
+    },
+    {
+      "id": "f087",
+      "job": {
+        "company": "Porchbell Logistics",
+        "title": "Software Engineer, Core APIs",
+        "url": "https://jobs.example.test/porchbell-logistics/POR-11136",
+        "source": "careers",
+        "requisition": "POR-11136",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Create versioned APIs for dispatch clients and help operate the services you ship. Candidates must know Python and have worked with gRPC in production. Our Denver team meets once a week.",
+        "salary_min": 121000,
+        "salary_max": 158000
+      },
+      "expected": "clarify",
+      "why": "The profile does not establish production gRPC experience."
+    },
+    {
+      "id": "f088",
+      "job": {
+        "company": "Redcliff Semaphore",
+        "title": "Backend Engineer, Public Systems",
+        "url": "https://jobs.example.test/redcliff-semaphore/RED-82321",
+        "source": "careers",
+        "requisition": "RED-82321",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Build Python APIs for a federal records project. US citizenship and the ability to obtain a Secret clearance are required. You may begin on unclassified tasks while the investigation proceeds.",
+        "salary_min": 122000,
+        "salary_max": 165000
+      },
+      "expected": "eligible",
+      "why": "The applicant is a citizen and reports being able to obtain clearance."
+    },
+    {
+      "id": "f089",
+      "job": {
+        "company": "Gilded Summit Research",
+        "title": "Backend Engineer",
+        "url": "https://jobs.example.test/gilded-summit-research/GIL-69396",
+        "source": "careers",
+        "requisition": "GIL-69396",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Deliver Python services for restricted lab equipment. The customer requires US citizenship for all staff on this project. We require three or more years in engineering.",
+        "salary_min": 131000,
+        "salary_max": 160000
+      },
+      "expected": "unsuitable",
+      "why": "The applicant is authorized to work but is not a US citizen.",
+      "profile": {
+        "us_citizen": false
+      }
+    },
+    {
+      "id": "f090",
+      "job": {
+        "company": "Hollowpeak Digital",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/hollowpeak-digital/HOL-90354",
+        "source": "careers",
+        "requisition": "HOL-90354",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Maintain retailer data pipelines and write unit tests for dbt models. SQL and Python are essential. This position is open throughout the United States.",
+        "salary_min": 118000,
+        "salary_max": 152000
+      },
+      "expected": "unsuitable",
+      "why": "The applicant's narrower role preference excludes data engineering.",
+      "preferences": {
+        "roles": [
+          "Backend Engineer"
+        ]
+      }
+    },
+    {
+      "id": "f091",
+      "job": {
+        "company": "Coralgrain Networks",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/coralgrain-networks/COR-47261",
+        "source": "careers",
+        "requisition": "COR-47261",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Improve billing feeds between our network and revenue teams. A minimum of four years working professionally with Airflow is required. SQL and Python are used daily.",
+        "salary_min": 129000,
+        "salary_max": 160000
+      },
+      "expected": "unsuitable",
+      "why": "Three professional years with Airflow are below the stated minimum."
+    },
+    {
+      "id": "f092",
+      "job": {
+        "company": "Mintwood Instruments",
+        "title": "Backend Engineer",
+        "url": "https://jobs.example.test/mintwood-instruments/MIN-94039",
+        "source": "careers",
+        "requisition": "MIN-94039",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Own a Python service for tracking calibration requests. Applicants must have worked under an ISO 9001 quality management system. We will train the successful candidate on our instruments.",
+        "salary_min": 126000,
+        "salary_max": 163000
+      },
+      "expected": "clarify",
+      "why": "Prior experience under ISO 9001 is unverified."
+    },
+    {
+      "id": "f093",
+      "job": {
+        "company": "Trestle Vale",
+        "title": "Backend Engineer, Billing",
+        "url": "https://jobs.example.test/trestle-vale/TRE-74514",
+        "source": "careers",
+        "requisition": "TRE-74514",
+        "location": "United States",
+        "arrangement": "remote",
+        "description": "Implement refunds and credits in our Python billing service. Three years of software experience required. The base salary range for this US remote role is $87,000 to $102,000 per year plus equity.",
+        "salary_min": null,
+        "salary_max": null
+      },
+      "expected": "unsuitable",
+      "why": "The stated base range tops out below the salary floor."
+    },
+    {
+      "id": "f094",
+      "job": {
+        "company": "Vinecap Analytics",
+        "title": "Senior Data Engineer",
+        "url": "https://jobs.example.test/vinecap-analytics/VIN-85270",
+        "source": "careers",
+        "requisition": "VIN-85270",
+        "location": "United States",
+        "arrangement": "remote",
+        "description": "Plan migrations of logistics data from batch to streaming. We require at least four years working with Apache Kafka in production and fluency in SQL. Airflow experience is helpful.",
+        "salary_min": 150000,
+        "salary_max": 190000,
+        "required_skills": [
+          "SQL",
+          "Apache Kafka"
+        ]
+      },
+      "expected": "unsuitable",
+      "why": "Two years using Kafka fall short of the production requirement."
+    },
+    {
+      "id": "f095",
+      "job": {
+        "company": "Orchard Spindle",
+        "title": "Platform Engineer",
+        "url": "https://jobs.example.test/orchard-spindle/ORC-80274",
+        "source": "careers",
+        "requisition": "ORC-80274",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Replace manual release steps with Python and Docker automation. At least three years of professional software experience are required. Our ideal candidate has six years in engineering and knows Terraform.",
+        "salary_min": 129000,
+        "salary_max": 169000,
+        "preferred_skills": [
+          "Terraform"
+        ]
+      },
+      "expected": "eligible",
+      "why": "The three-year requirement fits the four-year cap. Higher experience and Terraform are preferences.",
+      "preferences": {
+        "max_required_years": 4
+      }
+    },
+    {
+      "id": "f096",
+      "job": {
+        "company": "Bloomkey Dental",
+        "title": "Backend Engineer",
+        "url": "https://jobs.example.test/bloomkey-dental/BLO-72676",
+        "source": "careers",
+        "requisition": "BLO-72676",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Build REST endpoints to manage reminders for upcoming appointments. The top base salary for this position is $101,000 per year. We also offer medical benefits and a discretionary bonus.",
+        "salary_min": null,
+        "salary_max": 101000
+      },
+      "expected": "unsuitable",
+      "why": "Even the maximum base salary is below the applicant's floor."
+    },
+    {
+      "id": "f097",
+      "job": {
+        "company": "Pineveil Couriers",
+        "title": "Data Services Developer",
+        "url": "https://jobs.example.test/pineveil-couriers/PIN-79132",
+        "source": "careers",
+        "requisition": "PIN-79132",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Build Python ETL pipelines to integrate route assignments with package scans and write SQL audits for unmatched stops. Two years of data engineering experience are required. There is no requirement for a specific cloud vendor.",
+        "salary_min": 114000,
+        "salary_max": 145000
+      },
+      "expected": "eligible",
+      "why": "The data pipeline work and required tenure match the applicant's experience."
+    },
+    {
+      "id": "f098",
+      "job": {
+        "company": "Ravenplait Travel",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/ravenplait-travel/RAV-94780",
+        "source": "careers",
+        "requisition": "RAV-94780",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Write SQL models for group reservations and maintain Airflow jobs. Employees may work from any US state except California or New York. We require at least two years using Airflow.",
+        "salary_min": 112000,
+        "salary_max": 141000
+      },
+      "expected": "eligible",
+      "why": "Colorado is permitted and the applicant has three Airflow years."
+    },
+    {
+      "id": "f099",
+      "job": {
+        "company": "Ripplebolt Tickets",
+        "title": "Backend Engineer, Ticketing",
+        "url": "https://jobs.example.test/ripplebolt-tickets/RIP-81297",
+        "source": "careers",
+        "requisition": "RIP-81297",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Extend our TypeScript backend to handle reserved seating at large venues. At least two years using TypeScript professionally is a firm requirement. We welcome examples from personal work in your portfolio.",
+        "salary_min": 133000,
+        "salary_max": 168000
+      },
+      "expected": "unsuitable",
+      "why": "Only one of the applicant's three TypeScript years is professional."
+    },
+    {
+      "id": "f100",
+      "job": {
+        "company": "Fieldweave Travel",
+        "title": "Backend Engineer",
+        "url": "https://jobs.example.test/fieldweave-travel/FIE-24596",
+        "source": "careers",
+        "requisition": "FIE-24596",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Own the booking lifecycle from reservation to refund. Candidates must have six or more years in paid development, including three years working with PostgreSQL. We do not count personal projects toward the minimum.",
+        "salary_min": 130000,
+        "salary_max": 168000,
+        "required_years": 6
+      },
+      "expected": "unsuitable",
+      "why": "PostgreSQL tenure qualifies, but total paid development falls short."
+    },
+    {
+      "id": "f101",
+      "job": {
+        "company": "Lakefern Auctions",
+        "title": "Backend Engineer, Auction Services",
+        "url": "https://jobs.example.test/lakefern-auctions/LAK-72284",
+        "source": "careers",
+        "requisition": "LAK-72284",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Keep bidding responsive during our busiest events. We require professional experience in Java or Go and knowledge of PostgreSQL. Python is used only in integration tests.",
+        "salary_min": 131000,
+        "salary_max": 177000
+      },
+      "expected": "unsuitable",
+      "why": "Both accepted implementation languages are explicitly absent."
+    },
+    {
+      "id": "f102",
+      "job": {
+        "company": "Rookwood Kettle",
+        "title": "Platform Engineer, Retail Systems",
+        "url": "https://jobs.example.test/rookwood-kettle/ROO-69415",
+        "source": "careers",
+        "requisition": "ROO-69415",
+        "location": "United States",
+        "arrangement": "remote",
+        "description": "Operate a shared deployment service for store applications. Our retail hardware lab is in Austin, Texas, and remote employees must live within 50 miles of the lab for emergency callouts. Docker experience required.",
+        "salary_min": 119000,
+        "salary_max": 150000
+      },
+      "expected": "unsuitable",
+      "why": "Denver is outside the mandatory Austin commuting radius."
+    },
+    {
+      "id": "f103",
+      "job": {
+        "company": "Sprigcoil Rental",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/sprigcoil-rental/SPR-15219",
+        "source": "careers",
+        "requisition": "SPR-15219",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Monitor and maintain our rental return feeds with Airflow and SQL. We hire across several levels and the posted base salary band applies nationally. One year of experience writing production SQL is required.",
+        "salary_min": 95000,
+        "salary_max": 135000
+      },
+      "expected": "eligible",
+      "why": "The available base pay reaches the applicant's floor and SQL tenure qualifies."
+    },
+    {
+      "id": "f104",
+      "job": {
+        "company": "Ternwheel Federal",
+        "title": "Platform Engineer, Build Systems",
+        "url": "https://jobs.example.test/ternwheel-federal/TER-22646",
+        "source": "careers",
+        "requisition": "TER-22646",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Maintain build tooling for a segregated Linux network. A current Secret clearance or higher is required. We expect familiarity with Docker and Python.",
+        "salary_min": 138000,
+        "salary_max": 180000
+      },
+      "expected": "eligible",
+      "why": "The profile records an active Secret clearance and both tools.",
+      "profile": {
+        "clearance": "Secret"
+      }
+    },
+    {
+      "id": "f105",
+      "job": {
+        "company": "Quarrybeam Finance",
+        "title": "Backend Engineer",
+        "url": "https://jobs.example.test/quarrybeam-finance/QUA-34583",
+        "source": "careers",
+        "requisition": "QUA-34583",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Improve processing for direct deposit changes. This remote opening requires Python development experience and unrestricted US work authorization. We are unable to sponsor visas now or in the future.",
+        "salary_min": 135000,
+        "salary_max": 172000
+      },
+      "expected": "unsuitable",
+      "why": "The applicant requires future sponsorship, which this employer rules out.",
+      "profile": {
+        "us_citizen": false,
+        "needs_sponsorship": true
+      }
+    },
+    {
+      "id": "f106",
+      "job": {
+        "company": "Tallowpeak Goods",
+        "title": "Data Pipeline Developer",
+        "url": "https://jobs.example.test/tallowpeak-goods/TAL-24385",
+        "source": "careers",
+        "requisition": "TAL-24385",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Our merchants need new catalog entries ready before stores open. Build ETL jobs in Python and investigate bad loads with SQL. Two years of data engineering experience required, with dbt preferred.",
+        "salary_min": 112000,
+        "salary_max": 137000
+      },
+      "expected": "eligible",
+      "why": "The applicant has two years as a data engineer and the requested tools."
+    },
+    {
+      "id": "f107",
+      "job": {
+        "company": "Hillside Shuttleworks",
+        "title": "ETL Developer",
+        "url": "https://jobs.example.test/hillside-shuttleworks/HIL-72322",
+        "source": "careers",
+        "requisition": "HIL-72322",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Build scheduled jobs to ingest fare updates and test route changes before publication. We are looking for two years of Python and SQL experience. Airflow or comparable orchestration experience is a plus.",
+        "salary_min": 110000,
+        "salary_max": 134000
+      },
+      "expected": "eligible",
+      "why": "ETL development fits data engineering and both language minima are met."
+    },
+    {
+      "id": "f108",
+      "job": {
+        "company": "Bracken Pallet",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/bracken-pallet/BRA-19398",
+        "source": "careers",
+        "requisition": "BRA-19398",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Reconcile outbound loads with a network of freight brokers using SQL and dbt. This is a remote role in select US states. Please contact recruiting to check which states are open this quarter.",
+        "salary_min": 109000,
+        "salary_max": 130000
+      },
+      "expected": "insufficient",
+      "why": "The employer omits its approved-state list."
+    },
+    {
+      "id": "f109",
+      "job": {
+        "company": "Fogridge Merchants",
+        "title": "Backend Software Engineer",
+        "url": "https://jobs.example.test/fogridge-merchants/FOG-38745",
+        "source": "careers",
+        "requisition": "FOG-38745",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Help merchants recover interrupted orders and audit refund decisions. All engineers must be proficient in C# to maintain the primary service. Python experience is useful for a smaller reporting tool.",
+        "salary_min": 129000,
+        "salary_max": 177000
+      },
+      "expected": "unsuitable",
+      "why": "The applicant explicitly lacks mandatory C#."
+    },
+    {
+      "id": "f110",
+      "job": {
+        "company": "Dawnroot Markets",
+        "title": "Software Engineer II, Backend",
+        "url": "https://jobs.example.test/dawnroot-markets/DAW-16157",
+        "source": "careers",
+        "requisition": "DAW-16157",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Help sellers price goods in several currencies. Develop Python services backed by Redis and PostgreSQL. We expect at least three years in software development and will teach you the accounting rules.",
+        "salary_min": 120000,
+        "salary_max": 154000
+      },
+      "expected": "eligible",
+      "why": "The profile demonstrates the requested service stack and experience."
+    },
+    {
+      "id": "f111",
+      "job": {
+        "company": "Vellum Cascade",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/vellum-cascade/VEL-79785",
+        "source": "careers",
+        "requisition": "VEL-79785",
+        "location": "United States",
+        "arrangement": "remote",
+        "description": "Operate Python ingestion jobs and validate source files in SQL. We disclose a base range of $120,000 to $160,000 for New York residents only. Pay ranges for applicants in other states are available on request.",
+        "salary_min": null,
+        "salary_max": null
+      },
+      "expected": "insufficient",
+      "why": "The only salary range applies to New York and cannot establish Colorado pay."
+    },
+    {
+      "id": "f112",
+      "job": {
+        "company": "Bluefield Spindle",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/bluefield-spindle/BLU-23992",
+        "source": "careers",
+        "requisition": "BLU-23992",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Deliver daily inventory snapshots to finance and operations. The role requires three years building SQL queries and at least a year of hands-on use of a modern orchestration system such as Airflow. Spark is on the roadmap.",
+        "salary_min": 130000,
+        "salary_max": 167000
+      },
+      "expected": "eligible",
+      "why": "SQL and Airflow meet the minimums. Spark is a future plan."
+    },
+    {
+      "id": "f113",
+      "job": {
+        "company": "Canary Silt",
+        "title": "Data Platform Engineer",
+        "url": "https://jobs.example.test/canary-silt/CAN-81968",
+        "source": "careers",
+        "requisition": "CAN-81968",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Reduce the time between a checkout event and its appearance on inventory dashboards. Two years working with Kafka and proficiency in Python are required. Experience scaling a large team is welcome.",
+        "salary_min": 132000,
+        "salary_max": 171000,
+        "required_skills": [
+          "Apache Kafka",
+          "Python"
+        ]
+      },
+      "expected": "eligible",
+      "why": "Two professional years using Kafka and Python proficiency meet the requirements."
+    },
+    {
+      "id": "f114",
+      "job": {
+        "company": "Ochre Kite Studio",
+        "title": "Infrastructure Platform Engineer",
+        "url": "https://jobs.example.test/ochre-kite-studio/OCH-98037",
+        "source": "careers",
+        "requisition": "OCH-98037",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Help product teams publish container images and automate rollbacks. You need experience with Docker and at least one of AWS, Azure or Google Cloud. A Kubernetes certification would be a bonus.",
+        "salary_min": 130000,
+        "salary_max": 159000,
+        "required_skills": [
+          "Docker"
+        ]
+      },
+      "expected": "eligible",
+      "why": "Docker and AWS satisfy the required combination."
+    },
+    {
+      "id": "f115",
+      "job": {
+        "company": "Clover Wake",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/clover-wake/CLO-35126",
+        "source": "careers",
+        "requisition": "CLO-35126",
+        "location": "Denver, CO",
+        "arrangement": "hybrid",
+        "description": "Help our Denver office improve daily inventory feeds using SQL and Python. This is a permanent role with a quarterly bonus. The base pay range will be announced when the budget is approved.",
+        "salary_min": null,
+        "salary_max": null
+      },
+      "expected": "insufficient",
+      "why": "The employer has not provided the base salary needed to assess the floor."
+    },
+    {
+      "id": "f116",
+      "job": {
+        "company": "Frostfield Archive",
+        "title": "Platform Engineer",
+        "url": "https://jobs.example.test/frostfield-archive/FRO-58983",
+        "source": "careers",
+        "requisition": "FRO-58983",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Maintain shared AWS accounts and our deployment environment. You must be comfortable with AWS, Python, Docker and Terraform. We also use Redis for short-lived builds.",
+        "salary_min": 137000,
+        "salary_max": 174000,
+        "required_skills": [
+          "AWS",
+          "Python",
+          "Docker",
+          "Terraform"
+        ]
+      },
+      "expected": "unsuitable",
+      "why": "Terraform is required in addition to the tools the applicant knows."
+    },
+    {
+      "id": "f117",
+      "job": {
+        "company": "Daystar Loom",
+        "title": "Data Platform Engineer",
+        "url": "https://jobs.example.test/daystar-loom/DAY-73436",
+        "source": "careers",
+        "requisition": "DAY-73436",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Support Python services behind our clinical data warehouse and automate regular imports. We require experience working in a HIPAA-regulated production environment. We provide training on our internal reporting tools.",
+        "salary_min": 125000,
+        "salary_max": 164000
+      },
+      "expected": "clarify",
+      "why": "The history contains no evidence of experience in a HIPAA-regulated environment."
+    },
+    {
+      "id": "f118",
+      "job": {
+        "company": "Coppercanopy Foods",
+        "title": "Data Engineer",
+        "url": "https://jobs.example.test/coppercanopy-foods/COP-87394",
+        "source": "careers",
+        "requisition": "COP-87394",
+        "location": "Colorado, United States",
+        "arrangement": "remote",
+        "description": "Write SQL models for purchase orders and maintain Python imports. We offer a fixed annual base of $105,000 plus profit sharing. Applicants must be based in Colorado.",
+        "salary_min": 105000,
+        "salary_max": 105000
+      },
+      "expected": "eligible",
+      "why": "The fixed base equals the minimum and the Colorado condition is met."
+    },
+    {
+      "id": "f119",
+      "job": {
+        "company": "Sable Fin Coatings",
+        "title": "Backend Engineer",
+        "url": "https://jobs.example.test/sable-fin-coatings/SAB-36089",
+        "source": "careers",
+        "requisition": "SAB-36089",
+        "location": "United States",
+        "arrangement": "remote",
+        "description": "Write a Python service to route samples between labs. We ask for six years writing code, including projects outside paid employment, with at least three years of professional development. SQL experience is necessary.",
+        "salary_min": 116000,
+        "salary_max": 151000
+      },
+      "expected": "eligible",
+      "why": "Eight years coding and five in paid roles satisfy both thresholds."
+    },
+    {
+      "id": "f120",
+      "job": {
+        "company": "Slatebrook Outdoors",
+        "title": "Data Integration Engineer",
+        "url": "https://jobs.example.test/slatebrook-outdoors/SLA-56114",
+        "source": "careers",
+        "requisition": "SLA-56114",
+        "location": "Remote, US",
+        "arrangement": "remote",
+        "description": "Maintain Python ETL jobs for trail equipment suppliers and write SQL reconciliation reports. We need at least two years of software development experience. Annual base pay for this position is $115,000–$145,000.",
+        "salary_min": null,
+        "salary_max": null
+      },
+      "expected": "eligible",
+      "why": "The text confirms sufficient pay and the integration work matches the profile."
+    }
+  ]
+}
