@@ -1,0 +1,7 @@
+# Documentation only until the first implementation lands.
+*
+!/.gitignore
+!/README.md
+!/workflows/
+!/workflows/*/
+!/workflows/*/README.md
