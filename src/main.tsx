@@ -116,8 +116,11 @@ function Dashboard() {
   }, [tick, revision, locked])
 
   function go(next: Page, part?: string) {
+    const hash = '#' + next + (part ? '/' + part : '')
+    if (hash !== location.hash) history.pushState(null, '', hash)
+    setRoute(route())
     setJob('')
-    location.hash = next + (part ? '/' + part : '')
+    window.scrollTo(0, 0)
   }
   async function control(name: 'set_pause' | 'logout') {
     if (pending) return

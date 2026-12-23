@@ -131,6 +131,30 @@ def test_review_matching_questions_and_hold_at_phone_width(realistic, dashboard,
     expect(p.get_by_role("dialog")).to_have_count(0)
 
 
+def test_application_view_is_ready_for_input_on_the_next_keystroke(realistic, dashboard):
+    p = dashboard
+    goto(p, "Applications")
+    interviews = p.get_by_role("button", name="Interviews", exact=True)
+    interviews.click()
+    expect(interviews).to_have_attribute("aria-pressed", "true")
+    all_jobs = p.get_by_role("button", name="Applications", exact=True)
+    status = p.get_by_role("combobox", name="Status", exact=True)
+    assert (
+        all_jobs.evaluate("""async button => {
+        button.click()
+        await Promise.resolve()
+        return document.querySelector('select[aria-label="Status"]').value
+    }""")
+        == "all"
+    )
+    p.get_by_role("searchbox").fill("Orchard")
+    expect(p.locator("button.jobrow")).to_have_count(1)
+    p.go_back()
+    expect(status).to_have_value("interview")
+    p.go_forward()
+    expect(status).to_have_value("all")
+
+
 def test_interview_messages_and_correspondence_correction(realistic, dashboard, store):
     from jobbot import jobs
 
