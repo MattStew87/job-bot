@@ -16,6 +16,7 @@ def contains(text: str, term: str) -> bool:
 PREFERRED = re.compile(
     r"\b(?:prefer(?:red|s)?|a plus|nice[ -]to[ -]have|bonus(?: points)?|desirable|ideally|optional|"
     r"ideal (?:applicant|candidate)|not (?:strictly )?(?:required|mandatory)|"
+    r"no (?:business |overnight |international )?travel (?:is )?(?:required|necessary)|"
     r"no (?:prior )?(?:[\w+#.-]+ ){0,4}experience (?:is )?(?:required|necessary)|"
     r"helpful|would be (?:useful|welcome|beneficial))\b",
     re.I,
@@ -23,7 +24,7 @@ PREFERRED = re.compile(
 REQUIRED = re.compile(
     r"\b(?:must(?:[- ]have)?|(?:is |are )?required|minimum|mandatory|essential|need to|"
     r"(?:we|you|candidates?|applicants?) (?:need|require|expect)|requires|requirements include|"
-    r"(?:is|are) necessary|firm requirement)\b",
+    r"(?:is|are) (?:necessary|needed|a requirement)|firm requirement)\b",
     re.I,
 )
 HEADING = re.compile(
@@ -80,7 +81,8 @@ def _conditions(part: str, section: str) -> list[Clause]:
         part = part[prefix.end() :]
     pieces = re.split(
         r"(?:\s+and\s+|,\s+(?:plus\s+)?)(?=(?:knowledge of|proficiency (?:in|with)|familiarity with|expertise in|"
-        r"exposure to|fluency in|(?:be )?comfortable (?:in|with)|(?:have )?experience (?:in|with))\b)"
+        r"exposure to|fluency in|(?:be )?comfortable (?:in|with)|(?:have )?(?:a )?(?:strong |solid )?"
+        r"(?:background|experience|expertise|proficiency|familiarity|knowledge|hands-on))\b)"
         rf"|(?<=experience)\s+and\s+(?!(?:at least )?{NUMBER}\b)",
         part,
         flags=re.I,
@@ -173,11 +175,46 @@ EXPERIENCE = re.compile(
     re.I,
 )
 UNSPECIFIED_TOOL = re.compile(
-    r"\b(?:to be determined|TBD|unspecified)\b|"
     r"\b(?:approved|specified|designated|accepted) (?:\w+ ){0,3}"
     r"(?:tools?|platforms?|engines?|technologies|vendors?|systems?|languages?)\b",
     re.I,
 )
+UNDECIDED = re.compile(
+    r"\b(?:TBD|to be (?:determined|announced|confirmed|assigned)|undecided|unspecified|"
+    r"forthcoming|pending|not yet (?:known|confirmed|decided|assigned|available)|"
+    r"yet to (?:decide|determine|finalize)|(?:still )?deciding (?:whether|where|which)|"
+    r"will (?:follow|be (?:provided|included|determined|announced|assigned))|being updated)\b",
+    re.I,
+)
+_EXTERNAL_TERMS = re.compile(
+    r"\b(?:listed|provided|specified|described|defined|detailed) in (?:the |an? )?"
+    r"(?:[\w-]+ ){0,3}(?:supplement|attachment|appendix)\b",
+    re.I,
+)
+
+
+def missing_qualification(clause: Clause) -> bool:
+    if clause.priority == "preferred":
+        return False
+    text = clause.text
+    if not (UNDECIDED.search(text) or _EXTERNAL_TERMS.search(text)):
+        return False
+    return bool(
+        re.search(
+            r"\b(?:qualifications?|requirements?|responsibilities|duties|job description|assignments)\b",
+            text,
+            re.I,
+        )
+        or clause.priority == "required"
+        and (
+            clause.section == "required"
+            or re.search(
+                r"\b(?:skills?|tools?|technologies|languages?|platforms?|credentials?)\b", text, re.I
+            )
+        )
+    )
+
+
 CREDENTIAL_ALTERNATIVE = re.compile(
     r"\b(?:degree|bachelor['’]s|master['’]s|licen[cs]e|certification|credential)"
     rf"(?: in [^.;]{{1,100}}?)?,?\s+or\s+(?:(?:at least|a minimum of)\s+)?(?={NUMBER}\b)|"
@@ -198,7 +235,12 @@ LANGUAGE = re.compile(
 STANDARD = re.compile(r"\b(?:ISO[ -]?\d{4,5}|HIPAA|GDPR|PCI[- ]DSS|SOC 2)\b", re.I)
 AVAILABILITY = re.compile(
     r"\b(?:on[- ]call|weekends?|(?:rotating|night|overnight|evening) shifts?|"
-    r"(?:shift|pager|support) rotation|willing(?:ness)? to travel|overnight|saturdays?|sundays?)\b",
+    r"(?:shift|pager|support) rotation|overnight|saturdays?|sundays?|"
+    r"(?:must|to|will|can) (?:occasionally |regularly )?travel|"
+    r"travel (?:to|up to|abroad|internationally|(?:is |will be )?(?:required|mandatory|necessary))|"
+    r"(?:international|domestic|occasional|\d+%) travel|"
+    r"(?:attend(?:ing)?|participat(?:e|ing) in|commit to) [^.;]{0,70}"
+    r"(?:abroad|in person|on[- ]site|retreats?|off[- ]?sites?))\b",
     re.I,
 )
 TOOLS = (
@@ -287,10 +329,44 @@ def language_requirement(text: str) -> bool:
         return match[0]
 
     language = re.sub(r"(?i:\bfluen(?:t|cy) in )([\w+#]+)(?: and ([A-Z]\w+))?", keep_spoken, text)
-    return bool(LANGUAGE.search(language))
+    levels = re.findall(
+        r"(?i:\b(?:business|native|conversational|professional|intermediate|advanced)[- ](?:level )?)"
+        r"([A-Z][\w+#-]+)(?= (?:is|skills|proficiency|language)\b|[.]?$)",
+        text,
+    )
+    return bool(LANGUAGE.search(language)) or any(tool_key(name) not in _TECHNOLOGIES for name in levels)
 
 
 _TECHNOLOGIES = {tool_key(name) for name in TOOLS}
+
+
+def evidence_subjects(text: str) -> list[tuple[str, str]]:
+    """Preserve unrecognized domains alongside named tools in separate evidence requests."""
+    markers = re.compile(
+        r"\b(?:(?:experience|background|expertise|proficiency|familiarity|prior work) (?:in|with|using)|"
+        r"knowledge of|must know|(?P<role>(?:experience|served|worked|acted) as))\s+(?:an? |the )?",
+        re.I,
+    )
+    result = []
+    for match in markers.finditer(text):
+        subject = re.split(
+            r",|\b(?:is|are|was|must|required|mandatory|essential|during|before|after|"
+            r"and (?:a |an |have |experience |knowledge |expertise |proficiency |familiarity ))\b",
+            text[match.end() :],
+            maxsplit=1,
+            flags=re.I,
+        )[0].strip(" .")
+        if subject:
+            result.append((subject, match[0] + subject if match["role"] else ""))
+    if not result and (
+        prior := re.search(
+            r"\b(?:prior|previous|demonstrated|proven)\s+([\w-]+(?:\s+[\w-]+){0,4}?)\s+experience\b",
+            text,
+            re.I,
+        )
+    ):
+        result.append((prior[1], ""))
+    return result
 
 
 def listed_skills(clause: Clause) -> tuple[str, ...]:
@@ -386,6 +462,35 @@ class Experience:
     or_previous: bool = False
 
 
+def _specialty(tail: str) -> str:
+    subject = re.search(
+        r"\b(?:building|developing|implementing|shipping|deploying|designing|operating|"
+        r"maintaining|leading|managing|supporting|administering|testing|delivering) "
+        r"((?:[\w+#.-]+ ){0,5}[\w+#.-]+)",
+        tail,
+        re.I,
+    ) or re.search(
+        r"\b(?:experience (?:with|in|using)|using|working with)\s+([\w+#.-]+(?:\s+[\w+#.-]+){0,3})"
+        r"|^(?:of|in|with)\s+([\w+#.-]+(?:\s+[\w+#.-]+){0,3}?)\s+experience\b"
+        r"|^(?:of|in|with)\s+([\w-]+ engineer(?:ing)?|[\w+#.-]+)(?=\s+(?:is )?required\b|[.]?$)"
+        r"|\bas(?: an?)?\s+([\w+#-]+(?: [\w+#-]+){0,4}?)(?=\s+(?:(?:is|are) )?required\b|[.]?$)",
+        tail,
+        re.I,
+    )
+    if not subject:
+        return ""
+    name = next(part for part in subject.groups() if part).rstrip(".")
+    name = re.split(r"\s+(?:is|are|required|and|or|professionally)\b", name, flags=re.I)[0]
+    if re.fullmatch(
+        r"(?:(?:professional|production|industry|commercial|paid|work|software|development|engineering|"
+        r"programming|coding|experience|hands-on)\s*)+",
+        name,
+        re.I,
+    ):
+        return ""
+    return tool_key(name)
+
+
 def experience_requirements(clause: Clause, known_skills: set[str]) -> list[Experience]:
     text = clause.text
     numbers = tenure_mentions(text)
@@ -419,23 +524,8 @@ def experience_requirements(clause: Clause, known_skills: set[str]) -> list[Expe
         tools = mentioned_tools(tail, known_skills) or mentioned_tools(phrase, known_skills)
         if PEOPLE_MANAGEMENT.search(phrase):
             tools = tuple(dict.fromkeys((*tools, "people management")))
-        if not tools:
-            unnamed = re.search(
-                r"\b(?:experience (?:with|in|using)|using|working with)\s+([\w+#.-]+(?:\s+[\w+#.-]+){0,2})"
-                r"|^(?:of|in|with)\s+([\w+#.-]+(?:\s+[\w+#.-]+){0,3}?)\s+experience\b"
-                r"|^(?:of|in|with|as(?: an?)?)\s+([\w-]+ engineer(?:ing)?|[\w+#.-]+)(?=\s+(?:is )?required\b|[.]?$)",
-                tail,
-                re.I,
-            )
-            if unnamed:
-                subject = next(part for part in unnamed.groups() if part).rstrip(".")
-                subject = re.split(r"\s+(?:is|are|required|and|or)\b", subject, flags=re.I)[0]
-                if not re.fullmatch(
-                    r"(?:(?:professional|production|industry|commercial|paid|work|software|development|engineering|programming|coding|experience|hands-on)\s*)+",
-                    subject,
-                    re.I,
-                ):
-                    tools = (tool_key(subject),)
+        if not tools and (specialty := _specialty(tail)):
+            tools = (specialty,)
         priority = Clause(phrase, clause.priority).priority
         personal = (
             r"\b(?:personal|side|academic|hobby|school|portfolio|coursework|projects? (?:count|accepted)|"

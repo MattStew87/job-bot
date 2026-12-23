@@ -9,6 +9,7 @@ npm.cmd run build
 .\.venv\Scripts\python.exe -m tools.evaluate --cases evals/independent.json --gate
 .\.venv\Scripts\python.exe -m tools.evaluate --cases evals/holdout.json --gate --details
 .\.venv\Scripts\python.exe -m tools.evaluate --cases evals/field.json --gate --details
+.\.venv\Scripts\python.exe -m tools.evaluate --cases evals/release.json --gate --details
 ```
 
 ## Qualification
@@ -21,12 +22,17 @@ Each independent writer used fictional facts and wrote labels before running the
 | independent | 83.33% | 89.29% | 70/84 | 84/84 |
 | holdout | 84.91% | 86.54% | 101/120 | 118/120 |
 | field | 79.07% | 62.96% | 83/120 | 119/120 |
+| release | 75.00% | 96.00% | 102/120 | 119/120 |
 
 The holdout cohort was frozen before scoring at commit `382147a`. Its first run wrongly approved eight cases and missed seven eligible jobs. Scoped residence, language, shift requirements, degree alternatives and professional experience drove the changes. The replay has 100% binary precision and recall across the first three unchanged files. Two conflicting postings get clarify instead of insufficient. Both still require review.
 
 The field cohort was frozen at SHA-256 `e6242cdcffa15d8ce31111c984dcf270fe21e0979b16274004f336f0d52305b3` and first run with the grader in `b7f2996`. Longer postings exposed title-only filtering, mixed priorities in a sentence and incomplete tool and employment context. The first run missed 20 of 54 eligible openings, wrongly approved nine and hard-rejected 15 that deserved retention. The revised rules reach 53/54 recall and 53/53 precision on replay. One API ownership record does not establish two years of REST work. That posting remains in review.
 
-All four sets now serve as regression tests. They do not estimate live accuracy. The command reports unknowns held, hard exclusions, review retention, false rejections, missed eligible roles, a confusion matrix and a dataset hash. Exact labels are judgment calls, the geography rules do not calculate travel distances and unfamiliar language can still hide a requirement. Preserve initial predictions when adding a fresh set. Freeze it before inspection. Never edit labels to pass the gate.
+The release cohort was frozen at SHA-256 `8df905496db16e3280ac035a4462a001ad94f3d1d5d2e570a73bcc06fec43d30` before scoring with `2b17006`. Of 64 initial approvals, 15 needed clarification or employer evidence and one was unsuitable. Changes addressed prior duties, specialized tenure, credentials, travel, missing employment terms and citizenship alternatives. On replay, the grader correctly approved 49 of 50 eligible jobs with no false approvals. A deployment lacks explicit production context, so that case stays in review.
+
+Across the five unchanged files, 520 of 524 decisions match exactly. All 213 approvals are supported by the labels. Two other eligible jobs go to review. All potentially relevant jobs were retained and no grading tokens were used. The [regression test](../tests/test_benchmark.py) also pins file hashes and checks for false approvals and hard rejections.
+
+All five sets now serve as regression tests. They do not estimate live accuracy. The command reports unknowns held, hard exclusions, review retention, false rejections, missed eligible roles, a confusion matrix and a dataset hash. Exact labels are judgment calls, the geography rules do not calculate travel distances and unfamiliar language can still hide a requirement. Preserve initial predictions when adding a fresh set. Freeze it before inspection. Never edit labels to pass the gate.
 
 ## Other evidence
 

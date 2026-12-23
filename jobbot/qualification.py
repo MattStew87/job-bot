@@ -9,6 +9,7 @@ from .requirements import (
     CREDENTIAL_ALTERNATIVE,
     PEOPLE_MANAGEMENT,
     STANDARD,
+    UNDECIDED,
     UNSPECIFIED_TOOL,
     YEARS,
     Clause,
@@ -16,10 +17,12 @@ from .requirements import (
     base_salaries,
     clauses,
     contains,
+    evidence_subjects,
     experience_requirements,
     language_requirement,
     listed_skills,
     mentioned_tools,
+    missing_qualification,
     normalized,
     tenure_mentions,
     tool_groups,
@@ -194,7 +197,8 @@ _RESIDENCE = re.compile(
     re.I,
 )
 _LIMITED_TERRITORY = re.compile(
-    r"\b(?:(?:select(?:ed)?|eligible|approved|registered|supported) (?:(?:US|United States) )?(?:states?|countries)|"
+    r"\b(?:(?:select(?:ed)?|eligible|approved|registered|supported|certain|some|a subset of|"
+    r"a limited number of) (?:(?:US|United States) )?(?:states?|countries)|"
     r"(?:states?|countries) (?:where|in which) we)\b",
     re.I,
 )
@@ -469,15 +473,28 @@ def _location_fit(
     if structured and structured not in (*_ARRANGEMENTS, "unknown", "unspecified"):
         raise ValueError("Unrecognized posted work arrangement")
     location_modes = _arrangements(location)
-    described = set()
+    descriptions = []
+    pending_office = False
     for clause in posting:
         if clause.priority == "preferred":
             continue
         text = clause.text
+        if UNDECIDED.search(text) and not re.search(
+            r"\b(?:equipment|stipend|furniture|supplies|laptop|training)\b", text, re.I
+        ):
+            if re.search(r"\b(?:office|worksite|work location|job location)\b", text, re.I):
+                pending_office = True
+            if _arrangements(text) or re.search(r"\bwork arrangement\b", text, re.I):
+                grade.ask(
+                    "insufficient",
+                    "The employer has not confirmed the work arrangement.",
+                    "Which work arrangements will be available?",
+                )
+                continue
         if _NO_REMOTE.search(text):
-            described |= {"onsite", "hybrid"}
+            descriptions.append({"onsite", "hybrid"})
         elif _REQUIRED_OFFICE.search(text):
-            described |= _arrangements(text) - {"remote"} or {"onsite"}
+            descriptions.append(_arrangements(text) - {"remote"} or {"onsite"})
         elif re.search(
             r"\b(?:fully remote(?:ly)?|remote[- ]first|(?:remote|hybrid) (?:role|position|schedule|work)|"
             r"(?:role|position|job|work arrangement|location) (?:is |can be |:\s*)?"
@@ -486,14 +503,17 @@ def _location_fit(
             re.I,
         ):
             if not _PARTIAL_WEEK.search(text):
-                described |= _arrangements(text)
+                descriptions.append(_arrangements(text))
+    described = set.intersection(*descriptions) if descriptions else set()
     metadata = {structured} if structured in _ARRANGEMENTS else set()
     alternatives = bool(location_modes and re.search(r"\bor\s+(?:fully )?remote\b", location, re.I)) or (
         len(location_modes) > 1 and bool(re.search(r"\bor\b|/", location, re.I))
     )
     available = location_modes if alternatives else metadata or location_modes or described
     if (
-        metadata
+        descriptions
+        and not described
+        or metadata
         and location_modes
         and not metadata & location_modes
         or described
@@ -535,6 +555,13 @@ def _location_fit(
         elif location and not alternatives:
             residence_clauses.insert(0, location)
         _remote_scope_fit(grade, residence_clauses, profile, desired, allow_missing)
+        return
+    if pending_office and not allow_missing:
+        grade.ask(
+            "insufficient",
+            "The employer has not confirmed the assigned worksite.",
+            "Which office will the candidate need to attend?",
+        )
         return
     if location and not alternatives:
         _territory_fit(grade, location, profile, desired, residence=False)
@@ -599,14 +626,22 @@ def _authorization_fit(grade: Grade, job: dict, posting: list[Clause], profile: 
     if sponsor is None:
         sponsor = _flag(job, "sponsorship_available")
     require_auth = _flag(job, "requires_authorization") or False
-    require_citizen = _flag(job, "requires_us_citizenship") or False
+    require_citizen = _flag(job, "requires_us_citizenship")
+    citizenship_waived = require_citizen is False
     policy = {sponsor} if sponsor is not None else set()
     for clause in posting:
+        text = clause.text
+        if re.search(
+            r"\b(?:(?:US|United States) citizenship (?:is )?not (?:required|mandatory)|"
+            r"(?:do(?:es)? not|never) require (?:US|United States) citizenship)\b",
+            text,
+            re.I,
+        ):
+            citizenship_waived = True
         if clause.priority == "preferred":
             continue
-        text = clause.text
         alternative = re.search(
-            r"\b(?:US|United States) citizens? or (?:be )?(?:legally )?authorized to work\b",
+            r"\b(?:US|United States) citizens? or (?:be )?(?:legally )?authorized (?:to work|workers?)\b",
             text,
             re.I,
         )
@@ -642,15 +677,34 @@ def _authorization_fit(grade: Grade, job: dict, posting: list[Clause], profile: 
             re.I,
         ):
             require_auth = True
-        if not alternative and re.search(
+        citizen_rule = re.search(
             r"\b(?:must be (?:a )?(?:US|United States) citizens?|"
+            r"(?:restricted|limited|open only) to (?:a )?(?:US|United States) citizens?|"
+            r"only (?:US|United States) citizens? (?:may|can|are eligible)|"
             r"(?:requires?|must (?:have|hold|possess)) (?:US|United States) citizenship|"
             r"(?:US|United States) citizenship "
             r"(?:is )?(?:required|mandatory)|(?:US|United States) citizens only)\b",
             text,
             re.I,
+        )
+        if (
+            citizen_rule
+            and not alternative
+            and not re.search(
+                r"\b(?:not|never|does not|no longer)\s+$", text[: citizen_rule.start()], re.I
+            )
         ):
-            require_citizen = True
+            if re.match(r"\s*(?:,|or\b)", text[citizen_rule.end() :], re.I) and re.search(
+                r"\b(?:or|residents?|visa holders?)\b", text[citizen_rule.end() :], re.I
+            ):
+                if citizenship is not True:
+                    grade.ask(
+                        "clarify",
+                        "The posting lists an alternative to US citizenship.",
+                        f"Does the candidate meet one of these conditions? {text}",
+                    )
+            else:
+                require_citizen = True
     if len(policy) > 1 and needs is not False:
         grade.ask(
             "clarify",
@@ -681,7 +735,13 @@ def _authorization_fit(grade: Grade, job: dict, posting: list[Clause], profile: 
                 "Does the candidate have authorization to work for this employer?",
             )
     if require_citizen:
-        if citizenship is False:
+        if citizenship_waived and citizenship is not True:
+            grade.ask(
+                "clarify",
+                "The listing gives conflicting citizenship requirements.",
+                "Is US citizenship mandatory for this position?",
+            )
+        elif citizenship is False:
             grade.unsuitable.append(
                 "The posting requires US citizenship and the profile explicitly says otherwise."
             )
@@ -1003,6 +1063,18 @@ def _experience_fit(
 
 
 def _personal_terms(grade: Grade, text: str, history: list[Employment]) -> None:
+    if re.search(
+        r"\b(?:submit|include|provide|present|show|supply|attach|upload)\b[^.;]{0,90}"
+        r"\b(?:publications?|published|papers?|portfolios?|samples?|references?|transcripts?|"
+        r"patents?|proof|evidence)\b",
+        text,
+        re.I,
+    ):
+        grade.ask(
+            "clarify",
+            "The employer requires supporting material from the candidate.",
+            f"Can the candidate provide the requested evidence? {text}",
+        )
     if language_requirement(text):
         grade.ask(
             "clarify",
@@ -1032,6 +1104,42 @@ def _personal_terms(grade: Grade, text: str, history: list[Employment]) -> None:
         )
 
 
+def _check_subjects(
+    grade: Grade,
+    clause: Clause,
+    tools: tuple[str, ...],
+    previous_tools: set[str],
+    skills: set[str],
+    history: list[Employment],
+    required: list[tuple[str, ...]],
+) -> None:
+    for subject, role_phrase in evidence_subjects(clause.text):
+        if role_phrase:
+            if not any(
+                entry.role == role_name(subject) or entry.documents(role_phrase) for entry in history
+            ):
+                grade.ask(
+                    "clarify",
+                    f"The profile does not establish prior service as {subject}.",
+                    f"Has the candidate held this role? {clause.text}",
+                )
+            continue
+        if AVAILABILITY.search(subject) or PEOPLE_MANAGEMENT.search(subject):
+            continue
+        if mentioned_tools(subject, set(tools)):
+            continue
+        name = tool_key(subject)
+        if name in {"relational database", "relational databases", "rdbms"} and skills.intersection(
+            {"postgresql", "mysql", "sqlite", "mariadb", "sql server"}
+        ):
+            continue
+        if re.fullmatch(r"both (?:tools|platforms|technologies|languages|stacks|frameworks)", name):
+            if len(previous_tools) == 2 and previous_tools <= skills:
+                continue
+        if not any(entry.documents(subject) for entry in history):
+            required.append((name,))
+
+
 def _skill_fit(
     grade: Grade,
     job: dict,
@@ -1041,15 +1149,21 @@ def _skill_fit(
     history: list[Employment],
 ) -> None:
     required = [(tool_key(skill),) for skill in _strings(job, "required_skills")]
+    named = {name for (name,) in required}
     preferred = {tool_key(skill) for skill in _strings(job, "preferred_skills")}
     mentioned = {tool_key(skill) for skill in _strings(job, "skills")}
     gaps = {tool_key(skill) for skill in _strings(profile, "missing_skills")}
     gaps.update(tool for tool, years in _tenure_map(profile, "tool_years").items() if years == 0)
     paid = _tenure_map(profile, "professional_tool_years")
+    previous_tools = set()
     for clause in posting:
+        prior = previous_tools
         tools = mentioned_tools(clause.text, skills | gaps)
+        previous_tools = named if clause.priority != "preferred" and set(tools) == named else set()
         mentioned.update(tools)
         if clause.priority == "required":
+            if missing_qualification(clause):
+                continue
             _personal_terms(grade, clause.text, history)
             production = re.search(
                 r"\b(?:worked with|used|deployed|operated) ([\w+.#-]+) (?:in production|professionally)\b",
@@ -1080,7 +1194,9 @@ def _skill_fit(
                     "Which technologies meet the required qualification?",
                 )
             elif re.search(
-                r"\b(?:degree|licen[cs]e|certification|credential)\b", clause.text, re.I
+                r"\b(?:degree|licen[cs]e[ds]?|licensure|certified|certifications?|credentials?)\b",
+                clause.text,
+                re.I,
             ) and not (tenure_mentions(clause.text) and CREDENTIAL_ALTERNATIVE.search(clause.text)):
                 grade.ask(
                     "clarify",
@@ -1089,6 +1205,8 @@ def _skill_fit(
                 )
             else:
                 tools = tuple(dict.fromkeys((*tools, *listed_skills(clause))))
+                if not tenure_mentions(clause.text):
+                    _check_subjects(grade, clause, tools, prior, skills, history, required)
         if not tools:
             continue
         # Scoped durations are already checked, including their alternatives.
@@ -1151,7 +1269,7 @@ def grade(job: dict, profile: dict, preferences: dict) -> dict:
         or re.search(
             r"\b(?:works?|write|own|support|integrate|implement|experienc\w+|build\w*|develop\w*|manag\w*|maintain\w*|base pay|"
             r"design\w*|operat\w*|creat\w*|extend\w*|ship\w*|qualif\w*|must|engineer\w*|required|remote|hybrid|onsite|salar(?:y|ies)|"
-            r"clearance|sponsor\w*|authorization|pay range)\b",
+            r"clearance|sponsor\w*|authorization|citizens?(?:hip)?|pay range)\b",
             clause.text,
             re.I,
         )
@@ -1172,17 +1290,7 @@ def grade(job: dict, profile: dict, preferences: dict) -> dict:
             "sponsorship",
         )
     )
-    missing_terms = any(
-        re.search(
-            r"\b(?:qualifications|requirements|responsibilities|job description|assignments|"
-            r"required (?:tools|skills|technologies))\b.{0,60}\b"
-            r"(?:will be (?:provided|included|determined|announced)|being updated|"
-            r"(?:listed|provided|specified|described) in (?:the |an? )?(?:[\w-]+ ){0,3}(?:supplement|attachment|appendix))\b",
-            clause.text,
-            re.I,
-        )
-        for clause in posting
-    )
+    missing_terms = any(missing_qualification(clause) for clause in posting)
     if missing_terms or not (material or structured):
         result.ask(
             "insufficient",
