@@ -1,8 +1,6 @@
-import sys
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import sync_playwright
 
 from jobbot.forms import fill, fresh_receipt, observe, wait_for_verification
 
@@ -13,21 +11,9 @@ JOB = {"company": "Example Works", "title": "Systems Engineer", "url": "https://
 IDENTITY = "<h1>Systems Engineer</h1><p>Example Works</p>"
 
 
-@pytest.fixture(scope="module")
-def browser():
-    with sync_playwright() as playwright:
-        options = {"channel": "chrome"} if sys.platform == "win32" else {}
-        instance = playwright.chromium.launch(
-            **options,
-            args=["--disable-background-networking", "--disable-component-update", "--no-first-run"],
-        )
-        yield instance
-        instance.close()
-
-
 @pytest.fixture
-def page(browser):
-    with browser.new_context(service_workers="block") as context:
+def page(chromium):
+    with chromium.new_context(service_workers="block") as context:
         context.route("**/*", lambda route: route.abort())
         yield context.new_page()
 

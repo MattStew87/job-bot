@@ -1,7 +1,4 @@
-import sys
-
 import pytest
-from playwright.sync_api import sync_playwright
 
 from jobbot.commands import dispatch, schemas
 from jobbot.contact_options import (
@@ -184,18 +181,9 @@ def test_invalid_browser_tool_payloads_are_rejected():
         )
 
 
-@pytest.fixture(scope="module")
-def browser():
-    with sync_playwright() as playwright:
-        with playwright.chromium.launch(
-            **({"channel": "chrome"} if sys.platform == "win32" else {})
-        ) as browser:
-            yield browser
-
-
 @pytest.mark.browser
-def test_accessible_names_open_menu_and_public_email_are_read_without_interaction(browser):
-    with browser.new_context(service_workers="block") as context:
+def test_accessible_names_open_menu_and_public_email_are_read_without_interaction(chromium):
+    with chromium.new_context(service_workers="block") as context:
         requests = []
         context.on("request", lambda request: requests.append(request.url))
         context.route("**/*", lambda route: route.abort())
@@ -248,8 +236,8 @@ def test_accessible_names_open_menu_and_public_email_are_read_without_interactio
 
 
 @pytest.mark.browser
-def test_closed_menu_and_related_profile_do_not_prove_access(browser):
-    with browser.new_page() as page:
+def test_closed_menu_and_related_profile_do_not_prove_access(chromium):
+    with chromium.new_page() as page:
         page.set_content(
             """
             <section id="subject">

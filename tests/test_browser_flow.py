@@ -1,12 +1,10 @@
 import base64
-import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 from factory import configured, pdf, queued
-from playwright.sync_api import sync_playwright
 
 from jobbot import applications, browser, graph, knowledge
 from jobbot.db import Problem, Store, now
@@ -69,14 +67,6 @@ FORM = (
     )
 )
 IDENTITY = "<main data-posting-id=347><h1>Systems Engineer</h1><p>Example Works</p>"
-
-
-@pytest.fixture(scope="module")
-def chromium():
-    with sync_playwright() as pw:
-        instance = pw.chromium.launch(**({"channel": "chrome"} if sys.platform == "win32" else {}))
-        yield instance
-        instance.close()
 
 
 def ready(store, chromium):

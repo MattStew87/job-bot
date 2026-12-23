@@ -12,8 +12,8 @@ The command checks Git objects in the index and HEAD, dependencies, Ruff, TypeSc
 
 Use the [OpenAI environment guide](https://learn.chatgpt.com/docs/environments/cloud-environments) for the current interface. A passing GitHub Actions job establishes CI coverage only.
 
-1. Open **Settings → Codex Cloud → Environments** and create a private environment for Job Bot. In **Repositories**, select only `MattStew87/job-bot`. Use main to prepare it. Leave credentials, custom runtime variables, forwarded ports and shared accounts empty.
-2. Choose Linux with Python 3.12 and Node 22.12 or later. Allow package-manager access for setup and the official Playwright browser download if required. Use a checkout with its Git metadata. In the setup chat, run these commands at the repository root.
+1. Open [Codex Cloud settings](https://chatgpt.com/settings/codex-cloud) and choose **Create environment**. Use private visibility. In **Repositories**, select only `MattStew87/job-bot`. Use main to prepare it. Leave credentials, custom runtime variables, forwarded ports and shared accounts empty.
+2. Choose Linux with Python 3.12 and Node 22.12 or later. Use package-manager access for setup. The setup machine can use its own Chromium without a browser download. Use a checkout with its Git metadata. In the setup chat, run these commands at the repository root.
 
 ```bash
 git status --short --branch
@@ -21,7 +21,7 @@ bash tools/setup_cloud.sh
 .venv/bin/python -m tools.verify
 ```
 
-The [bootstrap](../tools/setup_cloud.sh) accepts a Python executable through `PYTHON`. It uses a project virtual environment and the locked Python and npm dependencies. For a minimal Linux image, install the [Chromium system dependencies](https://playwright.dev/python/docs/ci) with `.venv/bin/python -m playwright install-deps chromium` if the environment permits it. Repeat the checks. If browser support is unavailable, run `.venv/bin/python -m pytest -q -m 'not browser'` and record the missing coverage. Windows credential tests need a Windows runner.
+The [bootstrap](../tools/setup_cloud.sh) accepts a Python executable through `PYTHON`. On Linux the [test launcher](../tools/chromium.py) uses an installed Chromium or Chrome when available. Set `JOB_BOT_BUNDLED_CHROMIUM=1` for setup and verification to require Playwright’s browser, as in Linux CI. If the default temporary path is inside a Git checkout, choose a private writable directory outside Git, for example `export TMPDIR=/var/tmp`. The store rejects paths under Git. It uses a project virtual environment and the locked Python and npm dependencies. For a minimal Linux image, install the [Chromium system dependencies](https://playwright.dev/python/docs/ci) with `.venv/bin/python -m playwright install-deps chromium` if the environment permits it. Repeat the checks. If browser support is unavailable, run `.venv/bin/python -m pytest -q -m 'not browser'` and record the missing coverage. Windows credential tests need a Windows runner.
 
-3. Review the setup files and network policy. Select **Save for future chats** or **Publish** when offered. Start a fresh task with the saved environment. Check the repository, head commit, dependency versions and `.venv/bin/python -m tools.verify` again before treating the environment as verified.
+3. Use `bash tools/setup_cloud.sh` as the install script in the checkout. Review the startup instructions, repository and network policy. Select **Save for future chats** or **Publish** when offered. Start a fresh task with the saved environment. Check the repository, head commit, dependency versions and `.venv/bin/python -m tools.verify` again before treating the environment as verified.
 4. For pull requests, check out the requested branch, confirm its revision, rerun the bootstrap after dependency changes and inspect staged changes with `.venv/bin/python -m tools.privacy`. Use the connected repository's normal review process. Keep runtime files and test reports out of commits.

@@ -21,3 +21,17 @@ def offline(monkeypatch, tmp_path):
 @pytest.fixture
 def store():
     return Store()
+
+
+@pytest.fixture(scope="module")
+def chromium():
+    from playwright.sync_api import sync_playwright
+
+    from tools.chromium import options
+
+    with sync_playwright() as engine:
+        with engine.chromium.launch(
+            **options(),
+            args=["--disable-background-networking", "--disable-component-update", "--no-first-run"],
+        ) as instance:
+            yield instance

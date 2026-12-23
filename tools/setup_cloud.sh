@@ -9,5 +9,5 @@ node -e 'const [major, minor] = process.versions.node.split(".").map(Number); if
 .venv/bin/python -m pip install --only-binary=:all: -r requirements.txt
 .venv/bin/python -m pip check
 npm ci --ignore-scripts --no-fund --no-audit
-.venv/bin/python -m playwright install chromium
+.venv/bin/python -m tools.chromium
 npm run build

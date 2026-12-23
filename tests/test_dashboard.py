@@ -1,4 +1,3 @@
-import os
 import socket
 import subprocess
 import sys
@@ -7,7 +6,7 @@ from contextlib import contextmanager
 from urllib.request import urlopen
 
 import pytest
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import expect
 
 from jobbot.api import launch_key
 from jobbot.db import save_setting, setting
@@ -51,10 +50,8 @@ def running(store):
 
 
 @pytest.fixture
-def dashboard(store):
-    with running(store) as origin, sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="chrome" if os.name == "nt" else None)
-        context = browser.new_context(service_workers="block")
+def dashboard(store, chromium):
+    with running(store) as origin, chromium.new_context(service_workers="block") as context:
         context.route(
             "**/*",
             lambda route: (
@@ -69,7 +66,6 @@ def dashboard(store):
         expect(page.get_by_role("heading", name="Overview", exact=True)).to_be_visible()
         assert "login=" not in page.url
         yield page
-        browser.close()
         assert not errors
 
 
