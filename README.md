@@ -31,8 +31,10 @@ Use `-Python` with the path to Python 3.12 on first install if the launcher is u
 
 | Playbook | What starts it | When you step in |
 | --- | --- | --- |
+| [Daily briefing](workflows/reporting/) | A recap or daily run request | Review exceptions and outcomes |
+| [Discovery](workflows/discovery/) | A scheduled search or a one-time request | Check missing qualifications and manual roles |
 | [Applications](workflows/applications/) | A scheduled search or a request to Dot | Answer missing questions together |
-| [Networking](workflows/networking/) | A request to find suitable people | Review each recipient and message before sending |
+| [Networking](workflows/networking/) | A schedule, a referral hold or a research request | Review each recipient and message before sending |
 | [Inbox](workflows/inbox/) | New mail or a scheduled catch-up | Review ambiguous matches when needed |
 
 Track implementation and external checks in the [progress record](docs/progress.md).
@@ -42,8 +44,8 @@ Track implementation and external checks in the [progress record](docs/progress.
 Each playbook defines a trigger, the steps, a recovery path, and the evidence required to finish. The diagrams show which path to take. Save progress after each step so a restart can continue safely.
 
 - Use scripts for fixed rules, deduplication, and receipts.
-- Use the OpenAI Agents SDK where a script needs a bounded model decision, such as interpreting a reply. Validate the result before changing a record.
-- Give Dot tasks that need browser interaction or investigation. A local worker keeps monitoring mail between Dot tasks.
+- Use [advisory models](docs/models.md) for narrow questions. The optional OpenAI Responses API requires separate permission and billing. Check the cited evidence before accepting a draft.
+- Give a [connected Dot task](docs/dot.md) work that needs browser interaction or investigation. A local worker keeps monitoring mail between Dot tasks.
 - Keep approvals in the local database. A playbook alone cannot authorize an application or message.
 
 ## Public repository

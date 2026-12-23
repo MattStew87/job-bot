@@ -34,6 +34,7 @@ const messages = z.array(
     job_id: str.nullable(),
     conversation_id: str.nullable(),
     review: z.number(),
+    review_note: str.nullable(),
   }),
 )
 const matches = z.object({
@@ -356,6 +357,11 @@ function Message({ item: m, inJob }: { item: z.infer<typeof messages>[number]; i
           {selected && !!m.review && (
             <p>
               Review this link before applying. Job Bot found no matching attempt at the time of this message.
+            </p>
+          )}
+          {m.review_note && (
+            <p className="notice">
+              <strong>Research note</strong> {m.review_note}
             </p>
           )}
           <p className="prose">{m.body}</p>

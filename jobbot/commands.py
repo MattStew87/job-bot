@@ -49,5 +49,7 @@ def dispatch(store: Store, name: str, payload: dict, *, owner=False):
     return command.run(store, **dict(args))
 
 
-def schemas():
-    return {name: c.schema.model_json_schema() for name, c in commands.items() if not c.owner_only}
+def schemas(names=()):
+    available = {name: c for name, c in commands.items() if not c.owner_only}
+    require(set(names) <= available.keys(), "Unknown or restricted tool.")
+    return {name: available[name].schema.model_json_schema() for name in sorted(set(names) or available)}

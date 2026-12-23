@@ -87,11 +87,11 @@ def parser():
         "probe",
         "export-startup",
         "backup",
-        "tools",
         "review-restore",
         "provider-key",
     ]:
         sub.add_parser(name)
+    sub.add_parser("tools").add_argument("names", nargs="*", help="Limit output to these tools")
     for name in ["authorize", "disable"]:
         sub.add_parser(name).add_argument("permission", choices=tuple(activation.DESCRIPTIONS))
     restore = sub.add_parser("restore")
@@ -116,7 +116,7 @@ def parser():
 def run(args):
     require(1024 <= args.port <= 65535, "Choose a port between 1024 and 65535.")
     if args.command == "tools":
-        return schemas()
+        return schemas(args.names)
     if args.command == "restore":
         return check_database(Store.restore(args.snapshot, args.destination))
     if args.command == "migrate":

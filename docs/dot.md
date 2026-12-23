@@ -8,15 +8,17 @@
 Run the same check from the project root in PowerShell.
 
 ```powershell
-.\jobbot.ps1 Tools
+.\.venv\Scripts\python.exe -m jobbot tools system_status get_work get_daily_summary
 .\.venv\Scripts\python.exe -m jobbot tool system_status
 .\.venv\Scripts\python.exe -m jobbot tool get_work
 ```
+
+For a [daily briefing](../workflows/reporting/README.md), ask for the saved recap. Include a request to start search or networking only when you want that work. Use `.\jobbot.ps1 Tools` for the full list.
 
 The CLI accepts tool input as a JSON object over standard input. Pass `--stdin` after the tool name. Use the returned tool schemas to validate field names. The dashboard and CLI share the same transactions. Browser work needs an application claim and an explicit handoff.
 
 ## Verified boundary
 
-Codex on Windows discovered the repository skill through [skills/list](https://learn.chatgpt.com/docs/app-server). An isolated CLI test fetched, claimed and completed a synthetic investigation across processes. The worker and mail checkpoint do not depend on Dot availability.
+Codex on Windows discovered the repository skill through [skills/list](https://learn.chatgpt.com/docs/app-server). Isolated CLI tests coordinated a daily search, claimed supplemental research, saved a contact, replayed the result and verified one unsent draft across separate processes. The worker and mail checkpoint do not depend on Dot availability.
 
 A specific Dot connection, employer logins and access after power loss require checks on the installed computer. A local CLI test cannot establish a cloud browser connection. Leave a task queued when the computer or browser is unavailable. Never forward the local server to the internet.

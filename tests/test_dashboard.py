@@ -363,7 +363,7 @@ def test_review_private_history(imported, dashboard, store):
 def inbox_question(store):
     from test_correspondence import conversation_with_followup
 
-    from jobbot import activation, inbox, network
+    from jobbot import activation, graph, inbox, network
     from jobbot.db import now
 
     first, _ = conversation_with_followup(store)
@@ -377,6 +377,9 @@ def inbox_question(store):
     }
     with store.tx() as db:
         assert inbox.ingest(db, reply)
+    (review,) = [item for item in graph.get_work(store) if "mail" in item["step"]]
+    claim = graph.claim_task(store, review["id"], "reviewer")
+    graph.report_task(store, review["id"], claim["token"], "complete", "Check the role with the sender.")
     activation.disable_permission(store, "email")
     network.save_networking(
         store, network.Networking(target=4, search_limit=1, technical_fields=["Data reliability"])
@@ -392,6 +395,7 @@ def test_mixed_reply_review_and_daily_target_at_phone_width(inbox_question, dash
     p.set_viewport_size({"width": 390, "height": 844})
     p.get_by_role("button", name="Inbox matches to review 1").click()
     p.get_by_role("button", name=inbox_question["subject"], exact=False).click()
+    expect(p.get_by_text("Check the role with the sender.", exact=False)).to_be_visible()
     p.get_by_role("button", name="Dismiss", exact=True).click(timeout=2500)
     expect(p.get_by_text("No messages in this view")).to_be_visible()
     assert not inbox.list_mail(store, review=True)

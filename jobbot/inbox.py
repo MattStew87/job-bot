@@ -306,7 +306,10 @@ def list_mail(store, review: bool = False, job_id: str | None = None, before: in
     with store.tx(write=False) as db:
         items = rows(
             db,
-            """SELECT rowid position,*,EXISTS(SELECT 1 FROM proofs p WHERE p.kind='gmail'
+            """SELECT rowid position,*,
+                (SELECT json_extract(n.checkpoint,'$.note') FROM nodes n
+                 WHERE n.id=mail_messages.node_id AND n.step='review_mail' AND n.state='done') review_note,
+                EXISTS(SELECT 1 FROM proofs p WHERE p.kind='gmail'
                  AND p.ref=mail_messages.id AND p.job_id=mail_messages.job_id) receipt_proven FROM mail_messages
              WHERE (NOT ? OR review) AND (? IS NULL OR job_id=?) AND (? IS NULL OR rowid<?)
              ORDER BY rowid DESC LIMIT 100""",
@@ -324,13 +327,16 @@ def review_mail_context(store, node_id: str, token: str):
         require(node["step"] == "review_mail", "Claim a mail review first.")
         msg = one(db, "SELECT * FROM mail_messages WHERE node_id=? AND review=1", (node_id,))
         require(msg, "Message already handled.")
-        excerpt = msg["subject"] + "\n" + msg["body"][:700]
-        excerpt = re.sub(r"\S*@\S+|https?://\S+|\+?\d[ ()-]*(?:\d[ ()-]*){8,}", "[omitted]", excerpt)
+        excerpt = msg["subject"] + "\n" + msg["body"]
+        excerpt = re.sub(
+            r"(?<!\S)\S*@\S+|https?://\S+|\+?\d[ ()-]*(?:\d[ ()-]*){8,}", "[omitted]", excerpt
+        )
         return {
             "category": msg["category"],
             "sender_domain": msg["sender"].partition("@")[2],
             "verified": bool(msg["verified"]),
             "excerpt": excerpt[:600],
+            "truncated": len(excerpt) > 600 or len(msg["body"]) >= 40000,
             "received": msg["received_at"],
         }
 
