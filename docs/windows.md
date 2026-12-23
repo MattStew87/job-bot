@@ -35,6 +35,8 @@ After the next sign-in, wait for the delay, run `.\jobbot.ps1 Health` and open a
 4. Use `.\.venv\Scripts\python.exe -m jobbot --home <new-directory> review-restore` interactively. Review leaves work paused. Resume only when ready and grant any desired permissions separately.
 5. For a source update, pause, stop the worker with `.\jobbot.ps1 Stop`, back up the correct store and check for local edits. Use `git pull --ff-only`, Install, Verify, Start and Open. The store upgrades at first access. Check settings before resuming.
 
+The version 13 upgrade adds an empty production experience field to saved profiles. It preserves paid time, rechecks open questions and invalidates prior application permission for those profiles. Review the profile and queue before granting permission again.
+
 ## Troubleshooting
 
 - **No worker** — Check Health, then run `.\jobbot.ps1 Serve` in a terminal for startup errors. Stop any existing worker for that store first. Keep logs private.

@@ -3,19 +3,23 @@
 1. Install the project on the Windows computer. Start the local worker. Keep the computer online and the desktop app open.
 2. In [your Dot profile](https://help.openai.com/en/articles/20001530-getting-started-with-your-dot), check **Computers**. Only the owner can grant access. Codex access does not establish Dot access.
 3. Ask Dot to create a local Codex task in this checkout and use the [job-bot skill](../.agents/skills/job-bot/SKILL.md). The repository contains the skill under `.agents/skills`. Start a fresh local task after installing or updating it.
-4. Start with a read-only check. Ask for worker health, whether work is paused and how many items are available. Compare the result with the dashboard. Avoid sharing personal data in the recap.
+4. Start with a read-only check. Ask for worker health, whether work is paused and today's saved totals. Compare the result with the dashboard. Avoid sharing personal data in the recap.
 
 Run the same check from the project root in PowerShell.
 
 ```powershell
-.\.venv\Scripts\python.exe -m jobbot tools system_status get_work get_daily_summary
+.\.venv\Scripts\python.exe -m jobbot tools system_status get_daily_summary
 .\.venv\Scripts\python.exe -m jobbot tool system_status
-.\.venv\Scripts\python.exe -m jobbot tool get_work
+.\.venv\Scripts\python.exe -m jobbot tool get_daily_summary
 ```
 
 For a [daily briefing](../workflows/reporting/README.md), ask for the saved recap. Include a request to start search or networking only when you want that work. Use `.\jobbot.ps1 Tools` for the full list.
 
 The CLI accepts tool input as a JSON object over standard input. Pass `--stdin` after the tool name. Use the returned tool schemas to validate field names. The dashboard and CLI share the same transactions. Browser work needs an application claim and an explicit handoff.
+
+For a first check, use a request such as “Use Job Bot on the connected Windows computer. Report only worker status, the pause flag and today's saved totals. Do not start searches, claim jobs, read messages or send anything.” A recap needs only `system_status` and `get_daily_summary`. The separate `get_work` command checks availability and can mark expired claims for recovery.
+
+If the skill is absent, confirm the local task opened this repository, the [skill file](../.agents/skills/job-bot/SKILL.md) is present, and the desktop app can access the project. Start a fresh local task. If the task cannot reach the private Windows installation, leave browser work queued. A development checkout in Codex Cloud uses its own synthetic store.
 
 ## Verified boundary
 

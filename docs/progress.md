@@ -10,7 +10,7 @@ The [assignment](../IMPLEMENTATION_PLAN.md) defines the acceptance criteria. Che
 - [x] 5. [Gmail](../workflows/inbox/README.md) sync, reconciliation, interviews and outcomes. Mocked OAuth and mail only.
 - [x] 6. [Networking](../workflows/networking/README.md), research, holds, exact approvals and [delivery](../workflows/networking/delivery.md). Verified with isolated browser menus, fake Gmail and synthetic receipts.
 - [x] 7. Dashboard interactions, [operational metrics](metrics.md), Chrome checks at 1440 and 390 pixels and automated accessibility checks on the four main views.
-- [ ] 8. Migration, evaluation, restart, CI, deployment and install checks.
-- [ ] 9. Isolated daily run, final audit, synchronized commits and activation guide.
+- [x] 8. [Offline migration](legacy-export.md), frozen [evaluations](evaluation.md), [Windows](windows.md) install and restart, private [Cloud and CI](cloud.md) verification.
+- [x] 9. [Isolated daily run](evaluation.md#isolated-daily-run), [20 critical scenarios](features.md#critical-scenarios), privacy checks, synchronized commits and [activation guide](activation.md).
 
-Production schedules, real applications, paid model calls and outbound communications stay off during development.
+Production schedules, real applications, paid model calls and outbound communications stay off during development. The [readiness guide](features.md#what-runs-where) separates the completed implementation from real account, sign-in and owner approval checks.

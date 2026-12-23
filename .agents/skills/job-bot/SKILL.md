@@ -8,10 +8,12 @@ description: Use the installed Windows Job Bot for a daily recap, job search, te
 Use a connected Windows task in this checkout. Leave work queued if the computer is unavailable. Use only Job Bot tools. Never open the private store, inspect credentials, change permissions or run administrative commands.
 
 ```powershell
-.\.venv\Scripts\python.exe -m jobbot tools system_status get_work
+.\.venv\Scripts\python.exe -m jobbot tools system_status get_daily_summary
 .\.venv\Scripts\python.exe -m jobbot tool system_status
-.\.venv\Scripts\python.exe -m jobbot tool get_work
+.\.venv\Scripts\python.exe -m jobbot tool get_daily_summary
 ```
+
+For a recap, stop after these reads and report the saved totals. Leave the queue untouched. Only when asked to work, call `get_work` to check availability. It can expire stale claims and start recovery.
 
 Request schemas with `tools` followed by the names needed for this step. Pass a JSON object on standard input with `tool NAME --stdin`. Keep claim tokens local to this task. Never copy personal details, mail, codes or sensitive links into reports.
 

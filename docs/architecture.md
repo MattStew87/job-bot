@@ -14,6 +14,10 @@ A job has posting aliases and one application history. A worker can prepare answ
 
 Reserve the effect before an external write. The one caller that changes a reservation to uncertain may dispatch once. Never replay an uncertain write. A click or a timeout leaves the application awaiting confirmation. A fresh matching receipt can close it during a pause. Outreach also requires a human approval bound to the exact recipient, channel, action, text and attachment contents.
 
+The [posting review](../workflows/discovery/README.md#resolve-a-qualification) binds a confirmation to one opening, its current terms and the reviewed policy. Changes retire outdated confirmations or take them out of scope. A corrected opening keeps its aliases, history and referral hold. Exact profile answers are checked again after an edit. The dashboard may reuse a score when the inputs and grading version match. Claims, reservations and dispatches always evaluate current eligibility.
+
+The owner dashboard signs in with a one-use launch link, an HTTP-only cookie and a separate value held by the tab. The CLI exposes a smaller [connected-task interface](dot.md). Its tool list limits normal task operations. A process with unrestricted access to the Windows account could read the private files directly. Grant computer access only to trusted tasks. Windows protects provider credentials with DPAPI. The SQLite file and its backups contain readable private records.
+
 ## Integration limits
 
 [OpenAI's Dot guide](https://help.openai.com/en/articles/20001530-getting-started-with-your-dot) describes optional connected computer access. A local skill can pull work in a Windows task. The worker does not depend on a cloud browser reaching loopback, a private Dot API or a transferred browser profile. [Local skill discovery](https://learn.chatgpt.com/docs/build-skills) and [authentication](https://learn.chatgpt.com/docs/auth) are separate from API billing.

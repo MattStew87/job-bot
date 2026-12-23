@@ -3,7 +3,7 @@
 Use when a claimed form reveals new fields. Collect the visible prompt, separate description, enabled choices, control type and a stable field ID. Keep the job ID and current token with the task.
 
 1. Exclude sign-in, verification and password controls. For a short label such as Yes, include the statement and every extra condition.
-2. Call `get_candidate_context` with the fields. Use the returned evidence for this claim only. Separate professional experience, coding projects and experience with a particular tool. A corrected citation must still support the value.
+2. Call `get_candidate_context` with the fields. Use the returned evidence for this claim only. Keep coding projects, professional work and production use separate for each tool. A job's length alone cannot prove how long someone used a tool. A corrected citation must still support the value.
 3. Fill supported answers. Check again for conditional questions until there are no new controls. Never promote a suggestion to an answer. Leave unknowns, new commitments and unsupported durations for the owner.
 4. If any answers are missing, close the browser and use `record_application_progress` with `questions`. The dashboard groups compatible questions. The owner chooses scope and approves the actual answer. Resume from a fresh claim after all are resolved.
 5. If all answers are supported, return the reviewed field IDs to [application processing](interactive.md). Use [recovery](recovery.md) when the field identity is ambiguous.
