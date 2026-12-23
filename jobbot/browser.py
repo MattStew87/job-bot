@@ -223,7 +223,7 @@ def run_page(store, lease, page, endpoint, wait_ms):
     )
     state, answers, upload, fields = populate(store, lease, page, state)
     with store.tx(write=False) as db:
-        if apps.unanswered(db, job_id):
+        if knowledge.unanswered(db, job_id):
             return "questions", ""
     control = validate_submission(page, state, endpoint.url, answers, upload)
     if upload:

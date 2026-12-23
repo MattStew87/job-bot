@@ -67,7 +67,8 @@ def applications(db, window):
             SELECT e.subject, COUNT(*) AS touches
             FROM events e JOIN completed c ON c.job_id=e.subject
             WHERE e.at<=:end AND (
-                e.kind IN ('hold_released','question_answered',
+                e.kind IN ('hold_released','question_answered','opening_trusted',
+                           'requirement_confirmed','requirement_withdrawn','posting_corrected',
                            'application_retry_authorized','submission_disproved','manual_attempt',
                            'message_unlinked','outcome_corrected')
                 OR (e.kind='receipt_confirmed' AND json_extract(e.details,'$.kind_of_proof')='owner')

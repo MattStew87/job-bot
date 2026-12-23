@@ -144,7 +144,8 @@ class History:
                 "questions": [],
             }
             db.execute(
-                "INSERT INTO jobs VALUES(?,?,?,?,?,'insufficient',0,?,?,?)",
+                """INSERT INTO jobs(id,employer,title,data,manual,decision,score,grade,created,updated)
+                   VALUES(?,?,?,?,?,'insufficient',0,?,?,?)""",
                 (
                     job_id,
                     employer,

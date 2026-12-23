@@ -239,7 +239,7 @@ def route(db, job_id, kind, params, already, trusted=True):
         return "manual"
     if already >= params["target"]:
         return "outside_target"
-    if not trusted or not job.get("trusted_source") or job.get("manual"):
+    if app["review_required"] or not trusted or not job.get("trusted_source") or job.get("manual"):
         return "review"
     return jobs.queue_application(db, job_id)
 

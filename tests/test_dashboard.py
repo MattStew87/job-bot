@@ -443,3 +443,54 @@ def test_workflow_identification_and_cancellation_at_phone_width(workflow_job, d
     p.get_by_role("button", name="History", exact=True).click()
     expect(row).to_contain_text("Cancelled")
     fits(p)
+
+
+@pytest.fixture
+def repair_job(store):
+    from factory import configured, posting
+
+    from jobbot import jobs
+
+    configured(store, active=False)
+    return jobs.import_job(store, posting(description=""))["job_id"]
+
+
+def test_repair_review_queue_and_withdrawal_in_dashboard(repair_job, dashboard, store):
+    from jobbot import dashboard as api
+
+    p = dashboard
+    goto(p, "Applications")
+    p.get_by_role("button", name="Example Works", exact=False).click()
+    dialog = p.get_by_role("dialog")
+    dialog.get_by_text("Correct posting details", exact=True).click()
+    link = "https://boards.example/jobs/347/apply"
+    dialog.get_by_label("Application URL").fill(link)
+    dialog.get_by_label("Posting description").fill(
+        "Design simulation tooling. German fluency is mandatory."
+    )
+    dialog.get_by_label("I verified the employer").check()
+    dialog.get_by_role("button", name="Save posting for review").click()
+    expect(dialog.get_by_role("link", name="Employer application")).to_have_attribute("href", link)
+    dialog.get_by_text("Confirm a requirement", exact=True).click()
+    dialog.get_by_label("How you meet").fill("Synthetic note on professional fluency")
+    dialog.get_by_label("I meet this specific").check()
+    dialog.get_by_role("button", name="Save confirmation").click()
+    expect(dialog.get_by_text("Confirmed for this opening", exact=True)).to_be_visible()
+    p.once("dialog", lambda d: d.accept())
+    dialog.get_by_role("button", name="Trust and queue").click()
+    expect(dialog.get_by_text("Queue blocker", exact=True)).to_be_visible()
+    p.keyboard.press("Escape")
+    p.set_viewport_size({"width": 390, "height": 844})
+    goto(p, "Overview")
+    p.get_by_role("button", name="Queue blockers 1").click()
+    p.get_by_role("button", name="Example Works", exact=False).click()
+    expect(dialog.get_by_text("Application permission is off", exact=False)).to_be_visible()
+    dialog.get_by_text("Confirmed for this opening", exact=True).click()
+    expect(dialog.get_by_text("Synthetic note on professional fluency", exact=True)).to_be_visible()
+    fits(p)
+    dialog.get_by_role("button", name="Withdraw confirmation").click()
+    expect(dialog.get_by_text("Open questions", exact=True)).to_be_visible()
+    assert api.application_detail(store, repair_job)["application"]["stage"] == "review"
+    dialog.get_by_role("button", name="History", exact=True).click()
+    expect(dialog.get_by_text("Posting corrections", exact=True)).to_be_visible()
+    fits(p)

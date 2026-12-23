@@ -33,6 +33,8 @@ from .role_context import Employment, duty_matches, employment_history, role_nam
 
 @dataclass
 class Grade:
+    confirmed: frozenset[str] = frozenset()
+    confirmable: list[str] = field(default_factory=list)
     unsuitable: list[str] = field(default_factory=list)
     clarify: list[str] = field(default_factory=list)
     insufficient: list[str] = field(default_factory=list)
@@ -43,6 +45,13 @@ class Grade:
     def ask(self, decision: str, reason: str, question: str) -> None:
         getattr(self, decision).append(reason)
         self.questions.append(question)
+
+    def ask_owner(self, reason: str, question: str) -> None:
+        if question in self.confirmed:
+            self.supported.append("The candidate supplied evidence specific to this opening.")
+            return
+        self.ask("clarify", reason, question)
+        self.confirmable.append(question)
 
     def result(self) -> dict:
         decision, ceiling = next(
@@ -60,6 +69,7 @@ class Grade:
                 dict.fromkeys(self.unsuitable + self.clarify + self.insufficient + self.supported)
             ),
             "questions": [] if decision == "unsuitable" else list(dict.fromkeys(self.questions)),
+            "confirmable": [] if decision == "unsuitable" else list(dict.fromkeys(self.confirmable)),
         }
 
 
@@ -275,10 +285,9 @@ def _zone_fit(grade: Grade, scope: str, states: set[str]) -> None:
         if any(_US_STATES[code] in states for code in codes.split())
     }
     if len(known) != 1:
-        grade.ask(
-            "clarify",
+        grade.ask_owner(
             "Residence in an eligible time zone is unconfirmed.",
-            "Which time zone is the candidate's current residence in?",
+            f"Does your residence meet the time zone requirement? {scope}",
         )
     elif known.isdisjoint(zones):
         grade.unsuitable.append("The confirmed residence is outside the required time zones.")
@@ -372,10 +381,9 @@ def _territory_fit(
         ):
             grade.unsuitable.append(f"The posting excludes the confirmed residence ({scope}).")
         elif (radius := _RADIUS.search(head)) and not contains(location, radius[1]):
-            grade.ask(
-                "clarify",
+            grade.ask_owner(
                 f"Residence inside the required radius is unconfirmed ({scope}).",
-                "Is the current residence within the employer’s required distance?",
+                f"Is your residence within the required distance? {scope}",
             )
         elif cities and not any(contains(location, city) for city in cities):
             if (
@@ -1067,14 +1075,12 @@ def _personal_terms(grade: Grade, text: str, history: list[Employment]) -> None:
         text,
         re.I,
     ):
-        grade.ask(
-            "clarify",
+        grade.ask_owner(
             "The employer requires supporting material from the candidate.",
             f"Can the candidate provide the requested evidence? {text}",
         )
     if language_requirement(text):
-        grade.ask(
-            "clarify",
+        grade.ask_owner(
             "The posting requires evidence of language proficiency.",
             f"Can the candidate meet this language requirement? {text}",
         )
@@ -1088,14 +1094,12 @@ def _personal_terms(grade: Grade, text: str, history: list[Employment]) -> None:
     )
     if past and not re.search(r"\b(?:available|availability|willing|must join|weekends?)\b", text, re.I):
         if not any(entry.documents("on-call") or entry.documents("on call") for entry in history):
-            grade.ask(
-                "clarify",
+            grade.ask_owner(
                 "The posting requires prior on-call experience.",
-                "Has the candidate participated in an on-call rotation?",
+                f"Has the candidate participated in an on-call rotation? {text}",
             )
     else:
-        grade.ask(
-            "clarify",
+        grade.ask_owner(
             "The posting requires confirmation of availability.",
             f"Can the candidate meet this schedule? {text}",
         )
@@ -1196,8 +1200,7 @@ def _skill_fit(
                 clause.text,
                 re.I,
             ) and not (has_experience_minimum and CREDENTIAL_ALTERNATIVE.search(clause.text)):
-                grade.ask(
-                    "clarify",
+                grade.ask_owner(
                     "A required credential needs verification.",
                     f"What evidence satisfies this requirement? {clause.text}",
                 )
@@ -1212,10 +1215,9 @@ def _skill_fit(
             if re.search(r"\bor(?: equivalent| similar)\b", clause.text, re.I):
                 preferred.update(tools)
                 if not all(skills.intersection(group) for group in groups):
-                    grade.ask(
-                        "clarify",
+                    grade.ask_owner(
                         f"The posting requires {', '.join(tools)} or equivalent experience.",
-                        "What evidence supports an equivalent skill?",
+                        f"What evidence supports an equivalent skill? {clause.text}",
                     )
             else:
                 required.extend(groups)
@@ -1236,11 +1238,13 @@ def _skill_fit(
     grade.score += min(12, len(skills & preferred) * 4) + min(9, len(skills & mentioned) * 3)
 
 
-def grade(job: dict, profile: dict, preferences: dict) -> dict:
+def grade(
+    job: dict, profile: dict, preferences: dict, *, confirmed: frozenset[str] = frozenset()
+) -> dict:
     """Return a deterministic decision, fit score, reasons, and questions from the supplied facts."""
     if any(not isinstance(data, dict) for data in (job, profile, preferences)):
         raise ValueError("Job, profile, and preferences must be dictionaries")
-    result = Grade()
+    result = Grade(confirmed=confirmed)
     title = _text(job, "title")
     company = _text(job, "company")
     if _flag(job, "closed"):

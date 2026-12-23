@@ -266,7 +266,7 @@ def control_run(store, run_id: str, action: Literal["pause", "resume", "cancel"]
                     (SELECT job_id FROM attempts WHERE state IN ('reserved','uncertain'))
                     THEN 'awaiting_confirmation' ELSE 'skipped' END,updated=?
                 WHERE node_id IN (SELECT id FROM nodes WHERE run_id=? AND step='apply')
-                AND applied_at IS NULL AND stage IN ('ready','needs_answer','verification','held','in_progress','recovery','awaiting_confirmation')""",
+                  AND applied_at IS NULL AND stage IN ('review','ready','needs_answer','verification','held','in_progress','recovery','awaiting_confirmation')""",
                 (now(), run_id),
             )
             db.execute("DELETE FROM search_batches WHERE run_id=?", (run_id,))
@@ -295,7 +295,7 @@ def dot_batch(db):
     ):
         if node["step"] == "apply":
             try:
-                gate(db, node["subject"])
+                gate(db, node["subject"], preview=True)
             except Problem:
                 continue
         work.append(dict(node))

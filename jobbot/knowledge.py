@@ -246,6 +246,10 @@ def revise(db, topic, scope, prompt, value, origin):
     return fact_id
 
 
+def unanswered(db, job_id):
+    return one(db, "SELECT 1 FROM questions WHERE job_id=? AND answer_id IS NULL", (job_id,))
+
+
 @tool(owner=True)
 def needs_answer(store):
     with store.tx(write=False) as db:
@@ -293,7 +297,7 @@ def _resume(db, job_id):
     )
     if not a or a["stopped"] or a["hold"] or a["stage"] != "needs_answer" or a["control"] == "cancelled":
         return
-    if one(db, "SELECT 1 FROM questions WHERE job_id=? AND answer_id IS NULL", (job_id,)):
+    if unanswered(db, job_id):
         return
     if a["state"] == "waiting_person":
         graph.resume(db, a["node_id"], "waiting_person")

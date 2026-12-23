@@ -18,6 +18,7 @@ from . import models as models
 from . import network as network
 from . import outcomes as outcomes
 from . import outreach as outreach
+from . import review as review
 from . import scheduler as scheduler
 from . import sources as sources
 from . import system as system

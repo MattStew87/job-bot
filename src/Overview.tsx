@@ -48,7 +48,14 @@ const overview = z.object({
     deliveries: num,
     clarify: num,
   }),
-  work: z.object({ applying: num, researching: num, queued: num, waiting_dot: num, blocked: num }),
+  work: z.object({
+    applying: num,
+    researching: num,
+    queued: num,
+    waiting_dot: num,
+    blocked: num,
+    setup: num,
+  }),
   networking: z.object({ ready: num, target: num, shortfall: num, status: z.string() }).nullable(),
   search: z
     .object({
@@ -278,9 +285,16 @@ function Progress({ data }: { data: OverviewData }) {
         <BriefcaseBusiness size={17} />
         <span>Applications</span>
         <small>
-          {work.applying} active · {work.queued} queued
+          {work.applying} active · {Math.max(0, work.queued - work.setup)} queued
         </small>
       </button>
+      {work.setup > 0 && (
+        <button className="line" onClick={() => go('Applications', 'setup')}>
+          <Clock3 size={17} />
+          <span>Queue blockers</span>
+          <small>{work.setup}</small>
+        </button>
+      )}
       <button className="line" onClick={() => go('Networking', 'research')}>
         <Users size={17} />
         <span>

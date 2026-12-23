@@ -4,9 +4,9 @@ from datetime import UTC, datetime
 from difflib import SequenceMatcher
 from urllib.parse import urlsplit
 
-from . import graph, outreach, saic
+from . import graph, knowledge, outreach, saic
 from .commands import tool
-from .config import preferences
+from .config import fingerprint, policy, preferences
 from .db import dump, event, key, now, one, require, setting
 from .postings import canonical_url, identities, specific_link
 from .qualification import grade
@@ -65,12 +65,51 @@ def normalize_job(data):
     return job
 
 
-def evaluate_job(db, job):
-    result = grade(job, setting(db, "profile", {}), preferences(db))
+def terms(job):
+    return {
+        k: v
+        for k, v in job.items()
+        if k not in ("owner_reviewed", "trusted_source", "registration", "source")
+    }
+
+
+def evidence_scope(db, job_id, job):
+    return fingerprint([job_id, terms(job), policy(db)])
+
+
+def evidence(db, job_id, scope):
+    return dict(
+        db.execute(
+            """SELECT question,note FROM requirement_evidence
+           WHERE job_id=? AND scope=? AND retired IS NULL ORDER BY id""",
+            (job_id, scope),
+        )
+    )
+
+
+def assess(db, job, confirmed):
+    result = grade(job, setting(db, "profile", {}), preferences(db), confirmed=confirmed)
     if (job.get("expiry_unverified") or job.get("possible_repost")) and result["decision"] == "eligible":
         result.update(decision="insufficient", score=0)
         result["reasons"].append("Verify posting history or expiration before applying.")
     return result
+
+
+def evaluate_job(db, job, job_id=None):
+    facts = evidence(db, job_id, evidence_scope(db, job_id, job)) if job_id else {}
+    return assess(db, job, frozenset(facts))
+
+
+def grade_inputs(db, job_id, job):
+    scope = evidence_scope(db, job_id, job)
+    facts = evidence(db, job_id, scope)
+    return fingerprint(["grade-v1", scope, facts]), frozenset(facts)
+
+
+def preview_grade(db, job, job_id):
+    grade_key, confirmed = grade_inputs(db, job_id, job)
+    saved = one(db, "SELECT grade FROM jobs WHERE id=? AND grade_key=?", (job_id, grade_key))
+    return json.loads(saved[0]) if saved else assess(db, job, confirmed)
 
 
 def aliases(job):
@@ -155,8 +194,29 @@ def sync_route(db, app, job, prefs):
     event(db, "application_route_changed", app["job_id"], strategy=strategy_name)
 
 
+def preserve_repairs(db, job_id, previous, incoming):
+    changes = db.execute(
+        "SELECT fields,previous,revision FROM posting_changes WHERE job_id=? ORDER BY id DESC", (job_id,)
+    ).fetchall()
+    if not changes:
+        return incoming
+    current_repair = changes[0]["revision"] == fingerprint(terms(previous))
+    links = set()
+    for row in changes:
+        before = json.loads(row["previous"])
+        if current_repair and terms(incoming) == terms(before):
+            return previous
+        for field in {"url", "apply_url"}.intersection(json.loads(row["fields"])):
+            if incoming.get(field) == before.get(field) and field in previous:
+                links.add(field)
+    for field in links:
+        incoming[field] = previous[field]
+    return incoming
+
+
 def record_job(db, data, *, trusted=False, external_id=None, assessment=None, verified_aliases=()):
     job = normalize_job(data)
+    sighting = job.get("source", "direct"), job["url"]
     job.pop("owner_reviewed", None)
     if not trusted:
         job.pop("registration", None)
@@ -175,7 +235,8 @@ def record_job(db, data, *, trusted=False, external_id=None, assessment=None, ve
         result = assessment if assessment is not None and not repost else evaluate_job(db, job)
         db.execute("INSERT OR IGNORE INTO companies VALUES(?,?)", (company, job["company"]))
         db.execute(
-            "INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?)",
+            """INSERT INTO jobs(id,employer,title,data,manual,decision,score,grade,created,updated)
+               VALUES(?,?,?,?,?,?,?,?,?,?)""",
             (
                 job_id,
                 company,
@@ -224,28 +285,22 @@ def record_job(db, data, *, trusted=False, external_id=None, assessment=None, ve
                 "verification",
                 "awaiting_confirmation",
             }:
-                job["trusted_source"] = True
+                job = preserve_repairs(db, job_id, previous, job)
+                job["trusted_source"] = not app["review_required"]
                 if old["manual"] or job.get("manual"):
                     job["manual"] = True
                 if previous.get("possible_repost"):
                     job["possible_repost"] = True
-                result = (
-                    assessment
-                    if assessment and not job.get("possible_repost")
-                    else evaluate_job(db, job)
-                )
+                if terms(job) != terms(previous):
+                    db.execute(
+                        "UPDATE requirement_evidence SET retired=? WHERE job_id=? AND retired IS NULL",
+                        (now(), job_id),
+                    )
                 db.execute(
-                    """UPDATE jobs SET data=?,manual=?,decision=?,score=?,grade=?,updated=? WHERE id=?""",
-                    (
-                        dump(job),
-                        bool(job.get("manual")),
-                        result["decision"],
-                        result["score"],
-                        dump(result),
-                        now(),
-                        job_id,
-                    ),
+                    "UPDATE jobs SET data=?,manual=? WHERE id=?",
+                    (dump(job), bool(job.get("manual")), job_id),
                 )
+                refresh_grade(db, job_id)
                 if app["stage"] == "in_progress" and job != previous:
                     graph.transition(
                         db,
@@ -264,7 +319,7 @@ def record_job(db, data, *, trusted=False, external_id=None, assessment=None, ve
     db.execute(
         """INSERT INTO sightings VALUES(?,?,?,?,?) ON CONFLICT(job_id,source,url)
                DO UPDATE SET last_seen=excluded.last_seen""",
-        (job_id, job.get("source", "direct"), job["url"], now(), now()),
+        (job_id, *sighting, now(), now()),
     )
     return job_id, first
 
@@ -304,10 +359,11 @@ def close_posting(db, job_id):
 
 def refresh_grade(db, job_id):
     job = normalize_job(job_data(db, job_id))
-    score = evaluate_job(db, job)
+    grade_key, confirmed = grade_inputs(db, job_id, job)
+    score = assess(db, job, confirmed)
     db.execute(
-        "UPDATE jobs SET decision=?,score=?,grade=?,updated=? WHERE id=?",
-        (score["decision"], score["score"], dump(score), now(), job_id),
+        "UPDATE jobs SET decision=?,score=?,grade=?,grade_key=?,updated=? WHERE id=?",
+        (score["decision"], score["score"], dump(score), grade_key, now(), job_id),
     )
     return score
 
@@ -346,6 +402,7 @@ def hold_reason(job, result, prefs):
 def queue_application(db, job_id):
     a = application(db, job_id)
     job = job_data(db, job_id)
+    require(not a["review_required"], "An owner must review the updated opening.")
     require(
         not a["stopped"] and not a["hold"] and not outstanding(db, job_id) and not a["applied_at"],
         "Stopped, held or previously attempted.",
@@ -360,7 +417,11 @@ def queue_application(db, job_id):
         "Check eligibility and score.",
     )
     route = strategy(job, prefs)
+    if a["failures"] and route == "browser":
+        route = "dot"
     hold = None if a["released"] else hold_reason(job, result, prefs)
+    stage = "held" if hold else "needs_answer" if knowledge.unanswered(db, job_id) else "ready"
+    wait = "waiting_person" if stage != "ready" else None
     run, _ = graph.start(db, "application", job_id, {}, budget=30)
     node = graph.add(
         db,
@@ -369,18 +430,32 @@ def queue_application(db, job_id):
         job_id,
         route="dot" if route == "dot" else "local",
         resource="browser:" + job_id,
-        wait="waiting_person" if hold else None,
+        wait=wait,
     )
+    if a["node_id"]:
+        previous = one(
+            db,
+            "SELECT n.state,r.control FROM nodes n JOIN runs r ON r.id=n.run_id WHERE n.id=?",
+            (node,),
+        )
+        require(
+            node == a["node_id"]
+            and previous["state"] == "waiting_person"
+            and previous["control"] in {"active", "paused"},
+            "The existing workflow cannot be restarted.",
+        )
+        target = "dot" if route == "dot" else "local"
+        db.execute("UPDATE nodes SET route=? WHERE id=?", (target, node))
+        graph.transition(db, node, wait or graph.READY[target], checkpoint={})
     if hold:
         from .network import begin_search
 
         begin_search(db, job_id=job_id, job=job, trigger="job:" + job_id)
-    stage = "held" if hold else "ready"
     db.execute(
         "UPDATE applications SET node_id=?,stage=?,strategy=?,hold=?,updated=? WHERE job_id=?",
         (node, stage, route, hold, now(), job_id),
     )
-    event(db, "networking_hold" if hold else "application_ready", job_id, reason=hold)
+    event(db, "networking_hold" if hold else "application_" + stage, job_id, reason=hold)
     return stage
 
 
@@ -393,14 +468,23 @@ def import_job(store, job: dict):
 
 
 @tool(owner=True)
-def prepare_application(store, job_id: str):
+def prepare_application(store, job_id: str, revision: str | None = None):
+    from .review import context
+
     with store.tx() as db:
         a = application(db, job_id)
         require(a["stage"] == "review", "Review a new posting before preparing it.")
         data = job_data(db, job_id)
+        if revision is not None:
+            require(
+                context(db, a, data)["revision"] == revision,
+                "The opening or evidence changed. Review it again.",
+            )
         data["trusted_source"] = True
         data["owner_reviewed"] = True
         db.execute("UPDATE jobs SET data=? WHERE id=?", (dump(data), job_id))
+        db.execute("UPDATE applications SET review_required=0 WHERE job_id=?", (job_id,))
+        event(db, "opening_trusted", job_id)
         return {"stage": queue_application(db, job_id)}
 
 
@@ -435,11 +519,19 @@ def release_hold(store, job_id: str):
     with store.tx() as db:
         a = application(db, job_id)
         require(a["hold"] and a["stage"] == "held" and not a["stopped"], "No active hold.")
-        db.execute(
-            "UPDATE applications SET hold=NULL,released=?,stage='ready',updated=? WHERE job_id=?",
-            (now(), now(), job_id),
+        stage = (
+            "review"
+            if a["review_required"]
+            else "needs_answer"
+            if knowledge.unanswered(db, job_id)
+            else "ready"
         )
-        graph.resume(db, a["node_id"], "waiting_person")
+        db.execute(
+            "UPDATE applications SET hold=NULL,released=?,stage=?,updated=? WHERE job_id=?",
+            (now(), stage, now(), job_id),
+        )
+        if stage == "ready":
+            graph.resume(db, a["node_id"], "waiting_person")
         event(db, "hold_released", job_id)
         return {"released": True}
 

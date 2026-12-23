@@ -11,6 +11,14 @@ When a local form contains terms outside the recognized questions or asks for ve
 
 After three failed recoveries stop for review. Never override a skipped job, referral hold, unknown qualification or expired lease. Check the saved blocker or new checkpoint before moving on.
 
+## Correct a posting
+
+Open **Overview → Queue blockers** to see why a queued job cannot start. Resolve the indicated permission, destination, eligibility, correspondence or employer limit. Leave application permission off during development. The same checks run again when claiming, reserving and dispatching.
+
+For a broken link or missing terms, open **Applications**, select the role and choose **Correct posting details**. The owner must verify the company, title, requisition and exact links against the employer. Keep the existing requisition. For a suspected repost, compare prior applications before marking it distinct. A different opening needs its own record.
+
+Save and check **History**. The repair keeps the old links for duplicate detection and clears earlier qualification confirmations. A networking hold stays in force. An interrupted browser requires confirmation that it stopped. No edit can reopen an uncertain or confirmed submission. After reviewing the corrected opening, use **Trust and queue**. Any unresolved form questions return to **Needs answer**.
+
 ```mermaid
 flowchart LR
   Inspect --> Attempt{Prior attempt?}

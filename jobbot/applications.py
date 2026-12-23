@@ -10,12 +10,9 @@ from . import graph, jobs, knowledge
 from .commands import tool
 from .config import Text, approved_resume, authorized, fingerprint, policy, preferences
 from .db import dump, event, key, now, one, private_path, require, rows
+from .knowledge import unanswered
 from .postings import canonical_url
 from .scheduler import period
-
-
-def unanswered(db, job_id):
-    return one(db, "SELECT 1 FROM questions WHERE job_id=? AND answer_id IS NULL", (job_id,))
 
 
 def limits(db, job_id, prefs):
@@ -37,7 +34,7 @@ def limits(db, job_id, prefs):
     require(history["employer_total"] < prefs["employer_total_limit"], "Employer limit reached.")
 
 
-def gate(db, job_id, reservation=None):
+def gate(db, job_id, reservation=None, *, preview=False):
     graph.active(db)
     require(authorized(db), "Application permission is off or the reviewed policy changed.")
     app = jobs.application(db, job_id)
@@ -46,6 +43,7 @@ def gate(db, job_id, reservation=None):
         "This application is stopped, held or confirmed.",
     )
     require(app["stage"] in {"ready", "in_progress", "recovery"}, "Application is not ready.")
+    require(not app["review_required"], "Review the updated opening before applying.")
     require(
         not one(db, "SELECT 1 FROM mail_messages WHERE job_id=? AND review=1", (job_id,)),
         "Review the linked correspondence before applying.",
@@ -86,7 +84,7 @@ def gate(db, job_id, reservation=None):
         "Check the approved résumé.",
     )
     require(not unanswered(db, job_id), "Answer all outstanding questions first.")
-    grade = jobs.evaluate_job(db, job)
+    grade = jobs.preview_grade(db, job, job_id) if preview else jobs.evaluate_job(db, job, job_id)
     require(
         grade["decision"] == "eligible" and grade["score"] >= prefs["min_score"],
         "Review posting eligibility again.",

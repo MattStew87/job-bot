@@ -21,3 +21,9 @@ flowchart LR
 ```
 
 The public catalog supplies 167 registrations, plus a built-in Who Is Hiring reader for verified ATS links. Use Settings for explicit private registrations and `import_url` for one public posting. Private migration imports require review. Discovering a company never registers another board.
+
+## Resolve a qualification
+
+Open **Overview → Roles to assess**. Read the original posting and its open questions. Use **Settings → Profile** for reusable experience, skills and eligibility facts. Return to the role and choose **Reassess fit**. For missing employer information, [verify and correct the posting](../applications/recovery.md#correct-a-posting).
+
+When **Confirm a requirement** appears, the owner can supply a factual note about that specific condition, such as language proficiency or weekend availability. The note applies only to this opening under the reviewed profile, preferences and résumé. It stays private and never answers a form. Unresolved conditions still block work. Review the new assessment before using **Trust and queue**. A new confirmation or withdrawal removes a queued job from circulation until the owner reviews it again.

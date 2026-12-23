@@ -2,10 +2,10 @@
 
 import json
 
-from . import discovery, graph, jobs, network, outreach, scheduler
+from . import applications, discovery, graph, jobs, network, outreach, review, scheduler
 from .commands import tool
 from .config import approved_resume
-from .db import one, require, rows, setting
+from .db import Problem, dump, one, require, rows, setting
 from .scheduler import period
 
 HISTORY = """ FROM applications a JOIN jobs j ON j.id=a.job_id JOIN companies c ON c.id=j.employer
@@ -23,6 +23,8 @@ VIEWS = {
     "in_progress": """a.stage IN ('in_progress','recovery','verification','ready','held','needs_answer')
         AND a.stopped=0 AND r.control IN ('active','paused')""",
     "review": "a.stage='review' AND j.decision<>'unsuitable'",
+    "setup": """a.stage IN ('ready','recovery') AND a.stopped=0 AND a.applied_at IS NULL
+        AND n.state IN ('waiting_dot','ready') AND r.control='active'""",
     "clarify": "a.stage='review' AND j.decision IN ('insufficient','clarify')",
     "unsuitable": "j.decision='unsuitable'",
     "held": "a.stage='held' AND a.stopped=0",
@@ -121,10 +123,27 @@ def get_daily_summary(store):
         return _daily(db)
 
 
+def queue_issue(db, job_id):
+    try:
+        applications.gate(db, job_id, preview=True)
+    except Problem as exc:
+        return str(exc)
+    return None
+
+
+def queue_issues(db, where, params):
+    return {
+        job_id: issue
+        for (job_id,) in db.execute("SELECT j.id" + where, params)
+        if (issue := queue_issue(db, job_id))
+    }
+
+
 @tool(owner=True)
 def overview(store):
     with store.tx(write=False) as db:
         summary = _daily(db)
+        summary["work"]["setup"] = len(queue_issues(db, HISTORY + " WHERE " + VIEWS["setup"], {}))
         profile = setting(db, "profile", {})
         setup = {
             "profile": bool(profile.get("name") and profile.get("email")),
@@ -178,6 +197,10 @@ def list_applications(
             AND (:q='' OR instr(lower(c.name||' '||j.title||' '||coalesce(json_extract(j.data,'$.requisition'),'')
                 ||' '||coalesce(json_extract(j.data,'$.location'),'')||' '||coalesce(json_extract(j.data,'$.source'),'')),lower(:q)))"""
         )
+        if view == "setup":
+            issues = queue_issues(db, where, params)
+            params["blocked"] = dump(list(issues))
+            where += " AND j.id IN (SELECT value FROM json_each(:blocked))"
         items = rows(
             db,
             """SELECT j.id job_id,c.name company,j.title,j.score,j.decision,j.manual,a.stage,a.applied_at,
@@ -191,6 +214,14 @@ def list_applications(
             + ",a.job_id LIMIT :limit OFFSET :offset",
             params,
         )
+        for item in items:
+            if (
+                item["stage"] in ("ready", "recovery")
+                and item["work"] in ("ready", "waiting_dot")
+                and item["control"] == "active"
+            ):
+                job_id = item["job_id"]
+                item["queue_issue"] = issues[job_id] if view == "setup" else queue_issue(db, job_id)
         return {
             "items": items,
             "total": one(db, "SELECT count(*)" + where, params)[0],
@@ -240,10 +271,19 @@ def application_detail(store, job_id: str):
             "SELECT kind,at,interview_stage,interview_at,active FROM outcome_events WHERE job_id=? ORDER BY at DESC,id DESC",
             (job_id,),
         )
+        posting = json.loads(job["data"])
+        review_state = review.context(db, app, posting)
+        current_grade = (
+            jobs.evaluate_job(db, jobs.normalize_job(posting), job_id)
+            if review_state["editable"]
+            else json.loads(job["grade"])
+        )
         return {
             "application": app,
-            "posting": json.loads(job["data"]),
-            "grade": json.loads(job["grade"]),
+            "queue_issue": queue_issue(db, job_id) if app["stage"] in ("ready", "recovery") else None,
+            "posting": posting,
+            "grade": current_grade,
+            "review": review_state,
             "proofs": proofs,
             "responses": responses,
             "attempts": attempts,

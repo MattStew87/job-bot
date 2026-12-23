@@ -29,6 +29,7 @@ import {
   useQuery,
 } from './ui'
 import { Questions, Messages, Verification } from './Review'
+import { CorrectPosting, Requirement, editablePosting, reviewSchema } from './PostingReview'
 
 const tabs = {
   all: 'Applications',
@@ -40,6 +41,7 @@ const tabs = {
 const views: Record<string, string> = {
   all: 'All statuses',
   in_progress: 'In progress',
+  setup: 'Queue blockers',
   review: 'For review',
   held: 'Networking holds',
   needs_answer: 'Needs answer',
@@ -83,6 +85,7 @@ const summary = z.object({
   manual: num,
   work: maybe,
   control: maybe,
+  queue_issue: maybe,
 })
 const list = z.object({
   items: z.array(summary),
@@ -312,11 +315,15 @@ function History({ view, setView }: { view: string; setView: (choice: string) =>
               const state =
                 job.control === 'cancelled'
                   ? 'skipped'
-                  : job.work === 'blocked'
-                    ? 'recovery'
-                    : job.stage === 'review' && job.decision === 'unsuitable'
-                      ? 'unsuitable'
-                      : job.stage
+                  : job.control === 'paused'
+                    ? 'paused'
+                    : job.queue_issue && job.stage === 'ready'
+                      ? 'blocked'
+                      : job.work === 'blocked'
+                        ? 'recovery'
+                        : job.stage === 'review' && job.decision === 'unsuitable'
+                          ? 'unsuitable'
+                          : job.stage
               const where = [
                 job.location,
                 job.arrangement && job.arrangement !== 'unknown' ? pretty(job.arrangement) : '',
@@ -373,11 +380,10 @@ function History({ view, setView }: { view: string; setView: (choice: string) =>
 const response = z.object({ field: text, prompt: text, answer: text, evidence: text })
 const moment = z.object({ at: num, kind: text })
 const detail = z.object({
-  posting: z.object({
+  review: reviewSchema,
+  queue_issue: maybe,
+  posting: editablePosting.extend({
     ...summaryFields,
-    url: text,
-    apply_url: maybe,
-    description: maybe,
     posted_at: maybe,
     manual: z.boolean().optional(),
     source: maybe,
@@ -394,7 +400,13 @@ const detail = z.object({
     interview_stage: maybe,
     interview_at: maybe,
   }),
-  grade: z.object({ score: num, decision: text, reasons: z.array(text), questions: z.array(text) }),
+  grade: z.object({
+    score: num,
+    decision: text,
+    reasons: z.array(text),
+    questions: z.array(text),
+    confirmable: z.array(text).default([]),
+  }),
   responses: z.array(response),
   documents: z.array(docSchema),
   attempts: z.array(
@@ -431,7 +443,11 @@ export function JobDrawer({ id, close }: { id: string; close: () => void }) {
               </div>
             </div>
             <div className="inline wrap">
-              <Badge value={data.application.stage} />
+              <Badge
+                value={
+                  data.queue_issue && data.application.stage === 'ready' ? 'blocked' : data.application.stage
+                }
+              />
               {job.manual && <Badge value="manual">Manual only</Badge>}
               <small>
                 {job.location && (
@@ -473,7 +489,7 @@ export function JobDrawer({ id, close }: { id: string; close: () => void }) {
 }
 
 function MainDetail({ data }: { data: Detail }) {
-  const { application: a, posting: job, grade } = data
+  const { application: a, posting: job, grade, review } = data
   const { go, status } = useApp()
   const action = useAction()
   const [reason, setReason] = useState('')
@@ -523,6 +539,16 @@ function MainDetail({ data }: { data: Detail }) {
         </button>
       )}
       {(a.blocker || work?.reason) && <p className="notice">{a.blocker || work?.reason}</p>}
+      {data.queue_issue && (
+        <div className="notice stack tight">
+          <h3>Queue blocker</h3>
+          <p>{data.queue_issue}</p>
+          <div className="inline wrap">
+            <button onClick={() => go('Settings', 'preferences')}>Job preferences</button>
+            <button onClick={() => go('Settings', 'permissions')}>Permissions</button>
+          </div>
+        </div>
+      )}
       {(a.stage === 'verification' || pending) && <Verification jobId={job_id} />}
       {retry && (
         <button
@@ -579,7 +605,11 @@ function MainDetail({ data }: { data: Detail }) {
                         : 'Live applications are off.'),
                   )
                 )
-                  void action.submit('prepare_application', { job_id }, 'Opening reviewed')
+                  void action.submit(
+                    'prepare_application',
+                    { job_id, revision: review.revision },
+                    'Opening reviewed',
+                  )
               }}
             >
               Trust and queue
@@ -606,6 +636,7 @@ function MainDetail({ data }: { data: Detail }) {
         </div>
       )}
       <Alert error={action.error} />
+      <CorrectPosting key={review.revision} jobId={job_id} review={review} job={job} />
       <div className="stack tight">
         <h3>Qualification</h3>
         <ul>
@@ -618,7 +649,12 @@ function MainDetail({ data }: { data: Detail }) {
             <h3>Open questions</h3>
             <ul>
               {grade.questions.map((q) => (
-                <li key={q}>{q}</li>
+                <li key={q}>
+                  {q}
+                  {review.editable && grade.confirmable.includes(q) && (
+                    <Requirement key={review.revision} jobId={job_id} review={review} question={q} />
+                  )}
+                </li>
               ))}
             </ul>
             <button className="text" onClick={() => go('Settings', 'profile')}>
@@ -626,6 +662,9 @@ function MainDetail({ data }: { data: Detail }) {
             </button>
           </>
         )}
+        {Object.keys(review.evidence).map((q) => (
+          <Requirement key={review.revision + q} jobId={job_id} review={review} question={q} />
+        ))}
       </div>
       <section className="stack tight">
         <div className="between">
@@ -830,6 +869,16 @@ function Submitted({ data }: { data: Detail }) {
 function Timeline({ data }: { data: Detail }) {
   return (
     <div className="stack">
+      {data.review.changes.length > 0 && (
+        <section>
+          <h3>Posting corrections</h3>
+          {data.review.changes.map((change, i) => (
+            <p key={i}>
+              {dateLabel(change.created)} · {change.fields.map(pretty).join(', ')}
+            </p>
+          ))}
+        </section>
+      )}
       <h3>Submission evidence</h3>
       {!data.proofs.length && <p>No confirmed receipt yet.</p>}
       {data.proofs.map((proof) => (
