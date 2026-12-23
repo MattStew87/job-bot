@@ -99,16 +99,21 @@ def model_usage(store, days: int = 7, before: int | None = None):
                       SUM(estimated_microusd) AS estimated_microusd,
                       SUM(CASE WHEN estimated_microusd IS NULL THEN 1 ELSE 0 END) AS unpriced_attempts,
                       SUM(CASE WHEN estimated_microusd IS NULL THEN reserved_microusd ELSE 0 END)
-                          AS unpriced_reserved_microusd
-               FROM model_attempts WHERE started>=? GROUP BY purpose,provider ORDER BY purpose,provider""",
+                          AS unpriced_reserved_microusd,
+                      COUNT(CASE WHEN cost_status='missing_usage' THEN 1 END) AS missing_usage_attempts,
+                      COUNT(CASE WHEN cost_status='unknown_price' THEN 1 END) AS unknown_price_attempts,
+                      COUNT(CASE WHEN cost_status='pending' THEN 1 END) AS pending_attempts
+               FROM model_attempt_costs WHERE started>=?
+               GROUP BY purpose,provider ORDER BY purpose,provider""",
             (since,),
         )
         attempts = rows(
             db,
             """SELECT id,batch_id,attempt,started,ended,provider,purpose,model,actual_model,service_tier,
                       provider_request,outcome,discard_reason,input_tokens,cached_input_tokens,
-                      cache_write_tokens,output_tokens,reserved_microusd,estimated_microusd,pricing
-               FROM model_attempts WHERE started>=? AND id<COALESCE(?,9223372036854775807)
+                      cache_write_tokens,output_tokens,reserved_microusd,estimated_microusd,pricing,
+                      item_count,cost_status
+               FROM model_attempt_costs WHERE started>=? AND id<COALESCE(?,9223372036854775807)
                ORDER BY id DESC LIMIT 100""",
             (since, before),
         )
@@ -388,8 +393,8 @@ def decide_batch(
                 db.execute("DELETE FROM model_cache WHERE expires<=?", (stamp,))
             attempt_id = db.execute(
                 """INSERT INTO model_attempts(batch_id,request_key,attempt,started,provider,purpose,model,
-                                              outcome,reserved_microusd,pricing)
-                   VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                                              outcome,reserved_microusd,pricing,item_count)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     batch_id,
                     fingerprint,
@@ -401,6 +406,7 @@ def decide_batch(
                     "pending",
                     reserve,
                     pricing,
+                    len(data["items"]),
                 ),
             ).lastrowid
         if is_cancelled():
@@ -417,9 +423,13 @@ def decide_batch(
         outputs = _token_count(reply.output_tokens)
         cached_inputs = _token_count(reply.cached_input_tokens)
         cache_writes = _token_count(reply.cache_write_tokens)
-        measured = inputs is not None and outputs is not None
-        if measured and (cached_inputs or 0) + (cache_writes or 0) > inputs:
-            measured = False
+        measured = (
+            inputs is not None
+            and outputs is not None
+            and (reply.cached_input_tokens is None or cached_inputs is not None)
+            and (reply.cache_write_tokens is None or cache_writes is not None)
+            and (cached_inputs or 0) + (cache_writes or 0) <= inputs
+        )
         tier_matches = reply.service_tier in (None, "default")
         cost = None
         if measured and (tier_matches or not config):
@@ -446,7 +456,7 @@ def decide_batch(
             db.execute(
                 """UPDATE model_attempts SET ended=?,outcome=?,discard_reason=?,input_tokens=?,output_tokens=?,
                        cached_input_tokens=?,cache_write_tokens=?,estimated_microusd=?,provider_request=?,
-                       actual_model=?,service_tier=? WHERE id=?""",
+                       actual_model=?,service_tier=?,usage_measured=? WHERE id=?""",
                 (
                     now(),
                     label(reply.outcome) or "invalid_response",
@@ -459,6 +469,7 @@ def decide_batch(
                     label(reply.request_id),
                     label(reply.actual_model),
                     label(reply.service_tier),
+                    measured,
                     attempt_id,
                 ),
             )

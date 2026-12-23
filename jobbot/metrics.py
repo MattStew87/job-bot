@@ -119,27 +119,62 @@ def costs(db, window):
         """
         WITH qualification_batches AS (
             SELECT
-                COUNT(CASE WHEN estimated_microusd IS NULL OR ended IS NULL THEN 1 END) AS unpriced_attempts,
+                COUNT(CASE WHEN cost_status<>'estimated' OR ended>:end THEN 1 END) AS unpriced_attempts,
+                COUNT(CASE WHEN outcome<>'not_sent' OR ended>:end THEN 1 END) AS dispatched_attempts,
+                CASE WHEN COUNT(item_count)=COUNT(*) AND MIN(item_count)=MAX(item_count)
+                    THEN MIN(item_count) END AS evaluations,
                 SUM(estimated_microusd) AS estimated_cost
-            FROM model_attempts
+            FROM model_attempt_costs
             WHERE provider='openai' AND purpose='qualification' AND started<=:end
             GROUP BY batch_id HAVING MIN(started)>=:start
         )
         SELECT COUNT(*) AS batches, SUM(estimated_cost) AS estimated_cost,
-            COUNT(CASE WHEN unpriced_attempts>0 THEN 1 END) AS unpriced_batches
+            COUNT(CASE WHEN unpriced_attempts>0 THEN 1 END) AS unpriced_batches,
+            COUNT(CASE WHEN dispatched_attempts>0 AND evaluations IS NULL THEN 1 END) AS unsized_batches,
+            COALESCE(SUM(CASE WHEN dispatched_attempts>0 THEN evaluations END),0) AS evaluations
         FROM qualification_batches
         """,
         window,
     )
+    spend = one(
+        db,
+        """
+        SELECT COALESCE(SUM(estimated_microusd),0) AS estimated_cost,
+            COUNT(CASE WHEN cost_status='pending' OR ended>:end THEN 1 END) AS pending,
+            COUNT(CASE WHEN ended<=:end AND cost_status='missing_usage' THEN 1 END) AS missing_usage,
+            COUNT(CASE WHEN ended<=:end AND cost_status='unknown_price' THEN 1 END) AS unknown_price,
+            (SELECT COUNT(*) FROM applications a WHERE applied_at BETWEEN :start AND :end
+                AND EXISTS (SELECT 1 FROM proofs p WHERE p.job_id=a.job_id AND p.kind<>'retracted'))
+                AS completed
+        FROM model_attempt_costs WHERE provider='openai' AND started BETWEEN :start AND :end
+        """,
+        window,
+    )
+    qualification_cost = None if batches["unpriced_batches"] else batches["estimated_cost"]
+    model_cost = (
+        None
+        if spend["pending"] or spend["missing_usage"] or spend["unknown_price"]
+        else spend["estimated_cost"]
+    )
     return {
-        "cost_per_evaluation": ratio(None, None, "microdollars/evaluation"),
-        "cost_per_confirmed_application": ratio(None, None, "microdollars/application"),
+        "cost_per_evaluation": ratio(
+            qualification_cost,
+            None if batches["unsized_batches"] else batches["evaluations"],
+            "microdollars/evaluation",
+        ),
+        "cost_per_confirmed_application": ratio(
+            model_cost, spend["completed"], "microdollars/application"
+        ),
         "estimated_cost_per_qualification_model_batch": ratio(
-            None if batches["unpriced_batches"] else batches["estimated_cost"],
-            batches["batches"],
-            "microdollars/batch",
+            qualification_cost, batches["batches"], "microdollars/batch"
         ),
         "qualification_model_batches_with_unknown_cost": count(batches["unpriced_batches"], "batches"),
+        "qualification_model_batches_with_unknown_item_count": count(
+            batches["unsized_batches"], "batches"
+        ),
+        "paid_model_attempts_with_missing_usage": count(spend["missing_usage"], "attempts"),
+        "paid_model_attempts_with_unknown_price": count(spend["unknown_price"], "attempts"),
+        "pending_paid_model_attempts": count(spend["pending"], "attempts"),
     }
 
 

@@ -30,7 +30,9 @@ const costs = z.object({
       input_tokens: nullable,
       output_tokens: nullable,
       estimated_microusd: nullable,
-      unpriced_attempts: num,
+      pending_attempts: num,
+      missing_usage_attempts: num,
+      unknown_price_attempts: num,
       unpriced_reserved_microusd: nullable,
     }),
   ),
@@ -219,7 +221,8 @@ export function Usage() {
           <small>
             Estimated known cost ·{' '}
             {m.estimated_microusd == null ? 'Unknown' : '$' + usd(m.estimated_microusd)} ·{' '}
-            {m.unpriced_attempts} unpriced
+            {m.pending_attempts} pending · {m.missing_usage_attempts} missing usage ·{' '}
+            {m.unknown_price_attempts} missing price
           </small>
         </div>
       ))}
@@ -227,7 +230,8 @@ export function Usage() {
       <h3>Workflow metrics · 30 days</h3>
       <p>
         Rates include recorded outcomes only. A dash means there is insufficient evidence or no applicable
-        activity.
+        activity. Cost per confirmed application divides recorded provider spend by confirmed applications in
+        this period.
       </p>
       <Alert error={report.error} />
       <div>
@@ -237,10 +241,16 @@ export function Usage() {
             <strong title={m.unit}>
               {m.value == null
                 ? '—'
-                : m.unit === 'fraction'
-                  ? (m.value * 100).toFixed(1) + '% (' + m.numerator + '/' + m.denominator + ')'
-                  : m.value.toLocaleString(undefined, { maximumFractionDigits: 2 }) +
-                    (m.unit.startsWith('seconds') ? ' s' : '')}
+                : m.unit.startsWith('microdollars')
+                  ? '$' +
+                    (m.value / 1_000_000).toLocaleString('en-US', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 6,
+                    })
+                  : m.unit === 'fraction'
+                    ? (m.value * 100).toFixed(1) + '% (' + m.numerator + '/' + m.denominator + ')'
+                    : m.value.toLocaleString(undefined, { maximumFractionDigits: 2 }) +
+                      (m.unit.startsWith('seconds') ? ' s' : '')}
             </strong>
           </div>
         ))}
