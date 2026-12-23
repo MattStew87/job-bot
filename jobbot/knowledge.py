@@ -125,6 +125,16 @@ def identity(field: Field, job_id, employer):
     return fingerprint(conditions), scope
 
 
+def retire_imported_answers(db, profile):
+    for fact in rows(
+        db,
+        "SELECT id,prompt FROM knowledge WHERE active=1 AND scope='global' AND origin='reviewed_import'",
+    ):
+        if profile_answer(profile, Field(prompt=fact["prompt"]), "global") is not None:
+            db.execute("UPDATE knowledge SET active=0 WHERE id=?", (fact["id"],))
+            event(db, "profile_replaced_imported_answer", fact["id"])
+
+
 def retrieve(db, field, job_id, employer):
     topic, scope = identity(field, job_id, employer)
     fact = one(

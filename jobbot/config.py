@@ -104,6 +104,8 @@ def candidate_settings(store):
 
 @tool(owner=True)
 def save_profile(store, profile: Profile):
+    from . import knowledge
+
     value = profile.model_dump()
     require(
         not set(map(str.lower, profile.skills)) & set(map(str.lower, profile.missing_skills)),
@@ -114,6 +116,7 @@ def save_profile(store, profile: Profile):
     with store.tx() as db:
         if setting(db, "profile") != value:
             save_setting(db, "profile", value)
+            knowledge.retire_imported_answers(db, value)
             revoke_applications(db)
             event(db, "profile_updated")
     return {"saved": True}

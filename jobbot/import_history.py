@@ -46,18 +46,45 @@ class History:
         self.evidence = _by_job(records["evidence"])
         self.interviews = _by_job(records["interviews"])
         self.shared_apply = Counter(item.get("apply_url") for item in records["jobs"])
-        self.contacted = {row["contact_id"] for row in records["correspondence"] if "contact_id" in row}
-        self.used_messages = defaultdict(set)
-        for mid, job in db.execute(
-            """SELECT json_extract(record,'$.message_id'), json_extract(record,'$.job_id')
-               FROM legacy_records WHERE category IN ('evidence','correspondence')"""
-        ):
-            if mid and job:
-                self.used_messages[mid].add(job)
+        self.contact_jobs = {
+            row["id"]: row["job_ids"][0] for row in records["contacts"] if len(row["job_ids"]) == 1
+        }
+        self.messages = defaultdict(set)
         for category in ("evidence", "correspondence"):
             for row in records[category]:
-                if row.get("message_id") and row.get("job_id"):
-                    self.used_messages[row["message_id"]].add(row["job_id"])
+                if mid := row.get("message_id"):
+                    self.messages[mid].add(
+                        (row.get("job_id"), row.get("category"), row.get("received_at"))
+                    )
+        if self.messages:
+            self._check_previous_messages()
+
+    def _check_previous_messages(self):
+        confirmed = []
+        for mid, job, category, received, applied in self.db.execute(
+            """SELECT json_extract(r.record,'$.message_id'), json_extract(r.record,'$.job_id'),
+                      json_extract(r.record,'$.category'), json_extract(r.record,'$.received_at'),
+                      a.applied_at
+               FROM legacy_records r LEFT JOIN proofs p
+                 ON r.category='evidence' AND p.kind='career_desk' AND p.ref=r.legacy_id
+               LEFT JOIN applications a ON a.job_id=p.job_id
+               WHERE r.category IN ('evidence','correspondence')"""
+        ):
+            if mid in self.messages:
+                self.messages[mid].add((job, category, received))
+                if applied:
+                    confirmed.append((mid, job, applied))
+        require(
+            all(self._matches_receipt(*proof) for proof in confirmed),
+            "Correspondence conflicts with a previously imported receipt.",
+        )
+
+    def _matches_receipt(self, message_id, job, applied):
+        return all(
+            linked == job
+            and (category is None or (category == "receipt" and applied <= (received or 0) <= now()))
+            for linked, category, received in self.messages[message_id]
+        )
 
     def insert(self, category, item):
         if category == "jobs":
@@ -205,7 +232,10 @@ class History:
         proofs = [
             row
             for row in self.evidence.get(old, [])
-            if _positive(row, job) and len(self.used_messages.get(row.get("message_id"), ())) <= 1
+            if date
+            and date <= row.get("created_at", date) <= now()
+            and _positive(row, job)
+            and ("message_id" not in row or self._matches_receipt(row["message_id"], old, date))
         ]
         confirmed = bool(
             date
@@ -311,31 +341,37 @@ class History:
             "INSERT OR IGNORE INTO networking_identities VALUES(?,?)",
             ((ident, contact) for ident in identities),
         )
-        if item["id"] in self.contacted or item.get("status", "").lower() not in {
+        if item.get("status", "").lower() not in {
             "new",
             "prospect",
             "found",
             "researching",
+            "to_contact",
         }:
-            require(
-                not one(
-                    db,
-                    """SELECT 1 FROM networking_conversations n JOIN outreach_drafts d ON d.conversation_id=n.id
-                                WHERE n.contact_id=? AND d.state IN ('review','approved')""",
-                    (contact,),
-                ),
-                "Review existing pending outreach before merging this contact history.",
-            )
-            job = self.map["jobs"][item["job_ids"][0]] if len(item["job_ids"]) == 1 else None
-            db.execute(
-                "INSERT OR IGNORE INTO networking_conversations VALUES(?,?,?,?)",
-                (key(), contact, job, _date(item)),
-            )
+            self._conversation(contact, item["id"], _date(item))
         return contact, matched
+
+    def _conversation(self, contact, legacy_id, at):
+        job = self.map["jobs"].get(self.contact_jobs.get(legacy_id))
+        require(
+            not one(
+                self.db,
+                """SELECT 1 FROM networking_conversations n JOIN outreach_drafts d ON d.conversation_id=n.id
+                            WHERE n.contact_id=? AND d.state IN ('review','approved')""",
+                (contact,),
+            ),
+            "Review existing pending outreach before merging this contact history.",
+        )
+        self.db.execute(
+            "INSERT OR IGNORE INTO networking_conversations VALUES(?,?,?,?)",
+            (key(), contact, job, at),
+        )
 
     def message(self, item):
         if item["category"] == "networking":
-            return self.map["contacts"][item["contact_id"]], False
+            contact = self.map["contacts"][item["contact_id"]]
+            self._conversation(contact, item["contact_id"], _date(item))
+            return contact, False
         old = item.get("job_id")
         if not old:
             return None, False

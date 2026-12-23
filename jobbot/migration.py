@@ -167,7 +167,7 @@ def migrate(store: Store, source: Path, *, apply=False):
     snapshot = _load(source)
     if not apply:
         return _preview(store.path, snapshot)
-    with store.tx() as db:
+    with closing(store.worker_lock()), store.tx() as db:
         return _apply(db, snapshot, store)
 
 
@@ -176,7 +176,7 @@ def run_import(root: Path | None, source: Path, *, apply=False):
     if not apply:
         return _preview(private_path((root or home()) / "jobbot.sqlite3"), snapshot)
     store = Store(root)
-    with store.tx() as db:
+    with closing(store.worker_lock()), store.tx() as db:
         return _apply(db, snapshot, store)
 
 
@@ -263,6 +263,13 @@ def imported_records(
                 attr, value = change
                 row["details"]["current_" + attr] = str(config.preferences(db)[attr])
                 row["details"]["proposed_" + attr] = str(value)
+            if row["action"] == "save_answer":
+                current = knowledge.profile_answer(
+                    setting(db, "profile", {}), knowledge.Field(prompt=item["prompt"]), "global"
+                )
+                if current is not None:
+                    row["details"]["current_profile"] = current
+                    row["action"] = None
         latest = one(db, "SELECT at,counts,backup FROM legacy_imports ORDER BY rowid DESC LIMIT 1")
         return {
             "items": items,
@@ -299,7 +306,12 @@ def accept_record(store, category: str, legacy_id: str, digest: str):
         if action == "use_evidence":
             entity = row["digest"]
         elif action == "save_answer":
-            topic, scope = knowledge.identity(knowledge.Field(prompt=item["prompt"]), "", "")
+            field = knowledge.Field(prompt=item["prompt"])
+            topic, scope = knowledge.identity(field, "", "")
+            require(
+                knowledge.profile_answer(setting(db, "profile", {}), field, scope) is None,
+                "This answer is already in the current profile. Review it in Settings.",
+            )
             require(
                 not one(
                     db, "SELECT 1 FROM knowledge WHERE scope=? AND topic=? AND active=1", (scope, topic)

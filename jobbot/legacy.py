@@ -16,6 +16,8 @@ from datetime import date
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from . import postings
+
 FORMAT = "jobbot.career-desk"
 VERSION = 1
 CATEGORIES = (
@@ -46,7 +48,20 @@ INTERVIEW_STAGES = {"needs_scheduling", "scheduled", "awaiting_outcome"}
 MAIL_CATEGORIES = {"receipt", "rejection", "interview", "assessment", "question", "other"}
 EVENT_KINDS = ("submitted", "email_receipt", "reconciled", "interview_stage")
 SOURCE_KINDS = {"greenhouse", "lever", "lever_eu", "ashby", "rss", "careers", "remotive"}
-QUERY_IDS = {"gh_jid", "jobid", "job_id", "jobreqid", "requisitionid", "requisition_id", "job"}
+QUERY_IDS = {
+    "gh_jid",
+    "job",
+    "jobid",
+    "job_id",
+    "jobreqid",
+    "postingid",
+    "posting_id",
+    "req",
+    "reqid",
+    "req_id",
+    "requisitionid",
+    "requisition_id",
+}
 PROFILE_FIELDS = {
     str: (
         "employment",
@@ -135,11 +150,22 @@ def _url(value: object) -> str | None:
             return None
         if url.port is not None and not 0 < url.port <= 65535:
             return None
+        params = parse_qsl(url.query, max_num_fields=100, keep_blank_values=True)
         query = [
             (key, item)
-            for key, item in parse_qsl(url.query, max_num_fields=100)
-            if key.casefold() in QUERY_IDS and re.fullmatch(r"[A-Za-z0-9._-]{1,100}", item)
+            for key, item in params
+            if (key.casefold() in QUERY_IDS and re.fullmatch(r"[A-Za-z0-9._-]{1,100}", item))
+            or (key == "jk" and re.fullmatch(r"[a-fA-F0-9]{16}", item))
         ]
+        if (
+            url.scheme == "https"
+            and url.hostname in postings.GREENHOUSE
+            and url.path.rstrip("/") == "/embed/job_app"
+            and sum(key in {"for", "token"} for key, _ in params) == 2
+            and (posting := postings.ats_posting(value))
+            and len(posting[2]) <= 20
+        ):
+            query.extend([("for", posting[1]), ("token", posting[2])])
         return urlunsplit((url.scheme, url.netloc, url.path, urlencode(query), ""))
     except ValueError:
         return None
@@ -295,14 +321,19 @@ class _Snapshot:
                     continue
                 record = _record(row, "id job_id kind", "created_at", stage=stage)
             else:
-                statement = {"submitted": "receipt", "reconciled": "evidence", "email_receipt": ""}[kind]
+                if kind == "email_receipt":
+                    text = "Application receipt matched in email"
+                elif kind == "submitted":
+                    text = _text(details.get("receipt"))
+                else:
+                    text = _text(details.get("evidence"))
+                    if not text and details.get("manual") is True:
+                        text = _text(details.get("receipt"))
                 record = _record(
                     row,
                     "id job_id kind",
                     "created_at",
-                    text=_text(details.get(statement))
-                    if statement
-                    else "Application receipt matched in email",
+                    text=text,
                     url=_url(details.get("url")),
                     message_id=_text(details.get("message_id")),
                 )

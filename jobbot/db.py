@@ -5,6 +5,7 @@ import time
 import uuid
 from contextlib import closing, contextmanager
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = Path(__file__).with_name("schema")
@@ -96,6 +97,18 @@ class Store:
         db.execute("PRAGMA synchronous=FULL")
         return db
 
+    def worker_lock(self):
+        """Keep this separate connection open until all work has stopped."""
+        slot = sqlite3.connect(private_path(self.root / "worker.lock"), timeout=0)
+        try:
+            slot.execute("BEGIN EXCLUSIVE")
+        except sqlite3.Error as exc:
+            slot.close()
+            if exc.sqlite_errorcode == sqlite3.SQLITE_BUSY:
+                raise Problem("A worker is already running for this private store.") from exc
+            raise
+        return slot
+
     @staticmethod
     def _migrate(db):
         scripts = sorted(MIGRATIONS.glob("*.sql"))
@@ -155,20 +168,25 @@ class Store:
         require(
             not destination.exists(), "Restore into a new private directory. Existing data is preserved."
         )
-        with closing(sqlite3.connect(snapshot.as_uri() + "?mode=ro", uri=True)) as src:
-            src.execute("PRAGMA trusted_schema=OFF")
-            verify(src)
-            require(one(src, "PRAGMA application_id")[0] == 0x4A4F4242, "Unknown backup format.")
-            destination.mkdir(parents=True, mode=0o700)
-            with closing(sqlite3.connect(destination / "jobbot.sqlite3")) as dest:
-                src.backup(dest)
-        restored = cls(destination)
-        with restored.tx() as db:
-            save_setting(db, "paused", True)
-            save_setting(db, "restored", True)
-            save_setting(db, "permissions", {})
-            save_setting(db, "schedules", {})
-            quarantine(db)
-            db.execute("DELETE FROM logins")
-            event(db, "backup_restored")
-        return restored
+        destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with TemporaryDirectory(dir=destination.parent, prefix=".jobbot-restore-") as folder:
+            pending = Path(folder) / "pending"
+            pending.mkdir(mode=0o700)
+            with closing(sqlite3.connect(snapshot.as_uri() + "?mode=ro", uri=True)) as src:
+                src.execute("PRAGMA trusted_schema=OFF")
+                verify(src)
+                require(one(src, "PRAGMA application_id")[0] == 0x4A4F4242, "Unknown backup format.")
+                with closing(sqlite3.connect(pending / "jobbot.sqlite3")) as dest:
+                    src.backup(dest)
+            with cls(pending).tx() as db:
+                save_setting(db, "paused", True)
+                save_setting(db, "restored", True)
+                save_setting(db, "permissions", {})
+                save_setting(db, "schedules", {})
+                quarantine(db)
+                db.execute("DELETE FROM logins")
+                event(db, "backup_restored")
+                verify(db)
+            require(not destination.exists(), "Choose a new directory before restoring.")
+            pending.rename(destination)
+        return cls(destination)

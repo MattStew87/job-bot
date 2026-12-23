@@ -1,12 +1,11 @@
 import logging
-import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 from . import applications, browser, delivery, discovery, graph, inbox, network, scheduler
 from .config import authorized, preferences
-from .db import Problem, Store, event, key, now, private_path, rows, save_setting, setting
+from .db import Problem, Store, event, key, now, rows, save_setting, setting
 
 
 def next_browser(store, owner):
@@ -109,14 +108,7 @@ class Worker:
             self.halt.wait(0.5 if self.running else 2)
 
     def start(self):
-        slot = sqlite3.connect(private_path(self.store.root / "worker.lock"), timeout=0)
-        try:
-            slot.execute("BEGIN EXCLUSIVE")
-        except sqlite3.OperationalError as exc:
-            slot.close()
-            if exc.sqlite_errorcode == sqlite3.SQLITE_BUSY:
-                raise Problem("A worker is already running for this private store.") from exc
-            raise
+        slot = self.store.worker_lock()
         try:
             self.heartbeat(starting=True)
             self.thread.start()
