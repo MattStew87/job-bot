@@ -2,7 +2,7 @@
 
 import json
 
-from . import discovery, graph, jobs, outreach, scheduler
+from . import discovery, graph, jobs, network, outreach, scheduler
 from .commands import tool
 from .config import approved_resume
 from .db import one, require, rows, setting
@@ -63,6 +63,15 @@ def counts(db, day):
 
 def _daily(db):
     day = period(db)
+    settings = scheduler.schedule(db)
+    outcomes = one(
+        db,
+        """SELECT count(DISTINCT job_id) FILTER (WHERE kind='offer') offers,
+                  count(DISTINCT job_id) FILTER (WHERE kind='rejection') rejections,
+                  count(DISTINCT job_id) FILTER (WHERE kind='assessment') assessments
+           FROM outcome_events WHERE active AND at>=:begin AND at<:end""",
+        day,
+    )
     waiting = one(
         db,
         f"""SELECT
@@ -91,11 +100,14 @@ def _daily(db):
     last = setting(db, "mail_status", {}).get("state", "idle")
     return {
         "today": counts(db, day),
+        "enabled": {k: getattr(settings, k) for k in ("daily", "networking", "saic", "inbox")},
+        "networking": network.daily_progress(db, day["date"]),
+        "outcomes": dict(outcomes),
         "waiting": dict(waiting),
         "work": {**work, "waiting_dot": len(graph.dot_batch(db))},
         "search": result,
         "mail": {
-            "scheduled": scheduler.schedule(db).inbox,
+            "scheduled": settings.inbox,
             "last_success": setting(db, "mail_success"),
             "state": last,
         },

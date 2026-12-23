@@ -55,7 +55,7 @@ def recompute(db, job_id):
         if kind == "interview":
             if update["interview_stage"]:
                 interview, at = update["interview_stage"], update["interview_at"]
-            elif stage != "interview":
+            elif stage != "interview" or interview == "awaiting_outcome":
                 interview, at = "needs_scheduling", None
         stage = STAGES[kind]
     db.execute(
@@ -147,7 +147,7 @@ def retract(db, msg):
 def link_message(store, message_id: str, job_id: str | None, category: Category):
     with store.tx() as db:
         msg = one(db, "SELECT * FROM mail_messages WHERE id=?", (message_id,))
-        require(msg and not msg["conversation_id"], "Choose a captured application message.")
+        require(msg and msg["category"] != "networking", "Choose a captured application message.")
         if msg["job_id"] and (msg["job_id"], msg["category"]) != (job_id, category):
             retract(db, msg)
         if job_id:

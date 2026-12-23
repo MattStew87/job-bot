@@ -15,6 +15,9 @@ from .config import active_channels
 from .db import dump, event, key, now, one, require, rows, setting
 
 RESERVATION_SECONDS = 300
+INACTIVE_OPENINGS = """SELECT n.id FROM networking_conversations n
+    JOIN applications a ON a.job_id=n.job_id
+    WHERE a.stage IN ('skipped','closed','rejected') OR (a.stopped AND a.applied_at IS NULL)"""
 EMAIL = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 
 
@@ -186,7 +189,9 @@ def _review(db, draft):
         "state": draft["state"],
         "approved_at": draft["approved_at"],
         "digest": digest,
-        "approval_valid": draft["state"] == "approved" and draft["approval"] == digest,
+        "approval_valid": draft["state"] == "approved"
+        and draft["approval"] == digest
+        and _current_opening(db, draft),
         "name": research["name"],
         "company": research["company"],
         "relationship": research["relationship"],
@@ -261,6 +266,12 @@ def _check_review(db, draft, expected):
     require(digest == expected, "This draft changed. Review the current message and attachments.")
     _ensure_no_attempt(db, draft)
     return digest, payload
+
+
+def _current_opening(db, draft):
+    return draft["action"] == "followup" or not one(
+        db, f"SELECT 1 FROM ({INACTIVE_OPENINGS}) WHERE id=?", (draft["conversation_id"],)
+    )
 
 
 def _validate_payload(payload):
@@ -361,6 +372,7 @@ def approve_outreach_batch(store, selections: list[ReviewSelection]):
         for item in selections:
             draft = _draft(db, item["draft_id"])
             digest, payload = _check_review(db, draft, item["digest"])
+            require(_current_opening(db, draft), "This opening is no longer active.")
             channel = "email" if draft["channel"] == "email" else "linkedin"
             require(
                 (channel in live) == item.get("allow_delivery", False),
@@ -410,14 +422,15 @@ def _delivery_permitted(db):
     graph.active(db)
 
 
-def revoke_pending(db, *, document_id=None, channel=None):
+def revoke_pending(db, *, document_id=None, channel=None, job_id=None):
     pending = rows(
         db,
         """SELECT d.id FROM outreach_drafts d WHERE d.state='approved'
         AND (? IS NULL OR d.channel=?)
+        AND (? IS NULL OR d.conversation_id IN (SELECT id FROM networking_conversations WHERE job_id=?))
         AND (? IS NULL OR ? IN (SELECT value FROM json_each(d.document_ids)))
         AND NOT EXISTS (SELECT 1 FROM outreach_attempts a WHERE a.draft_id=d.id AND a.state='uncertain')""",
-        (channel, channel, document_id, document_id),
+        (channel, channel, job_id, job_id, document_id, document_id),
     )
     for draft in pending:
         db.execute(
@@ -433,6 +446,7 @@ def revoke_pending(db, *, document_id=None, channel=None):
 
 
 def _approved_payload(db, draft):
+    require(_current_opening(db, draft), "This opening is no longer active.")
     require(not _opted_out(db, draft["conversation_id"]), "This contact requested no further outreach.")
     require(
         draft["state"] == "approved" and draft["approved_at"] is not None,
@@ -798,9 +812,32 @@ def review_unmatched_reply(db, message):
             AND state='sent' AND dispatched<=? AND (thread_id=? OR internet_message_id=?)""",
         (contact["id"], message["received_at"], message["thread_id"], message.get("in_reply_to")),
     ):
-        return False
+        if not _possible_new_thread(db, contact["id"], sender, message):
+            return False
     _pause_outreach(db, contact["id"], message)
     return True
+
+
+def _possible_new_thread(db, conversation_id, sender, message):
+    """Hold reminders for review without treating a subject match as proof of a reply."""
+    subject = message.get("subject", "").strip()
+    prefix = re.compile(r"^(?:re\s*:\s*)+", re.I)
+    if (
+        not prefix.match(subject)
+        or mail_rules.classify(message) != "other"
+        or mail_rules.possible_update(message)
+    ):
+        return False
+    topic = prefix.sub("", subject).casefold()
+    return bool(topic) and any(
+        prefix.sub("", row["subject"].strip()).casefold() == topic
+        for row in db.execute(
+            """SELECT d.subject FROM outreach_attempts a JOIN outreach_drafts d ON d.id=a.draft_id
+               WHERE a.conversation_id=? AND a.channel='email' AND a.state IN ('sent','uncertain')
+               AND a.dispatched<=? AND d.recipient=?""",
+            (conversation_id, message["received_at"], sender),
+        )
+    )
 
 
 def match_reply(db: sqlite3.Connection, message: dict) -> dict | None:

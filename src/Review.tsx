@@ -375,7 +375,10 @@ function Message({ item: m, inJob }: { item: z.infer<typeof messages>[number]; i
               </button>
             </div>
           ))}
-          {!m.conversation_id && (
+          {m.conversation_id && m.category !== 'networking' && (
+            <small>Also saved in Networking. Updating this job link keeps the conversation.</small>
+          )}
+          {m.category !== 'networking' && (
             <div className="inline wrap">
               {!inJob && selected && (
                 <button className="text" onClick={() => inspect(selected)}>

@@ -339,6 +339,10 @@ def test_synthetic_day_from_shared_trigger_to_reconciled_recap(store, monkeypatc
         "clarify": 1,
     }
     assert recap["search"]["id"] == run_id and recap["search"]["qualified"] == 4
+    assert recap["networking"]["status"] == "exhausted"
+    assert recap["networking"]["shortfall"] == 50
+    assert recap["networking"]["ready"] == 0
+    assert recap["outcomes"] == {"offers": 0, "rejections": 0, "assessments": 0}
     assert recap["mail"]["state"] == "ok"
 
     report = call("operational_metrics", as_owner=True, days=1)["metrics"]

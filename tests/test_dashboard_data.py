@@ -132,3 +132,49 @@ def test_network_review_pages_bind_exact_items_and_today_count(store):
     )
     with pytest.raises(Problem):
         dispatch(store, "outreach_page", {})
+
+
+def test_daily_brief_uses_current_outcomes_and_omits_research_contacts_and_queries(store):
+    from test_network import candidate, query
+
+    from jobbot import network, scheduler
+
+    configured(store)
+    assert dashboard.get_daily_summary(store)["networking"] is None
+    job_id = queued(store)
+    apps.resolve_submission(store, job_id, "confirmed", "Owner verified receipt ABCD9876", True)
+    outcomes.set_outcome(store, job_id, "offer")
+    scheduler.save_schedules(store, scheduler.Schedules(networking=True))
+    network.save_networking(
+        store,
+        network.Networking(
+            target=4,
+            search_limit=1,
+            schools=["Example Institute"],
+            technical_fields=["Data reliability"],
+        ),
+    )
+    daily = network.start_daily_networking(store)
+    details = network.get_networking_targets(store, daily["id"])
+    query(store, details, [candidate(1), candidate(2, routes=[])])
+    recap = dispatch(store, "get_daily_summary", {})
+    progress = recap["networking"]
+    assert progress["status"] == "exhausted"
+    assert (progress["found"], progress["ready"], progress["shortfall"]) == (2, 1, 3)
+    assert progress["limit_reasons"] == ["search_limit"]
+    assert recap["outcomes"] == {"offers": 1, "rejections": 0, "assessments": 0}
+    assert recap["enabled"] == {"daily": False, "networking": True, "saic": False, "inbox": False}
+    assert not any(
+        part in json.dumps(recap)
+        for part in (
+            "Example Institute",
+            "criteria",
+            "next_queries",
+            "example.com",
+            "ABCD9876",
+            "Test Candidate",
+        )
+    )
+    with store.tx() as db:
+        db.execute("UPDATE outcome_events SET active=0 WHERE job_id=? AND kind='offer'", (job_id,))
+    assert dashboard.get_daily_summary(store)["outcomes"]["offers"] == 0

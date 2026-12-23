@@ -6,6 +6,7 @@ import secrets
 from collections.abc import Callable, Iterator
 from email import policy
 from email.message import EmailMessage
+from email.utils import getaddresses
 from html.parser import HTMLParser
 from threading import get_ident
 
@@ -247,7 +248,7 @@ def connect(
 
 class _EmailHTML(HTMLParser):
     _blocks = {"p", "div", "br", "li", "tr", "table", "section", "h1", "h2", "h3", "h4", "blockquote"}
-    _hidden = {"head", "script", "style", "template", "svg", "iframe"}
+    _hidden = {"head", "script", "style", "template", "svg", "iframe", "blockquote"}
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -257,7 +258,9 @@ class _EmailHTML(HTMLParser):
         self._anchors: list[str] = []
 
     def handle_starttag(self, tag, attrs):
-        if tag in self._hidden:
+        if tag in self._hidden or (
+            tag == "div" and (self._skip or "gmail_quote" in (dict(attrs).get("class") or "").split())
+        ):
             self._skip.append(tag)
         if self._skip:
             return
@@ -407,7 +410,9 @@ def _normalize_message(
         recipient = mail_rules.address(_header(headers, "to"))
         internet_id = _header(headers, "message-id").strip()
         verification = mail_rules.contains_verification(subject, body + "\n" + "\n".join(links))
+        redacted_interview = False
         if verification and redact_verification:
+            redacted_interview = mail_rules.interview_notice(subject, body)
             subject, body, links = "Verification message", "", []
         normalized = {
             "id": message_id,
@@ -421,6 +426,12 @@ def _normalize_message(
             "sender_verified": _authenticated(headers, sender),
             "verification": verification,
         }
+        if redacted_interview:
+            normalized["interview_notice"] = True
+        if mailbox and normalized["delivered_to"] == mailbox and recipient != mailbox:
+            recipients = getaddresses([_header(headers, "to"), _header(headers, "cc")], strict=True)
+            if any(mail_rules.address(addr) == mailbox for _, addr in recipients):
+                normalized["group_recipient"] = mailbox
         if links:
             normalized["links"] = mail_rules.alert_links({**normalized, "links": links})
         if _MESSAGE_ID.fullmatch(internet_id):
@@ -572,6 +583,8 @@ class GmailClient:
                 raise GmailError("Gmail did not advance the page token.")
             if phase == "initial":
                 state = self._cursor("initial" if next_token else "history", anchor, next_token)
+                if not next_token:
+                    state["history_pending"] = True
             elif next_token:
                 state = self._cursor("history", anchor, next_token)
             else:

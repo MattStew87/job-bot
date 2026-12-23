@@ -49,6 +49,7 @@ const overview = z.object({
     clarify: num,
   }),
   work: z.object({ applying: num, researching: num, queued: num, waiting_dot: num, blocked: num }),
+  networking: z.object({ ready: num, target: num, shortfall: num, status: z.string() }).nullable(),
   search: z
     .object({
       status: z.string(),
@@ -218,7 +219,7 @@ function Attention({ data }: { data: OverviewData }) {
 function Progress({ data }: { data: OverviewData }) {
   const { status, go } = useApp()
   const action = useAction()
-  const { search, work, mail } = data
+  const { search, work, mail, networking } = data
   const active = search?.status === 'active'
   const ready = status.connections['gmail-read']
   const state = !ready
@@ -282,8 +283,15 @@ function Progress({ data }: { data: OverviewData }) {
       </button>
       <button className="line" onClick={() => go('Networking', 'research')}>
         <Users size={17} />
-        <span>Contact research</span>
-        <small>{work.researching} active</small>
+        <span>
+          Contact research
+          {networking?.status === 'exhausted' && networking.shortfall > 0 && (
+            <small>Search ended {networking.shortfall} below target</small>
+          )}
+        </span>
+        <small>
+          {networking ? `${networking.ready} / ${networking.target} ready` : `${work.researching} active`}
+        </small>
       </button>
       <button className="line" onClick={() => go('Settings', 'connections')}>
         <Mail size={17} />
@@ -295,7 +303,7 @@ function Progress({ data }: { data: OverviewData }) {
           <Clock3 size={17} />
           <span>Task queue</span>
           <small>
-            {work.waiting_dot} for Dot · {work.blocked} blocked
+            {work.waiting_dot === 50 ? '50+' : work.waiting_dot} for Dot · {work.blocked} blocked
           </small>
         </button>
       )}

@@ -11,7 +11,7 @@ from urllib.parse import urlsplit, urlunsplit
 from pydantic import Field
 from typing_extensions import TypedDict
 
-from . import graph, scheduler
+from . import graph, mail_rules, scheduler
 from .commands import Input, tool
 from .contact_options import linkedin_profile, published_email
 from .db import dump, event, key, now, one, require, rows, save_setting, setting
@@ -347,6 +347,26 @@ def daily(db, date):
     return {"id": search["id"], "created": not existing, "kind": "networking"}
 
 
+def daily_progress(db, date):
+    search = one(db, "SELECT id FROM networking_searches WHERE trigger=?", ("daily:" + date,))
+    if not search:
+        return None
+    summary = _search_summary(db, search["id"], limit=0)
+    return {
+        key: summary[key]
+        for key in (
+            "status",
+            "target",
+            "found",
+            "ready",
+            "shortfall",
+            "losses",
+            "limit_reasons",
+            "queries_completed",
+        )
+    }
+
+
 @tool()
 def start_daily_networking(store):
     """Use the same local date and session as the scheduler."""
@@ -583,6 +603,10 @@ def _score(candidate, criteria, evidence):
         exact_opening = any(
             item["kind"] == "opening"
             and item["scope"] in opening_refs
+            and not (
+                job["requisition"]
+                and mail_rules.requisitions(item["excerpt"]) - {job["requisition"].casefold()}
+            )
             and (relationship != "hiring_manager" or _responsible(item["excerpt"]))
             and (
                 (bool(job["url"]) and item["url"] == job["url"])

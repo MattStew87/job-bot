@@ -94,18 +94,26 @@ def ingest(db, message):
     ):
         return False
     kind = mail_rules.classify(message)
-    if kind == "verification":
+    redacted = kind == "verification" and (
+        message.get("interview_notice")
+        or mail_rules.interview_notice(message["subject"], message["body"])
+    )
+    if redacted:
+        message = {**message, "subject": "Interview message (details withheld)", "body": "", "links": []}
+        kind = "interview"
+    elif kind == "verification":
         if message.get("sender_verified") is True and at >= now() - 900:
             db.execute("INSERT INTO verification_mail VALUES(?,?,?,NULL)", (mid, message["sender"], at))
         return False
     trusted = message.get("sender_verified") is True
-    addressed = recipient_matches(message, setting(db, "mailbox"))
-    reply = outreach.match_reply(db, message) if trusted and addressed else None
+    mailbox = setting(db, "mailbox")
+    addressed = recipient_matches(message, mailbox)
+    group = mailbox and message.get("group_recipient") == message.get("delivered_to") == mailbox
+    check_reply = trusted and (addressed or group)
+    reply = outreach.match_reply(db, message) if check_reply else None
     conversation = reply["conversation_id"] if reply else None
-    conflict = (
-        trusted and addressed and not conversation and outreach.review_unmatched_reply(db, message)
-    )
-    if conversation:
+    conflict = check_reply and not conversation and outreach.review_unmatched_reply(db, message)
+    if conversation and kind == "other" and not mail_rules.possible_update(message):
         kind = "networking"
     elif conflict:
         kind = "other"
@@ -125,11 +133,11 @@ def ingest(db, message):
     ):
         return False
     match = mail_rules.Correlation()
-    if trusted and addressed and not conversation and not conflict and kind != "alert":
+    if trusted and addressed and not conflict and not redacted and kind not in {"alert", "networking"}:
         match = mail_rules.correlate(message, history(db, thread))
     job_id = match.job_id
     needs_attempt = kind in outcomes.STAGES or kind in {"assessment", "receipt"}
-    review = not conversation and kind != "alert" and (not job_id or needs_attempt and not match.current)
+    review = kind not in {"alert", "networking"} and (not job_id or needs_attempt and not match.current)
     node = None
     if review:
         run, _ = graph.start(db, "mail_review", mid, {}, budget=3)
@@ -240,7 +248,12 @@ def sync_once(store, *, client=None, scheduled=False):
                 save_setting(db, "mail_cursor", position)
                 count += received
                 cursor = position
-        if cursor and cursor["phase"] == "history" and not cursor.get("page_token"):
+        if (
+            cursor
+            and cursor["phase"] == "history"
+            and not cursor.get("page_token")
+            and not cursor.get("history_pending")
+        ):
             state = "ok"
     except gmail.GmailError as exc:
         state = "auth_required" if exc.status in {401, 403} else "retry"

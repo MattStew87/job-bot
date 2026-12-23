@@ -66,6 +66,12 @@ _TEXT_ADDRESS = re.compile(
     r"([^\s<>]+@[^\s<>]+)",
     re.I,
 )
+_RETIRED_ADDRESS = re.compile(
+    r"(?<![\w@.+-])(?:retired|obsolete|invalid|inactive|outdated|deactivated|disabled|"
+    r"no longer (?:active|valid|monitored|in use|works?)|(?:do not|don['’]t) (?:use|email|contact))"
+    r"(?![\w@+-]|\.\w)",
+    re.I,
+)
 _SHARED = {
     "admin",
     "careers",
@@ -140,11 +146,15 @@ def _address(value: str) -> str:
 
 def published_email(recipient: str, observation: str) -> str:
     address = _address(recipient)
-    if not address or not re.search(
-        rf"(?<![\w.!#$%&'*+/=?^_\x60{{|}}~@-]){re.escape(address)}(?![\w@-]|\.\w)", observation, re.I
-    ):
+    if not address or _RETIRED_ADDRESS.search(observation):
         return ""
-    return address
+    rest, matches = re.subn(
+        rf"(?<![\w.!#$%&'*+/=?^_\x60{{|}}~@-]){re.escape(address)}(?![\w@-]|\.\w)",
+        "",
+        observation,
+        flags=re.I,
+    )
+    return address if matches and "@" not in rest else ""
 
 
 def verified_email(item: ContactObservation, *, name: str, public: bool) -> str:
@@ -153,6 +163,10 @@ def verified_email(item: ContactObservation, *, name: str, public: bool) -> str:
         return ""
     label = _clean(item["label"])
     href = item.get("href", "")
+    text = _clean(item.get("visible_text", ""))
+    description = _clean(item.get("description", ""))
+    if any(_RETIRED_ADDRESS.search(value) for value in (label, text, description)):
+        return ""
     if href.casefold().startswith("mailto:") and item["role"] in _ACTION_ROLES:
         raw_address, _, query = href[7:].partition("?")
         if re.search(r"%0[ad]", href, re.I) or {"to", "cc", "bcc"} & {
@@ -167,7 +181,10 @@ def verified_email(item: ContactObservation, *, name: str, public: bool) -> str:
             or _EMAIL_LABEL.fullmatch(label)
             or (named and named[1].casefold() == name.casefold())
         ):
-            text = _clean(item.get("visible_text", ""))
+            if any(
+                "@" in value and not published_email(address, value) for value in (text, description)
+            ):
+                return ""
             visible = _TEXT_ADDRESS.fullmatch(text)
             other = _NAMED_EMAIL.fullmatch(text) if not _EMAIL_LABEL.fullmatch(text) else None
             if visible:

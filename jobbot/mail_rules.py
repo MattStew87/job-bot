@@ -49,7 +49,8 @@ _DENIED = re.compile(
     r"job offer|offer (?:letter|of employment)|(?:schedule|arrange|confirm) (?:an? )?interview)\b|"
     r"\bapplication (?:was |has |is )?(?:not|never|hasn['’]t|wasn['’]t) "
     r"(?:yet |been |successfully |actually ){0,3}(?:received|submitted)\b|"
-    r"\b(?:application (?:is |remains |was )?(?:incomplete|unfinished)|(?:finish|complete) (?:your|the) application)\b|"
+    r"\b(?:application (?:is |remains |was )?(?:incomplete|unfinished|still in draft)|"
+    r"(?:finish|complete|submit) (?:your|the) application|(?:click|press|select) [\"'‘“]?submit)\b|"
     r"\b(?:offer|interview|invitation|application) (?:was |is |has |been ){0,3}"
     r"(?:withdrawn|rescinded|retracted|cancell?ed|expired|revoked)\b|"
     r"\b(?:withdraw|rescind|retract|cancel|revoke)(?:ing|led|ed)? (?:your |the |this |our |job ){0,3}"
@@ -71,7 +72,7 @@ _OUTCOMES = (
             r"(?:have )?decided not to (?:move forward|proceed|continue)|"
             r"we (?:will not|won['’]t|are unable to) (?:be )?(?:mov\w+ forward|proceed\w*|continu\w*)|"
             r"(?:move|moved|moving|proceed|proceeded|proceeding) (?:ahead |forward )?with "
-            r"(?:another|other|different) candidate|(?:were|have been) not selected|"
+            r"(?:another|other|different) (?:candidates?|applicants?)|(?:were|have been) not selected|"
             r"no longer under consideration)\b",
             re.I,
         ),
@@ -87,7 +88,8 @@ _OUTCOMES = (
     (
         "interview",
         re.compile(
-            r"\b(?:interview invitation|invitation to interview|interview (?:confirmed|scheduled)|"
+            r"\b(?:interview (?:invitation|request|confirmed|scheduled)|invitation to interview|"
+            r"are you available for (?:an? )?(?:[^.\n]{0,30} )?interview|"
             r"(?:schedule|confirm|book|arrange|invite you to) (?:[^.\n]{0,45} )?interview|"
             r"invite you (?:to|for) (?:an? )?(?:[^.\n]{0,30} )?interview)\b",
             re.I,
@@ -138,12 +140,12 @@ _ROLE = re.compile(
     re.I,
 )
 _ROLE_ONLY = re.compile(
-    r"\b(?:application for|thank(?:s| you) for applying (?:for|to)|interview for)\s+(?:the |our )?"
+    r"\b(?:application for|thank(?:s| you) for applying (?:for|to)|interview for|for the)\s+(?:the |our )?"
     r"([^\n:;!?]{2,120}?)\s+(?:position|role|opening)(?=\s*[,!.;?]|\s*$)",
     re.I,
 )
 _BARE_ROLE = re.compile(
-    r"\b(?:application for|thank(?:s| you) for applying for|interview for)\s+(?:the |our )?"
+    r"\b(?:application for|candidacy for|thank(?:s| you) for applying for|interview for)\s+(?:the |our )?"
     r"([^\n:;!?]{2,120}?)(?:\s+(?:position|role|opening))?(?=\s*[,!.;?]|\s*$)",
     re.I | re.M,
 )
@@ -187,10 +189,20 @@ def contains_verification(subject: str, body: str) -> bool:
     return bool(_VERIFICATION.search(text) or (_CODE_CONTEXT.search(text) and _CODE.search(text)))
 
 
+def interview_notice(subject: str, body: str) -> bool:
+    """Preserve an interview review signal without storing meeting credentials."""
+    subject, body = _text({"subject": subject, "body": body})
+    return bool(re.search(r"\binterview\b", subject + "\n" + body, re.I))
+
+
 def opts_out(message: dict) -> bool:
     subject, body = _text(message)
     request = re.sub(r"^please\s+", "", subject, flags=re.I).rstrip(".! ")
-    return bool(_OPT_OUT.search(body) or _OPT_OUT.fullmatch(request))
+    return bool(
+        _OPT_OUT.search(body)
+        or _OPT_OUT.fullmatch(body.strip().partition("\n")[0])
+        or _OPT_OUT.fullmatch(request)
+    )
 
 
 def possible_update(message: dict) -> bool:
@@ -256,9 +268,14 @@ class Correlation(NamedTuple):
     receipt_for: str | None = None
 
 
-def _references(message, text):
+def requisitions(text: str) -> set[str]:
     reqs = {match.rstrip(".").casefold() for match in _REQ.findall(text)}
     reqs.update(match.casefold() for match in _PAREN_REQ.findall(text))
+    return reqs
+
+
+def _references(message, text):
+    reqs = requisitions(text)
     if message.get("requisition"):
         reqs.add(message["requisition"].strip().casefold())
 

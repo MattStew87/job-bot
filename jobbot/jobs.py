@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from difflib import SequenceMatcher
 from urllib.parse import urlsplit
 
-from . import graph, saic
+from . import graph, outreach, saic
 from .commands import tool
 from .config import preferences
 from .db import dump, event, key, now, one, require, setting
@@ -298,6 +298,7 @@ def close_posting(db, job_id):
     )
     if a["node_id"]:
         graph.transition(db, a["node_id"], "cancelled", reason="Employer closed this opening.")
+    outreach.revoke_pending(db, job_id=job_id)
     event(db, "posting_closed", job_id)
 
 
@@ -456,5 +457,6 @@ def skip_job(store, job_id: str):
         )
         if a["node_id"]:
             graph.transition(db, a["node_id"], "cancelled", reason="Skipped by owner")
+        outreach.revoke_pending(db, job_id=job_id)
         event(db, "job_skipped", job_id)
         return {"skipped": True}

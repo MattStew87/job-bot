@@ -6,7 +6,8 @@ from . import gmail, inbox, outreach
 from .commands import tool
 from .db import Problem, event, now, one, require, rows, save_setting, setting
 
-_PENDING = """FROM outreach_drafts d WHERE d.state='approved'
+_PENDING = f"""FROM outreach_drafts d WHERE d.state='approved'
+    AND (d.action='followup' OR d.conversation_id NOT IN ({outreach.INACTIVE_OPENINGS}))
     AND NOT EXISTS (SELECT 1 FROM outreach_attempts a WHERE a.conversation_id=d.conversation_id
     AND (a.state='uncertain' OR (a.state='reserved' AND a.expires>?)))"""
 

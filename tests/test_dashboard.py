@@ -357,3 +357,45 @@ def test_review_private_history(imported, dashboard, store):
     p.get_by_text("salary_min", exact=False).first.click()
     expect(p.get_by_role("button", name="Use this preference")).to_be_visible()
     fits(p)
+
+
+@pytest.fixture
+def inbox_question(store):
+    from test_correspondence import conversation_with_followup
+
+    from jobbot import activation, inbox, network
+    from jobbot.db import now
+
+    first, _ = conversation_with_followup(store)
+    reply = {
+        **first,
+        "id": "second",
+        "received_at": now() + 2,
+        "internet_message_id": "<second@example.test>",
+        "subject": "Re: Interview invitation",
+        "body": "Are you available for an interview next week?",
+    }
+    with store.tx() as db:
+        assert inbox.ingest(db, reply)
+    activation.disable_permission(store, "email")
+    network.save_networking(
+        store, network.Networking(target=4, search_limit=1, technical_fields=["Data reliability"])
+    )
+    network.start_daily_networking(store)
+    return reply
+
+
+def test_mixed_reply_review_and_daily_target_at_phone_width(inbox_question, dashboard, store):
+    from jobbot import inbox
+
+    p = dashboard
+    p.set_viewport_size({"width": 390, "height": 844})
+    p.get_by_role("button", name="Inbox matches to review 1").click()
+    p.get_by_role("button", name=inbox_question["subject"], exact=False).click()
+    p.get_by_role("button", name="Dismiss", exact=True).click(timeout=2500)
+    expect(p.get_by_text("No messages in this view")).to_be_visible()
+    assert not inbox.list_mail(store, review=True)
+    assert inbox.list_mail(store)[0]["conversation_id"]
+    goto(p, "Overview")
+    expect(p.get_by_text("0 / 4 ready")).to_be_visible()
+    fits(p)
