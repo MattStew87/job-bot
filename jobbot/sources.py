@@ -3,7 +3,7 @@ from typing import Literal
 from . import readers, saic
 from .commands import Input, tool
 from .config import Text, fingerprint, revoke_applications
-from .db import event, one, require, rows, save_setting, setting
+from .db import Problem, event, one, require, rows, save_setting, setting
 from .postings import BOARD, public_url
 
 
@@ -35,6 +35,11 @@ def register(db, source, origin):
     if kind in {"careers", "rss", "posting"}:
         locator = public_url(locator)
         require(not saic.is_board(locator), "Use the separate employer workflow for this board.")
+        if kind == "careers":
+            try:
+                readers.career_selector(source.selector)
+            except ValueError as exc:
+                raise Problem(str(exc)) from exc
     elif kind == "hn":
         require(
             locator == "whoishiring" or (locator.isascii() and locator.isdigit() and len(locator) <= 20),

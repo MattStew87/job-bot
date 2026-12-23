@@ -3,6 +3,7 @@
 import json
 import re
 from collections import Counter
+from dataclasses import dataclass, field
 
 from . import graph, jobs, readers, scheduler, sources
 from .commands import tool
@@ -120,6 +121,55 @@ def priority(job, roles):
     return max((len(role & words) / max(1, len(role)) for role in roles), default=0)
 
 
+@dataclass
+class Listing:
+    job: dict
+    trusted: bool
+    priority: float = 0
+    aliases: set[str] = field(default_factory=set)
+    grade: dict | None = None
+
+    def evidence_order(self):
+        closed = self.trusted and self.job.get("closed", False)
+        return not self.trusted, not closed, -self.priority
+
+
+def distinct_postings(pool: list[Listing], stats: Counter) -> list[Listing]:
+    # Resolve employer evidence first. An aggregator cannot join two verified listings.
+    pool.sort(key=Listing.evidence_order)
+    groups = {}
+    owner = {}
+    for index, listing in enumerate(pool):
+        job = listing.job
+        keys = set(jobs.aliases(job))
+        matches = {owner[key] for key in keys if key in owner}
+        if matches:
+            stats["duplicates"] += 1
+            if not listing.trusted:
+                continue
+            company = jobs.employer_id(job["company"])
+            if any(
+                jobs.employer_id(groups[i].job["company"]) != company
+                or groups[i].job["title"].casefold() != job["title"].casefold()
+                for i in matches
+            ):
+                continue
+            for i in matches:
+                keys.update(groups[i].aliases)
+            if sum(key.startswith("company-req:") for key in keys) > 1:
+                continue
+            index = min(matches)
+            stats["duplicates"] += len(matches) - 1
+            for i in matches - {index}:
+                del groups[i]
+            listing = groups[index]
+        listing.aliases = keys
+        groups[index] = listing
+        for key in keys:
+            owner[key] = index
+    return sorted(groups.values(), key=lambda item: (-item.priority, not item.trusted))
+
+
 def candidates(db, run, kind, params, stats):
     prefs = preferences(db)
     roles = [set(re.findall(r"[\w+#]+", role.casefold())) for role in prefs["roles"]]
@@ -147,32 +197,31 @@ def candidates(db, run, kind, params, stats):
                     continue
                 job["registration"] = src["id"]
                 job.setdefault("source", src["kind"] + ":" + src["locator"])
-                pool.append((priority(job, roles), job, src["trusted"]))
+                pool.append(Listing(job, src["trusted"], priority(job, roles) if kind == "daily" else 0))
             except (TypeError, ValueError):
                 if kind == "saic":
                     raise
                 stats["invalid"] += 1
-    if kind == "daily":
-        pool.sort(key=lambda row: (-row[0], not row[2]))
-    unique = {}
-    seen = set()
-    for _, job, trusted in pool:
-        aliases = jobs.aliases(job)
-        if seen.intersection(aliases):
-            stats["duplicates"] += 1
-            continue
-        seen.update(aliases)
-        if kind == "daily" and len(unique) >= params["max_grades"]:
+    ranked = []
+    graded = 0
+    for listing in distinct_postings(pool, stats):
+        if kind == "daily" and graded >= params["max_grades"]:
             stats["truncated"] += 1
             continue
         try:
-            grade = jobs.evaluate_job(db, job)
-            unique[job["url"]] = (job, trusted, grade)
+            if kind == "daily" and (existing := jobs.identity_match(db, listing.aliases)):
+                app = jobs.application(db, existing)
+                if app["stopped"] or app["applied_at"]:
+                    ranked.append(listing)
+                    continue
+            listing.grade = jobs.evaluate_job(db, listing.job)
+            graded += 1
+            ranked.append(listing)
         except (TypeError, ValueError):
             if kind == "saic":
                 raise
             stats["invalid"] += 1
-    return sorted(unique.values(), key=lambda item: -item[2]["score"])
+    return sorted(ranked, key=lambda item: -item.grade["score"] if item.grade else 0)
 
 
 def route(db, job_id, kind, params, already, trusted=True):
@@ -196,9 +245,16 @@ def route(db, job_id, kind, params, already, trusted=True):
     return jobs.queue_application(db, job_id)
 
 
-def record_hit(db, run, kind, params, job, trusted, grade, already):
-    job_id, _ = jobs.record_job(db, job, trusted=trusted, assessment=grade)
-    outcome = publish_hit(db, run, kind, params, job_id, job.get("source", "direct"), trusted, already)
+def record_hit(db, run, kind, params, listing, already):
+    job_id, _ = jobs.record_job(
+        db,
+        listing.job,
+        trusted=listing.trusted,
+        assessment=listing.grade,
+        verified_aliases=listing.aliases,
+    )
+    source = listing.job.get("source", "direct")
+    outcome = publish_hit(db, run, kind, params, job_id, source, listing.trusted, already)
     return job_id, outcome
 
 
@@ -227,7 +283,7 @@ def rank(store, lease):
     run = lease["run_id"]
     with store.tx(write=False) as db:
         graph.owned(db, lease["id"], lease["token"])
-        row = one(db, "SELECT kind,params FROM runs WHERE id=?", (run,))
+        row = one(db, "SELECT kind,params,trigger_key FROM runs WHERE id=?", (run,))
         kind, params = row["kind"], json.loads(row["params"])
         before = policy(db)
         stats = Counter({"succeeded": 0, "duplicates": 0, "truncated": 0, "invalid": 0, "received": 0})
@@ -237,6 +293,17 @@ def rank(store, lease):
         ranked = candidates(db, run, kind, params, stats)
     with store.tx() as db:
         graph.owned(db, lease["id"], lease["token"])
+        if kind == "saic" and one(
+            db,
+            "SELECT 1 FROM runs WHERE id=? AND trigger_key>?",
+            (setting(db, "latest_saic"), row["trigger_key"]),
+        ):
+            stats["status"] = "superseded"
+            db.execute("UPDATE runs SET result=? WHERE id=?", (dump(stats), run))
+            db.execute("DELETE FROM search_batches WHERE run_id=?", (run,))
+            graph.advance(db, lease["id"], lease["token"], checkpoint=dict(stats))
+            event(db, "search_superseded", run)
+            return
         require(policy(db) == before, "Search policy changed while ranking.")
         # Publish early supplements after the ranked batch, just as for late arrivals.
         supplements = rows(
@@ -247,10 +314,10 @@ def rank(store, lease):
         )
         db.execute("DELETE FROM search_hits WHERE run_id=? AND route NOT IN ('ready','held')", (run,))
         _, qualified, _ = count_hits(db, run)
-        for job, trusted, grade in ranked:
+        for listing in ranked:
             db.execute("SAVEPOINT hit")
             try:
-                _, outcome = record_hit(db, run, kind, params, job, trusted, grade, qualified)
+                _, outcome = record_hit(db, run, kind, params, listing, qualified)
                 if outcome is None:
                     stats["duplicates"] += 1
                 if outcome in QUALIFIED:
@@ -332,7 +399,7 @@ def add_supplement(store, node_id: str, token: str, postings: list[dict]):
         added = []
         for data in postings:
             job = jobs.normalize_job({**data, "source": node["subject"]})
-            job_id, outcome = record_hit(db, run, "daily", params, job, False, None, qualified)
+            job_id, outcome = record_hit(db, run, "daily", params, Listing(job, False), qualified)
             if outcome:
                 added.append(job_id)
                 if outcome in QUALIFIED:

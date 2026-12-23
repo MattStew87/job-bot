@@ -122,3 +122,54 @@ def test_resource_budget_no_longer_dispatches(store):
         graph.advance(db, n, graph.claim(db, "a")["token"])
         assert graph.claim(db, "a") is None
     assert graph.workflow_status(store)[0]["failed"] == 1
+
+
+def test_pausing_daily_work_freezes_running_supplements_and_preserves_individual_pause(store):
+    with store.tx() as db:
+        daily = fixture(db)
+        graph.add(db, daily, "rank_search", "local")
+        run, _ = graph.start(db, "supplement", "day", {"search": daily})
+        first = graph.add(db, run, "supplement", "first", route="dot")
+        second = graph.add(db, run, "supplement", "second", route="dot")
+    token = graph.claim_task(store, first, "assistant")["token"]
+    graph.control_run(store, daily, "pause")
+    with pytest.raises(Problem):
+        graph.heartbeat(store, first, token)
+    with pytest.raises(Problem):
+        graph.report_task(store, first, token, "complete", "Finished")
+    graph.control_run(store, run, "pause")
+    graph.control_run(store, daily, "resume")
+    assert not graph.get_work(store)
+    graph.control_run(store, run, "resume")
+    assert [node["id"] for node in graph.get_work(store)] == [second]
+    graph.control_run(store, daily, "cancel")
+    assert all(item["control"] == "cancelled" for item in graph.workflow_status(store))
+    with pytest.raises(Problem):
+        graph.report_task(store, first, token, "complete", "Late")
+
+
+def test_dot_budget_can_run_out_without_an_active_local_worker(store):
+    with store.tx() as db:
+        run, _ = graph.start(db, "supplement", "limit", {}, budget=1)
+        first = graph.add(db, run, "investigate", "first", route="dot")
+        graph.add(db, run, "investigate", "second", route="dot")
+    token = graph.claim_task(store, first, "assistant")["token"]
+    graph.report_task(store, first, token, "complete", "Verified")
+    assert not graph.get_work(store)
+    status = graph.workflow_status(store)[0]
+    assert status["control"] == "complete" and status["failed"] == 1
+
+
+def test_overview_agrees_with_disabled_and_paused_dot_queue(store):
+    from factory import configured, queued
+
+    from jobbot import dashboard, system
+
+    configured(store, active=False)
+    queued(store)
+    with store.tx() as db:
+        run = fixture(db)
+        graph.add(db, run, "investigate", "example", route="dot")
+    assert len(graph.get_work(store)) == dashboard.get_daily_summary(store)["work"]["waiting_dot"] == 1
+    system.set_pause(store, True)
+    assert not graph.get_work(store) and not dashboard.get_daily_summary(store)["work"]["waiting_dot"]

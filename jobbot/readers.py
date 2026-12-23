@@ -494,10 +494,15 @@ _CAREER_NAV = re.compile(
 )
 
 
-def _career_links(page: Page, base: str, selector: str = "") -> list[str]:
+def career_selector(selector: str) -> re.Match[str] | None:
     selection = _SELECTOR.fullmatch(selector) if selector else None
     if selector and not selection:
         raise ValueError("Career selectors support a single anchor class, ID or attribute")
+    return selection
+
+
+def _career_links(page: Page, base: str, selector: str = "") -> list[str]:
+    selection = career_selector(selector)
     links = []
     for attrs, label in page.links():
         url = linked_url(base, attrs.get("href"))

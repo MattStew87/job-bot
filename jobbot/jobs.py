@@ -80,8 +80,7 @@ def aliases(job):
     return sorted(set(found))
 
 
-def same_opening(db, job):
-    keys = aliases(job)
+def identity_match(db, keys):
     require(keys, "Posting lacks a stable identity.")
     matches = {
         row[0]
@@ -89,8 +88,12 @@ def same_opening(db, job):
         for row in db.execute("SELECT job_id FROM identities WHERE alias=?", (alias,))
     }
     require(len(matches) < 2, "Posting aliases refer to different jobs. Review the route.")
-    if matches:
-        return next(iter(matches)), False
+    return next(iter(matches), None)
+
+
+def same_opening(db, job, keys=None):
+    if match := identity_match(db, keys if keys is not None else aliases(job)):
+        return match, False
     description = " ".join(job.get("description", "").lower().split())
     if len(description) < 80:
         return None, False
@@ -152,14 +155,17 @@ def sync_route(db, app, job, prefs):
     event(db, "application_route_changed", app["job_id"], strategy=strategy_name)
 
 
-def record_job(db, data, *, trusted=False, external_id=None, assessment=None):
+def record_job(db, data, *, trusted=False, external_id=None, assessment=None, verified_aliases=()):
     job = normalize_job(data)
     job.pop("owner_reviewed", None)
     if not trusted:
         job.pop("registration", None)
     company = employer_id(job["company"])
     require(company, "Invalid employer.")
-    job_id, repost = same_opening(db, job)
+    keys = set(aliases(job))
+    if trusted:
+        keys.update(verified_aliases)
+    job_id, repost = same_opening(db, job, keys)
     first = not job_id
     if first:
         job_id = external_id or key()
@@ -251,7 +257,7 @@ def record_job(db, data, *, trusted=False, external_id=None, assessment=None):
                 sync_route(db, app, job, preferences(db))
         elif app["stage"] == "review" and not trusted:
             refresh_grade(db, job_id)
-    for alias in aliases(job):
+    for alias in sorted(keys):
         if not first and not trusted and alias not in aliases(previous):
             continue
         db.execute("INSERT OR IGNORE INTO identities VALUES(?,?)", (alias, job_id))

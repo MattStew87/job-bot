@@ -142,11 +142,26 @@ def expire(db):
             )
         else:
             _failure(db, node, "Worker lease expired")
+    for node in rows(
+        db,
+        """SELECT n.id FROM runs r JOIN nodes n ON n.run_id=r.id
+           WHERE r.used>=r.budget AND r.control='active'
+           AND n.state IN ('ready','retry','waiting_dot','waiting_model')""",
+    ):
+        transition(db, node["id"], "failed", reason="Run budget reached")
 
 
-_AVAILABLE = """
+_IN_SCOPE = """
+    (r.kind<>'supplement' OR json_extract(r.params,'$.search') IS NULL OR EXISTS (
+        SELECT 1 FROM runs daily WHERE daily.id=json_extract(r.params,'$.search')
+          AND daily.kind='daily' AND daily.control IN ('active','complete')))
+    AND (n.step<>'research' OR NOT EXISTS (
+        SELECT 1 FROM networking_searches s WHERE s.id=n.subject AND s.deadline<=?))
+    """
+_AVAILABLE = f"""
     FROM nodes n JOIN runs r ON r.id=n.run_id
-    WHERE r.control='active' AND r.version=1 AND n.route=? AND n.state IN (?, 'retry')
+    WHERE r.control='active' AND r.version=1 AND r.used<r.budget AND {_IN_SCOPE}
+      AND n.route=? AND n.state IN (?, 'retry')
       AND n.due<=? AND NOT EXISTS (
           SELECT 1 FROM edges e JOIN nodes parent ON parent.id=e.needs
           WHERE e.node_id=n.id AND parent.state NOT IN ('done','failed','cancelled'))
@@ -160,17 +175,14 @@ def claim(db, owner, *, route="local", node_id=None, ttl=120, steps=None):
     expire(db)
     node = one(
         db,
-        "SELECT n.*,r.used,r.budget "
+        "SELECT n.* "
         + _AVAILABLE
         + """
             AND (? IS NULL OR n.id=?)
             AND (? IS NULL OR n.step IN (SELECT value FROM json_each(?))) ORDER BY n.due,n.rowid LIMIT 1""",
-        (route, READY[route], now(), node_id, node_id, None if steps is None else 1, dump(steps)),
+        (now(), route, READY[route], now(), node_id, node_id, None if steps is None else 1, dump(steps)),
     )
     if not node:
-        return None
-    if node["used"] >= node["budget"]:
-        transition(db, node["id"], "failed", reason="Run budget reached")
         return None
     token = key()
     db.execute(
@@ -196,9 +208,10 @@ def owned(db, node_id, token, *, check_active=True):
         active(db)
     node = one(
         db,
-        """SELECT n.*,r.control FROM nodes n JOIN runs r ON r.id=n.run_id
-                    WHERE n.id=? AND n.state='running' AND n.token=? AND n.expires>?""",
-        (node_id, token, now()),
+        f"""SELECT n.*,r.control FROM nodes n JOIN runs r ON r.id=n.run_id
+                    WHERE n.id=? AND n.state='running' AND n.token=? AND n.expires>?
+                    AND (? OR ({_IN_SCOPE}))""",
+        (node_id, token, now(), not check_active, now()),
     )
     require(
         node and (not check_active or node["control"] == "active"),
@@ -222,17 +235,32 @@ def resume(db, node_id, expected):
     transition(db, node_id, READY[node["route"]])
 
 
+def _cancel_steps(db, run_id):
+    db.execute("UPDATE runs SET control='cancelled',finished=? WHERE id=?", (now(), run_id))
+    for node in rows(
+        db,
+        "SELECT id FROM nodes WHERE run_id=? AND state NOT IN ('done','failed','cancelled')",
+        (run_id,),
+    ):
+        transition(db, node["id"], "cancelled", reason="Cancelled by owner")
+    event(db, "run_cancelled", run_id)
+
+
 @tool(owner=True)
 def control_run(store, run_id: str, action: Literal["pause", "resume", "cancel"]):
     with store.tx() as db:
         run = one(db, "SELECT * FROM runs WHERE id=?", (run_id,))
         require(run and run["control"] in {"active", "paused"}, "Run has already ended.")
         state = {"pause": "paused", "resume": "active", "cancel": "cancelled"}[action]
-        db.execute(
-            "UPDATE runs SET control=?,finished=? WHERE id=?",
-            (state, now() if action == "cancel" else None, run_id),
-        )
         if action == "cancel":
+            if run["kind"] == "daily":
+                for child in rows(
+                    db,
+                    """SELECT id FROM runs WHERE kind='supplement'
+                    AND control IN ('active','paused') AND json_extract(params,'$.search')=?""",
+                    (run_id,),
+                ):
+                    _cancel_steps(db, child["id"])
             db.execute(
                 """UPDATE applications SET stopped=1,stage=CASE WHEN job_id IN
                     (SELECT job_id FROM attempts WHERE state IN ('reserved','uncertain'))
@@ -242,58 +270,67 @@ def control_run(store, run_id: str, action: Literal["pause", "resume", "cancel"]
                 (now(), run_id),
             )
             db.execute("DELETE FROM search_batches WHERE run_id=?", (run_id,))
-            for node in rows(
-                db,
-                "SELECT id FROM nodes WHERE run_id=? AND state NOT IN ('done','failed','cancelled')",
-                (run_id,),
-            ):
-                transition(db, node["id"], "cancelled", reason="Cancelled by owner")
-        elif action == "resume":
-            settle(db, run_id)
-        event(db, "run_" + state, run_id)
+            _cancel_steps(db, run_id)
+        else:
+            db.execute("UPDATE runs SET control=? WHERE id=?", (state, run_id))
+            if action == "resume":
+                settle(db, run_id)
+            event(db, "run_" + state, run_id)
         return {"id": run_id, "control": state}
+
+
+def dot_batch(db):
+    from .applications import gate
+
+    try:
+        active(db)
+    except Problem:
+        return []
+    work = []
+    for node in db.execute(
+        "SELECT n.id,n.step,n.subject,n.reason"
+        + _AVAILABLE
+        + " AND (n.step<>'apply' OR ?) ORDER BY n.due,n.rowid",
+        (now(), "dot", "waiting_dot", now(), authorized(db)),
+    ):
+        if node["step"] == "apply":
+            try:
+                gate(db, node["subject"])
+            except Problem:
+                continue
+        work.append(dict(node))
+        if len(work) == 50:
+            break
+    return work
 
 
 @tool()
 def get_work(store):
-    from .applications import gate
+    from .network import retire_searches
 
     with store.tx() as db:
         if setting(db, "paused") or setting(db, "restored"):
             return []
+        retire_searches(db)
         expire(db)
     with store.tx(write=False) as db:
-        if setting(db, "paused") or setting(db, "restored"):
-            return []
-        work = []
-        for node in db.execute(
-            "SELECT n.id,n.step,n.subject,n.reason"
-            + _AVAILABLE
-            + " AND r.used<r.budget AND (n.step<>'apply' OR ?) ORDER BY n.due,n.rowid",
-            ("dot", "waiting_dot", now(), authorized(db)),
-        ):
-            if node["step"] == "apply":
-                try:
-                    gate(db, node["subject"])
-                except Problem:
-                    continue
-            work.append(dict(node))
-            if len(work) == 50:
-                break
-        return work
+        return dot_batch(db)
 
 
 @tool()
 def claim_task(store, node_id: str, owner: str):
+    from .network import retire_searches
+
     with store.tx() as db:
         row = one(db, "SELECT resource FROM nodes WHERE id=?", (node_id,))
         require(
             row and not (row["resource"] or "").startswith("browser:"),
             "Use claim_application for browser work.",
         )
+        retire_searches(db)
         lease = claim(db, owner, route="dot", node_id=node_id, ttl=600)
-        require(lease, "No longer available.")
-        return lease
+    require(lease, "No longer available.")
+    return lease
 
 
 @tool()

@@ -82,7 +82,6 @@ def _daily(db):
         (SELECT count(*) FROM nodes n JOIN runs r ON r.id=n.run_id WHERE n.step='apply' AND n.state='running' AND r.control='active') applying,
         (SELECT count(*) FROM nodes n JOIN runs r ON r.id=n.run_id WHERE n.step='research' AND n.state='running' AND r.control='active') researching,
         (SELECT count(*) FROM nodes n JOIN runs r ON r.id=n.run_id WHERE n.step='apply' AND n.state IN ('ready','waiting_dot') AND r.control='active') queued,
-        (SELECT count(*) FROM nodes n JOIN runs r ON r.id=n.run_id WHERE n.state='waiting_dot' AND r.control='active') waiting_dot,
         (SELECT count(*) FROM nodes n JOIN runs r ON r.id=n.run_id WHERE n.state='blocked' AND r.control='active') blocked""",
     )
     session = one(db, "SELECT id FROM runs WHERE kind='daily' AND trigger_key=?", (day["date"],))
@@ -93,7 +92,7 @@ def _daily(db):
     return {
         "today": counts(db, day),
         "waiting": dict(waiting),
-        "work": dict(work),
+        "work": {**work, "waiting_dot": len(graph.dot_batch(db))},
         "search": result,
         "mail": {
             "scheduled": scheduler.schedule(db).inbox,
