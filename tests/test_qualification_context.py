@@ -114,12 +114,61 @@ def test_specialized_context_needs_direct_evidence():
     )
     prod = "Candidates must have used Redis in production."
     assert decide(prod, {"skills": ["Redis"]}) == "clarify"
-    assert decide(prod, {"professional_tool_years": {"Redis": 1}}) == "eligible"
+    assert decide(prod, {"professional_tool_years": {"Redis": 1}}) == "clarify"
+    assert decide(prod, {"production_tool_years": {"Redis": 1}}) == "eligible"
     assert decide(prod, {"employment": [{"work": "Used Redis in a lab."}]}) == "clarify"
     assert decide(prod, {"employment": [{"work": "Operated Redis in production."}]}) == "eligible"
     text = "Candidates must have worked under ISO 27001."
     assert decide(text, profile) == "clarify"
     assert decide(text, {"employment": [{"work": "Implemented ISO 27001 controls."}]}) == "eligible"
+
+
+def test_paid_work_and_production_evidence_remain_separate():
+    paid = {"professional_tool_years": {"Postgres": 3, "Redis": 1}}
+    assert decide("Must have used PostgreSQL professionally.", paid) == "eligible"
+    assert decide("Production experience with PostgreSQL is required.", paid) == "clarify"
+    assert decide("We require two years using PostgreSQL in production.", paid) == "clarify"
+    assert decide("We require two years using Redis in paid production work.", paid) == "unsuitable"
+    live = paid | {"production_tool_years": {"PostgreSQL": 1.5, "Redis": 0}}
+    assert decide("We require two years using Postgres in production.", live) == "unsuitable"
+    assert decide("We require 18 months of production experience with Postgres.", live) == "eligible"
+    assert decide("We require production experience with Postgres or Redis.", live) == "eligible"
+    assert decide("We require production experience with Postgres and Redis.", live) == "unsuitable"
+    assert decide("We require production experience with Postgres and Docker.", live) == "clarify"
+    assert (
+        decide("We require two years of production experience.", {"years_professional": 8}) == "clarify"
+    )
+    assert decide("Build services. Production experience with Redis is preferred.", paid) == "eligible"
+    role = {"employment": [{"duration": "4 years", "work": "Used Redis in production."}]}
+    assert decide("We require two years using Redis in production.", role) == "clarify"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "We require production experience with C++.",
+        "Must have professional experience with Python in production.",
+        "Prior Python experience in production is required.",
+        "We require production experience with Apache Kafka or C#.",
+        "We require production experience with Python and Apache Kafka.",
+    ],
+)
+def test_production_requirements_respect_context_and_language_names(text):
+    paid = {"Python": 2, "Apache Kafka": 1, "C++": 1}
+    assert decide(text, {"professional_tool_years": paid}) == "clarify"
+    assert decide(text, {"production_tool_years": paid}) == "eligible"
+
+
+@pytest.mark.parametrize(
+    "work",
+    [
+        "Used Redis in a lab and Python in production.",
+        "Used Redis in non-production environments.",
+        "Operated PostgreSQL in production. Tested Redis in staging.",
+    ],
+)
+def test_production_evidence_must_describe_the_same_tool(work):
+    assert decide("Must have used Redis in production.", {"employment": [{"work": work}]}) == "clarify"
 
 
 def test_explicit_national_option_and_residence_limits():

@@ -79,18 +79,54 @@ def test_exact_tool_years_resolve_a_profile_question_without_guessing_production
     configured(store)
     total = Field(prompt="How many years of experience do you have with Python?")
     paid = Field(prompt="How many years of professional experience do you have with Python?")
-    job = blocked(store, 347, total, paid)
+    deployed = Field(prompt="How many years of production experience do you have with Python?")
+    job = blocked(store, 347, total, paid, deployed)
     run = graph.workflow_status(store)[0]["id"]
     graph.control_run(store, run, "pause")
     save(store, tool_years={"Python": 4})
+    assert {q["field"]["prompt"] for q in knowledge.needs_answer(store)} == {
+        paid.prompt,
+        deployed.prompt,
+    }
+    history = {"tool_years": {"Python": 4}, "professional_tool_years": {"Python": 2}}
+    save(store, **history)
     [q] = knowledge.needs_answer(store)
-    assert q["field"]["prompt"] == paid.prompt
-    save(store, tool_years={"Python": 4}, professional_tool_years={"Python": 2})
+    assert q["field"]["prompt"] == deployed.prompt
+    assert applications.inspect_application(store, job)["stage"] == "needs_answer"
+    save(store, **history, production_tool_years={"Python": 0.5})
     assert not knowledge.needs_answer(store)
     enable(store)
     assert not graph.get_work(store)
     graph.control_run(store, run, "resume")
     assert graph.get_work(store)[0]["subject"] == job
+    token = applications.claim_application(store, job, "test")["token"]
+    values = applications.get_candidate_context(store, job, token, [total, paid, deployed])
+    assert [v["answer"] for v in values] == ["4", "2", "0.5"]
+    applications.record_application_progress(store, job, token, "release")
+    save(store, **history)
+    assert knowledge.needs_answer(store)[0]["field"]["prompt"] == deployed.prompt
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"professional_tool_years": {"Python": 2}, "production_tool_years": {"Python": 3}},
+        {"professional_tool_years": {"Python": 4}},
+        {"production_tool_years": {"Python": 4}},
+        {"tool_years": {"PostgreSQL": 2}, "professional_tool_years": {"Postgres": 3}},
+        {"tool_years": {"PostgreSQL": 2}, "production_tool_years": {"Postgres": 3}},
+        {"professional_tool_years": {"Postgres": 1, "PostgreSQL": 2}},
+        {"missing_skills": ["Redis"], "production_tool_years": {"Redis": 1}},
+    ],
+)
+def test_conflicting_tool_facts_cannot_replace_a_reviewed_profile(store, fields):
+    configured(store)
+    before = config.candidate_settings(store)
+    with pytest.raises(Problem):
+        save(store, **fields)
+    assert config.candidate_settings(store) == before
+    with store.tx(write=False) as db:
+        assert config.authorized(db)
 
 
 def test_job_scoped_human_answers_survive_profile_changes(store):
@@ -173,3 +209,42 @@ def test_upgrade_from_v10_preserves_an_open_question_and_paused_run(tmp_path, mo
         assert not knowledge.needs_answer(upgraded)
         assert not graph.get_work(upgraded)
         assert graph.workflow_status(upgraded)[0]["control"] == "paused"
+
+
+def test_upgrade_reopens_an_unsupported_production_answer_without_losing_paid_years(
+    tmp_path, monkeypatch
+):
+    from shutil import copyfile
+
+    from jobbot import db as database
+
+    earlier = tmp_path / "old"
+    earlier.mkdir()
+    for script in sorted(database.MIGRATIONS.glob("*.sql"))[:12]:
+        copyfile(script, earlier / script.name)
+    with monkeypatch.context() as patch:
+        patch.setattr(database, "MIGRATIONS", earlier)
+        old = Store(tmp_path / "install")
+        configured(old)
+        production = Field(prompt="Years of production experience with Python")
+        paid = Field(prompt="Years of professional experience with Python")
+        job = blocked(old, 348, production, paid)
+        patch.setattr(knowledge, "profile_answer", lambda *_: "2")
+        with old.tx() as db:
+            profile = database.setting(db, "profile")
+            profile.pop("production_tool_years", None)
+            profile["professional_tool_years"] = {"Python": 2}
+            database.save_setting(db, "profile", profile)
+            knowledge.recheck_profile(db)
+        enable(old)
+        assert not knowledge.needs_answer(old)
+        assert graph.get_work(old)[0]["subject"] == job
+        snapshot = old.backup()
+    for upgraded in (Store(old.root), Store.restore(snapshot, tmp_path / "restored")):
+        [q] = knowledge.needs_answer(upgraded)
+        assert q["field"]["prompt"] == production.prompt
+        assert applications.inspect_application(upgraded, job)["stage"] == "needs_answer"
+        with upgraded.tx(write=False) as db:
+            assert not config.authorized(db)
+            assert database.setting(db, "profile")["professional_tool_years"] == {"Python": 2}
+        assert not graph.get_work(upgraded)

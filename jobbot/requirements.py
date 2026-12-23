@@ -449,6 +449,26 @@ def tool_groups(text: str, tools: tuple[str, ...]) -> list[tuple[str, ...]]:
     return groups
 
 
+def scoped_tool_use(text: str, known: set[str]) -> list[tuple[str, tuple[str, ...]]]:
+    """Read explicit prior use separately from a description of the employer's stack."""
+    result = []
+    for match in re.finditer(
+        r"\b(?:(?:production|professional) (?:experience|background) (?:with|in|using) "
+        r"(?P<list>[^;]+?)(?=\s+(?:is|are|required|mandatory|and (?:have|must|be))\b|[.]?$)"
+        r"|(?:production|professional) (?P<one>[\w+.#-]+) experience"
+        r"|(?:worked with|used|deployed|operated|administered|experience (?:with|using)) "
+        r"(?P<tool>[\w+.#-]+(?: [\w+.#-]+){0,2}?) (?:in production|professionally)"
+        r"|(?P<prior>[\w+.#-]+) experience in production)(?=$|[\s.,;!?])",
+        text,
+        re.I,
+    ):
+        scope = "production" if contains(match[0], "production") else "professional"
+        part = match["list"] or match["one"] or match["tool"] or match["prior"]
+        tools = mentioned_tools(part, known) or (tool_key(part),)
+        result.extend((scope, group) for group in tool_groups(part, tools))
+    return result
+
+
 @dataclass(frozen=True)
 class Experience:
     years: float
@@ -529,13 +549,13 @@ def experience_requirements(clause: Clause, known_skills: set[str]) -> list[Expe
             r"\b(?:personal|side|academic|hobby|school|portfolio|coursework|projects? (?:count|accepted)|"
             r"open[- ]source|outside (?:paid )?employment)\b"
         )
-        professional = (
-            r"\b(?:professional(?:ly)?|production|industry|enterprise|commercial|employment|paid)\b"
-        )
+        professional = r"\b(?:professional(?:ly)?|industry|enterprise|commercial|employment|paid)\b"
         if re.search(personal, phrase, re.I) and not re.search(
             r"\b(?:excluding|does not include|does not count|only)\b", phrase, re.I
         ):
             scope = "coding"
+        elif contains(phrase, "production"):
+            scope = "production"
         elif re.search(professional, phrase, re.I):
             scope = "professional"
         elif re.search(r"\b(?:coding|programming|writing code)\b", phrase, re.I):

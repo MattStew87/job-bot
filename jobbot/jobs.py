@@ -114,7 +114,7 @@ def evaluate_job(db, job, job_id=None):
 def grade_inputs(db, job_id, job):
     scope = evidence_scope(db, job_id, job)
     facts = evidence(db, job_id, scope)
-    return fingerprint(["grade-v1", scope, facts]), frozenset(facts)
+    return fingerprint(["grade-v2", scope, facts]), frozenset(facts)
 
 
 def preview_grade(db, job, job_id):

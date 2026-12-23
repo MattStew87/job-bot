@@ -24,6 +24,7 @@ from .requirements import (
     mentioned_tools,
     missing_qualification,
     normalized,
+    scoped_tool_use,
     tenure_mentions,
     tool_groups,
     tool_key,
@@ -967,6 +968,7 @@ def _experience_fit(
     coding = _number(profile.get("years_coding"), "years_coding")
     tools = _tenure_map(profile, "tool_years")
     professional_tools = _tenure_map(profile, "professional_tool_years")
+    production_tools = _tenure_map(profile, "production_tool_years")
     gaps = {tool_key(skill) for skill in _strings(profile, "missing_skills")}
     experience_limit = _number(preferences.get("max_required_years"), "max_required_years")
     requirements = [
@@ -994,15 +996,22 @@ def _experience_fit(
             requirements.append(Experience(years, "general", (tool,)))
     general = professional if professional is not None else coding
 
-    def meets_tool_minimum(tool: str, years: float, *, professional_only: bool) -> bool | None:
+    def meets_tool_minimum(tool: str, years: float, scope: str) -> bool | None:
         total = tools.get(tool)
         paid = professional_tools.get(tool)
+        live = production_tools.get(tool)
         if tool in gaps or (total is not None and total < years):
             return False
-        if total is None and paid is None:
+        if scope == "production":
+            if paid is not None and paid < years:
+                return False
+            return None if live is None else live >= years
+        if total is None and paid is None and live is None:
             return True if any(entry.establishes(tool, years) for entry in history) else None
-        evidence = paid if professional_only or total is None else total
-        return None if evidence is None else evidence >= years
+        evidence = paid if scope == "professional" or total is None else total
+        if evidence is None:
+            return True if live is not None and live >= years else None
+        return evidence >= years
 
     def assess(requirement: Experience) -> tuple[str, bool | None]:
         years = requirement.years
@@ -1011,16 +1020,17 @@ def _experience_fit(
         if requirement.tools:
             options = " or " if requirement.any_tool else " and "
             names = options.join(requirement.tools)
-            label = (
-                f"{duration} of {'professional ' if scope == 'professional' else ''}{names} experience"
-            )
-            statuses = [
-                meets_tool_minimum(tool, years, professional_only=scope == "professional")
-                for tool in requirement.tools
-            ]
+            context = scope + " " if scope in {"professional", "production"} else ""
+            label = f"{duration} of {context}{names} experience"
+            statuses = [meets_tool_minimum(tool, years, scope) for tool in requirement.tools]
         else:
             label = f"{duration} of {'' if scope == 'general' else scope + ' '}experience"
-            value = {"general": general, "professional": professional, "coding": coding}[scope]
+            value = {
+                "general": general,
+                "professional": professional,
+                "coding": coding,
+                "production": None,
+            }[scope]
             statuses = [None if value is None else value >= years]
         if requirement.any_tool:
             supported = True if True in statuses else None if None in statuses else False
@@ -1058,6 +1068,11 @@ def _experience_fit(
         elif all(status is False for _, status in outcomes):
             grade.unsuitable.append(
                 f"The posting requires {label}, outside the saved experience or search limits."
+            )
+        elif all(item.scope == "production" and not item.tools for item in group):
+            grade.ask_owner(
+                f"The profile does not establish the required {label}.",
+                f"Can the candidate confirm {label}?",
             )
         else:
             grade.ask(
@@ -1110,6 +1125,7 @@ def _check_subjects(
     clause: Clause,
     tools: tuple[str, ...],
     previous_tools: set[str],
+    scoped: set[str],
     skills: set[str],
     history: list[Employment],
     required: list[tuple[str, ...]],
@@ -1130,6 +1146,8 @@ def _check_subjects(
         if mentioned_tools(subject, set(tools)):
             continue
         name = tool_key(subject)
+        if name in scoped or (name == "production" and scoped):
+            continue
         if name in {"relational database", "relational databases", "rdbms"} and skills.intersection(
             {"postgresql", "mysql", "sqlite", "mariadb", "sql server"}
         ):
@@ -1139,6 +1157,40 @@ def _check_subjects(
                 continue
         if not any(entry.documents(subject) for entry in history):
             required.append((name,))
+
+
+def _check_scoped_tools(
+    grade: Grade,
+    text: str,
+    skills: set[str],
+    gaps: set[str],
+    paid: dict[str, float | None],
+    live: dict[str, float | None],
+    history: list[Employment],
+) -> set[str]:
+    checked = set()
+    for scope, group in scoped_tool_use(text, skills | gaps):
+        checked.update(group)
+        label = f"{scope} use of {' or '.join(group)}"
+        years = live if scope == "production" else paid
+        possible = [
+            name for name in group if name not in gaps and years.get(name) != 0 and paid.get(name) != 0
+        ]
+        if not possible:
+            grade.unsuitable.append(f"The profile rules out the required {label}.")
+        elif any(
+            years.get(name)
+            or live.get(name)
+            or any(entry.documents(name, production=scope == "production") for entry in history)
+            for name in possible
+        ):
+            grade.supported.append(f"The profile confirms {label}.")
+        else:
+            grade.ask_owner(
+                f"The profile does not establish {label}.",
+                f"Can the candidate confirm {label}? {text}",
+            )
+    return checked
 
 
 def _skill_fit(
@@ -1156,6 +1208,7 @@ def _skill_fit(
     gaps = {tool_key(skill) for skill in _strings(profile, "missing_skills")}
     gaps.update(tool for tool, years in _tenure_map(profile, "tool_years").items() if years == 0)
     paid = _tenure_map(profile, "professional_tool_years")
+    live = _tenure_map(profile, "production_tool_years")
     previous_tools = set()
     for clause in posting:
         prior = previous_tools
@@ -1167,23 +1220,9 @@ def _skill_fit(
             if missing_qualification(clause):
                 continue
             _personal_terms(grade, clause.text, history)
-            production = re.search(
-                r"\b(?:worked with|used|deployed|operated) ([\w+.#-]+) (?:in production|professionally)\b",
-                clause.text,
-                re.I,
-            )
-            if production and not has_experience_minimum:
-                name = tool_key(production[1])
-                if name not in gaps and not paid.get(name):
-                    if any(entry.documents(production[1], production=True) for entry in history):
-                        skills.add(name)
-                    else:
-                        grade.ask(
-                            "clarify",
-                            f"Production use of {name} is unconfirmed.",
-                            f"Has the candidate used {name} in production?",
-                        )
-                        tools = tuple(tool for tool in tools if tool != name)
+            scoped = set()
+            if not has_experience_minimum:
+                scoped = _check_scoped_tools(grade, clause.text, skills, gaps, paid, live, history)
             for standard in STANDARD.findall(clause.text):
                 if any(entry.documents(standard) for entry in history):
                     skills.add(tool_key(standard))
@@ -1207,7 +1246,8 @@ def _skill_fit(
             else:
                 tools = tuple(dict.fromkeys((*tools, *listed_skills(clause))))
                 if not has_experience_minimum:
-                    _check_subjects(grade, clause, tools, prior, skills, history, required)
+                    _check_subjects(grade, clause, tools, prior, scoped, skills, history, required)
+                    tools = tuple(name for name in tools if name not in scoped)
         if not tools or has_experience_minimum:
             continue
         if clause.priority == "required":
@@ -1297,7 +1337,7 @@ def grade(
             "Can the employer’s full posting be retrieved?",
         )
     skills = {tool_key(skill) for skill in _strings(profile, "skills")}
-    for key in ("tool_years", "professional_tool_years"):
+    for key in ("tool_years", "professional_tool_years", "production_tool_years"):
         skills.update(tool for tool, years in _tenure_map(profile, key).items() if years)
     history = employment_history(profile)
     _role_fit(result, title, posting, preferences)

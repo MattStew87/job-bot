@@ -217,11 +217,12 @@ def test_approved_document_only_during_live_claim_and_separate_tenure(store):
         "Years of professional experience",
         "How many years of experience do you have with Python?",
         "Years of professional experience in Python",
+        "Years of production experience in Python",
         "Years of production experience in SQL",
         "Are you legally authorized to work in the United States?",
     ]
     answers = apps.get_candidate_context(store, job, token, [Field(prompt=p) for p in prompts])
-    assert [r.get("answer") for r in answers] == ["8", "4", "5", "1", None, None]
+    assert [r.get("answer") for r in answers] == ["8", "4", "5", "1", None, None, None]
     apps.record_application_progress(store, job, token, "questions")
     apps.clean_uploads(store)
     assert not uploaded.exists()

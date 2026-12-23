@@ -90,7 +90,12 @@ class Employment:
 
     def documents(self, subject: str, *, production: bool = False) -> bool:
         for sentence in re.split(r"[.;\n]+", self.work):
-            if production and not contains(sentence, "production"):
+            if production and not re.search(
+                rf"(?<![\w+#]){re.escape(subject)} (?:\w+ )?in production\b|"
+                rf"(?<![\w-])production {re.escape(subject)}(?![\w+#])",
+                sentence,
+                re.I,
+            ):
                 continue
             if re.search(r"\b(?:no|not|never|without|planned|observed)\b", sentence, re.I):
                 continue

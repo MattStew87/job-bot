@@ -91,10 +91,10 @@ def profile_answer(profile, field, scope):
             return None
         return str(value) if isinstance(value, str) else f"{value:g}"
     if match := re.fullmatch(
-        r"(?:how many )?years of (professional |production )?experience (?:do you have )?(?:in|with|using) (.+)",
+        r"(?:how many )?years of (?:(professional|production) )?experience (?:do you have )?(?:in|with|using) (.+)",
         prompt,
     ):
-        name = "professional_tool_years" if match[1] else "tool_years"
+        name = f"{match[1]}_tool_years" if match[1] else "tool_years"
         years = {n for tool, n in profile.get(name, {}).items() if tool_key(tool) == tool_key(match[2])}
         if len(years) == 1:
             return f"{next(iter(years)):g}"

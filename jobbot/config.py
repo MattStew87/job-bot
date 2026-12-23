@@ -10,6 +10,7 @@ from pypdf.errors import PdfReadError
 
 from .commands import Input, tool
 from .db import Problem, dump, event, key, now, one, require, rows, save_setting, setting
+from .requirements import tool_key
 
 Text = Annotated[str, Field(min_length=1, max_length=5000, pattern=r"\S")]
 Years = Annotated[float, Field(ge=0, le=120)]
@@ -29,6 +30,7 @@ class Profile(Input):
     years_coding: Years | None = None
     tool_years: dict[Text, Years] = {}
     professional_tool_years: dict[Text, Years] = {}
+    production_tool_years: dict[Text, Years] = {}
     employment: list[dict[str, str]] = []
     projects: list[dict[str, str]] = []
     authorized: bool | None = None
@@ -108,15 +110,43 @@ def candidate_settings(store):
         }
 
 
+def validate_experience(profile: Profile):
+    missing = {tool_key(name) for name in profile.missing_skills}
+    skills = {tool_key(name) for name in profile.skills}
+    limits = {}
+    for facts in (profile.tool_years, profile.professional_tool_years, profile.production_tool_years):
+        normalized = {tool_key(name): years for name, years in facts.items()}
+        require(len(normalized) == len(facts), "Use one name per tool in each list of years.")
+        for name, years in normalized.items():
+            require(
+                name not in limits or years <= limits[name],
+                "Check tool years. Production work counts toward professional time and both count toward the total.",
+            )
+            if years:
+                skills.add(name)
+            limits[name] = years
+    missing.update(tool_key(name) for name, years in profile.tool_years.items() if years == 0)
+    if profile.years_professional is not None:
+        require(
+            all(
+                years <= profile.years_professional
+                for facts in (profile.professional_tool_years, profile.production_tool_years)
+                for years in facts.values()
+            ),
+            "Professional time with any tool cannot exceed total professional years.",
+        )
+    require(
+        not skills & missing,
+        "A skill cannot be both present and absent.",
+    )
+
+
 @tool(owner=True)
 def save_profile(store, profile: Profile):
     from . import knowledge
 
     value = profile.model_dump()
-    require(
-        not set(map(str.lower, profile.skills)) & set(map(str.lower, profile.missing_skills)),
-        "A skill cannot be both present and absent.",
-    )
+    validate_experience(profile)
     if profile.email:
         require(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", profile.email), "Check email format.")
     with store.tx() as db:

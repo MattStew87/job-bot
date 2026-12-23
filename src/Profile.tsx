@@ -24,6 +24,7 @@ const profile = z.object({
   years_coding: num.nullable(),
   tool_years: tenure,
   professional_tool_years: tenure,
+  production_tool_years: tenure,
   employment: z.array(entry),
   projects: z.array(entry),
   authorized: flag.nullable(),
@@ -326,6 +327,7 @@ function ProfileForm({ item: p }: { item: z.infer<typeof profile> }) {
             links: pairs(field(f, 'links'), false),
             tool_years: pairs(field(f, 'tool_years'), true),
             professional_tool_years: pairs(field(f, 'professional_tool_years'), true),
+            production_tool_years: pairs(field(f, 'production_tool_years'), true),
             years_professional: numberValue(f, 'years_professional'),
             years_coding: numberValue(f, 'years_coding'),
             authorized: optional(f, 'authorized'),
@@ -407,11 +409,22 @@ function ProfileForm({ item: p }: { item: z.infer<typeof profile> }) {
           />
         </label>
         <label>
+          Production years per tool
+          <textarea
+            name="production_tool_years"
+            defaultValue={formatPairs(p.production_tool_years)}
+            placeholder="Python = 1"
+          />
+        </label>
+        <label>
           All years per tool
           <textarea name="tool_years" defaultValue={formatPairs(p.tool_years)} placeholder="Python = 4" />
         </label>
       </div>
-      <p>Use one tool = years entry per line. Include professional work in the total.</p>
+      <p>
+        Use one tool = years entry per line. Count work on live systems as part of professional time. Include
+        all paid work and projects in the total. Leave unknown values blank.
+      </p>
       <HistoryEditor jobs value={employment} change={setEmployment} />
       <HistoryEditor jobs={false} value={projects} change={setProjects} />
       <details>

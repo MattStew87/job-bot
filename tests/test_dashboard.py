@@ -242,9 +242,16 @@ def test_first_run_profile_documents_and_settings(dashboard, store):
     p.get_by_label("Full name").fill("Test Candidate")
     p.get_by_label("Email", exact=True).fill("user@example.test")
     p.get_by_label("Confirmed skills").fill("SQL\nPython")
+    p.get_by_label("All years per tool").fill("SQL = 5")
+    p.get_by_label("Professional years per tool").fill("SQL = 3")
+    p.get_by_label("Production years per tool").fill("SQL = 1.5")
     p.get_by_role("button", name="Save profile").click()
     expect(p.get_by_text("Changes saved", exact=True)).to_be_visible()
-    assert config.candidate_settings(store)["profile"]["skills"] == ["SQL", "Python"]
+    saved = config.candidate_settings(store)["profile"]
+    assert saved["skills"] == ["SQL", "Python"]
+    assert saved["tool_years"] == {"SQL": 5}
+    assert saved["professional_tool_years"] == {"SQL": 3}
+    assert saved["production_tool_years"] == {"SQL": 1.5}
     p.get_by_role("button", name="Documents", exact=True).click()
     p.get_by_label("PDF document").set_input_files(
         {"name": "Profile.pdf", "mimeType": "application/pdf", "buffer": base64.b64decode(pdf())}

@@ -130,6 +130,10 @@ class Store:
                     statement = ""
             require(not statement.strip(), "Incomplete database migration.")
             db.execute(f"PRAGMA user_version={number}")
+        if 0 < version < 13 <= len(scripts):
+            from .knowledge import recheck_profile
+
+            recheck_profile(db)
         verify(db)
         db.commit()
 
