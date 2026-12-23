@@ -48,6 +48,8 @@ def register(db, source, origin):
         "Use review for aggregated sources.",
     )
     identity = fingerprint([kind, locator])
+    if origin == "catalog" and one(db, "SELECT 1 FROM sources WHERE id=?", (identity,)):
+        return identity
     db.execute(
         """INSERT INTO sources(id,name,kind,locator,selector,origin,enabled,trusted)
         VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,enabled=excluded.enabled,

@@ -53,7 +53,11 @@ _body = _text(2 * 1024 * 1024)
 
 
 def _integer(value: object) -> bool:
-    return type(value) is int and 0 <= value <= 2**53
+    return type(value) is int and 0 <= value < 2**53
+
+
+def _timestamp(value: object) -> bool:
+    return _integer(value) and value < 253402300800
 
 
 def _boolean(value: object) -> bool:
@@ -109,29 +113,29 @@ SCHEMAS = {
             "status": _one_of(HISTORICAL_STATUSES),
             "submission_state": _one_of(SUBMISSION_STATES),
         },
-        {"applied_at": _integer, "updated_at": _integer, "document_id": _identity},
+        {"applied_at": _timestamp, "updated_at": _timestamp, "document_id": _identity},
     ),
     "evidence": (
         {"job_id": _identity, "kind": _one_of({"submitted", "email_receipt", "reconciled"})},
-        {"text": _body, "url": _web_url, "message_id": _identity, "created_at": _integer},
+        {"text": _body, "url": _web_url, "message_id": _identity, "created_at": _timestamp},
     ),
     "interviews": (
         {"job_id": _identity, "kind": _one_of({"interview", "assessment", "interview_stage"})},
         {
             "stage": _one_of(INTERVIEW_STAGES),
             "message_id": _identity,
-            "created_at": _integer,
-            "received_at": _integer,
-            "updated_at": _integer,
+            "created_at": _timestamp,
+            "received_at": _timestamp,
+            "updated_at": _timestamp,
         },
     ),
     "answers": (
         {"prompt": _body, "answer": _body, "scope": lambda value: value == {}, "approved": _boolean},
-        {"source": _label, "updated_at": _integer},
+        {"source": _label, "updated_at": _timestamp},
     ),
     "knowledge": (
         {"category": _label, "text": _body, "source": _label},
-        {"updated_at": _integer},
+        {"updated_at": _timestamp},
     ),
     "documents": (
         {
@@ -142,7 +146,7 @@ SCHEMAS = {
         },
         {
             "sha256": _digest,
-            "created_at": _integer,
+            "created_at": _timestamp,
             "parent_id": _identity,
             "slot": _one_of({"ai", "general"}),
             "text": _body,
@@ -152,7 +156,7 @@ SCHEMAS = {
     "preferences": ({"key": _one_of(PREFERENCE_TYPES), "value": lambda _: True}, {}),
     "sources": (
         {"kind": _one_of(SOURCE_KINDS), "name": _label, "locator": _label, "enabled": _boolean},
-        {"last_checked": _integer},
+        {"last_checked": _timestamp},
     ),
     "contacts": (
         {"name": _label, "url": _web_url, "job_ids": _identity_list},
@@ -161,8 +165,8 @@ SCHEMAS = {
             "company": _label,
             "status": _label,
             "email": _label,
-            "created_at": _integer,
-            "updated_at": _integer,
+            "created_at": _timestamp,
+            "updated_at": _timestamp,
         },
     ),
     "correspondence": (
@@ -174,13 +178,13 @@ SCHEMAS = {
             "contact_id": _identity,
             "channel": _label,
             "status": _label,
-            "received_at": _integer,
-            "created_at": _integer,
+            "received_at": _timestamp,
+            "created_at": _timestamp,
         },
     ),
     "employers": (
         {"company": _label, "url": _web_url},
-        {"created_at": _integer, "last_checked": _integer},
+        {"created_at": _timestamp, "last_checked": _timestamp},
     ),
 }
 

@@ -8,6 +8,7 @@ import {
   FileText,
   Filter,
   Globe2,
+  History,
   KeyRound,
   LockKeyhole,
   LogOut,
@@ -31,6 +32,7 @@ import {
   lines,
   numberValue,
 } from './Profile'
+import { ImportedHistory } from './ImportedHistory'
 import { Budget, Usage, Workflows } from './Operations'
 
 const pages: Record<string, [string, LucideIcon]> = {
@@ -45,6 +47,7 @@ const pages: Record<string, [string, LucideIcon]> = {
   permissions: ['Permissions', LockKeyhole],
   models: ['Models and costs', WalletCards],
   usage: ['Usage and backups', Archive],
+  imports: ['Imported history', History],
   runs: ['Workflows', Clock3],
 }
 
@@ -84,6 +87,7 @@ export function Settings({ section }: { section?: string }) {
         {choice === 'permissions' && <Permissions />}
         {choice === 'models' && <Budget />}
         {choice === 'usage' && <Usage />}
+        {choice === 'imports' && <ImportedHistory />}
         {choice === 'runs' && <Workflows />}
       </section>
     </div>

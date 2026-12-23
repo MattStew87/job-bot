@@ -287,3 +287,52 @@ def test_dashboard_accessibility(realistic, dashboard):
         if failures:
             issues[view] = failures
     assert not issues, str(issues)
+
+
+@pytest.fixture
+def imported(store, tmp_path):
+    from test_migration import write_export
+
+    from jobbot import migration
+
+    path = write_export(
+        tmp_path / "private.json",
+        answers=[
+            {
+                "id": "a1",
+                "prompt": "Primary programming language?",
+                "answer": "Python",
+                "scope": {},
+                "source": "user",
+                "approved": True,
+            }
+        ],
+        preferences=[{"id": "salary_min", "key": "salary_min", "value": 110000}],
+    )
+    migration.migrate(store, path, apply=True)
+
+
+def test_review_private_history(imported, dashboard, store):
+    from jobbot import knowledge
+
+    p = dashboard
+    goto(p, "Settings")
+    p.get_by_role("button", name="Imported history", exact=True).click()
+    p.get_by_text("Import report", exact=False).first.click()
+    expect(p.get_by_text("Backup before the last import", exact=False)).to_be_visible()
+    search = p.get_by_role("searchbox", name="Search imported records")
+    search.press_sequentially("language", delay=45)
+    expect(search).to_have_value("language")
+    p.get_by_text("Primary programming language?", exact=False).first.click()
+    expect(p.get_by_text("Python", exact=True)).to_be_visible()
+    assert not knowledge.saved_answers(store)
+    apply = p.get_by_role("button", name="Save as a reusable answer")
+    p.once("dialog", lambda dialog: dialog.accept())
+    apply.click()
+    expect(apply).to_have_count(0)
+    assert knowledge.saved_answers(store)[0]["answer"] == "Python"
+    p.set_viewport_size({"width": 390, "height": 844})
+    p.get_by_label("Record type").select_option("preferences")
+    p.get_by_text("salary_min", exact=False).first.click()
+    expect(p.get_by_role("button", name="Use this preference")).to_be_visible()
+    fits(p)

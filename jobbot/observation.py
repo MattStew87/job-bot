@@ -406,6 +406,11 @@ def _receipt_target_matches(match: re.Match, job: dict) -> bool:
     }
 
 
+def receipt_text(message: str, job: dict) -> bool:
+    match = _RECEIPT.fullmatch(message)
+    return bool(match and not _CONTRADICTION.search(message) and _receipt_target_matches(match, job))
+
+
 def observe(page: Page, job: dict) -> dict:
     """Read the selected opening and visible application controls without interacting."""
     if not all(

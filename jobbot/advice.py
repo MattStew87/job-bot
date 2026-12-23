@@ -62,6 +62,12 @@ def excerpts(db, job_id, prompt):
     ):
         if knowledge.normalize(fact["prompt"]) not in knowledge.PROFILE_FIELDS:
             add("answer:" + fact["id"], fact["prompt"] + " " + fact["answer"])
+    for evidence in rows(
+        db,
+        """SELECT digest,json_extract(record,'$.text') AS text FROM legacy_records
+                    WHERE category='knowledge' AND state='accepted' ORDER BY rowid DESC LIMIT 200""",
+    ):
+        add("history:" + evidence["digest"], evidence["text"])
     resume = approved_resume(db)
     if resume:
         content = one(db, "SELECT content FROM documents WHERE id=?", (resume["id"],))[0]

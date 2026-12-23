@@ -13,6 +13,7 @@ from . import inbox as inbox
 from . import jobs as jobs
 from . import knowledge as knowledge
 from . import metrics as metrics
+from . import migration as migration
 from . import models as models
 from . import network as network
 from . import outcomes as outcomes

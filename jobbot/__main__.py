@@ -9,7 +9,7 @@ from pathlib import Path
 
 import uvicorn
 
-from . import activation, gmail, inbox
+from . import activation, gmail, inbox, migration
 from .api import app_for, launch_key
 from .commands import dispatch, schemas
 from .db import ROOT, Problem, Store, private_path, require, save_setting, setting
@@ -62,6 +62,11 @@ def parser():
     restore = sub.add_parser("restore")
     restore.add_argument("snapshot", type=Path)
     restore.add_argument("destination", type=Path)
+    transfer = sub.add_parser("migrate", help="Preview an offline Career Desk export")
+    transfer.add_argument("source", type=Path)
+    transfer.add_argument(
+        "--apply", action="store_true", help="Back up and import into a stopped private store"
+    )
     call = sub.add_parser("tool")
     call.add_argument("name")
     call.add_argument("--stdin", action="store_true", help="Read a JSON object from stdin")
@@ -78,6 +83,8 @@ def run(args):
         return schemas()
     if args.command == "restore":
         return check_database(Store.restore(args.snapshot, args.destination))
+    if args.command == "migrate":
+        return migration.run_import(args.home, args.source, apply=args.apply)
     store = Store(args.home)
     match args.command:
         case "review-restore":

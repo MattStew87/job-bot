@@ -47,7 +47,7 @@ def authorize(store, client, scope):
 def history(db):
     threads = defaultdict(list)
     for row in db.execute(
-        "SELECT DISTINCT thread_id,job_id FROM mail_messages WHERE job_id IS NOT NULL"
+        "SELECT DISTINCT thread_id,job_id FROM mail_messages WHERE job_id IS NOT NULL AND linked_by IS NOT 'career_desk'"
     ):
         threads[row["job_id"]].append(row["thread_id"])
     result = []
