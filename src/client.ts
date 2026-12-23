@@ -12,16 +12,26 @@ export class ApiError extends Error {
 export async function call(name: string, body: object = {}): Promise<unknown> {
   const response = await fetch('/api/' + name, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Job-Bot': 'dashboard' },
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Job-Bot': 'dashboard',
+      'X-Job-Bot-Tab': sessionStorage.getItem('jobbot-tab') ?? '',
+    },
     body: JSON.stringify(body),
+    redirect: 'error',
+    mode: 'same-origin',
     signal: AbortSignal.timeout(90000),
   })
   const data: unknown = await response.json()
   if (!response.ok) {
     const result = z.object({ error: z.string() }).safeParse(data)
-    if (response.status === 401) window.dispatchEvent(new Event('jobbot-lock'))
+    if (response.status === 401) {
+      sessionStorage.removeItem('jobbot-tab')
+      window.dispatchEvent(new Event('jobbot-lock'))
+    }
     throw new ApiError(response.status, result.success ? result.data.error : 'Could not load this view.')
   }
+  if (name === 'logout') sessionStorage.removeItem('jobbot-tab')
   return data
 }
 
@@ -36,7 +46,8 @@ export async function login() {
   const token = new URLSearchParams(location.hash.slice(1)).get('login')
   if (!token) return
   history.replaceState(null, '', location.pathname)
-  await call('login', { token })
+  const { tab } = await read('login', z.object({ tab: z.string() }), { token })
+  sessionStorage.setItem('jobbot-tab', tab)
 }
 
 export const statusSchema = z.object({

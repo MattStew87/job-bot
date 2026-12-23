@@ -1,11 +1,12 @@
 import logging
+import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 from . import applications, browser, delivery, discovery, graph, inbox, network, scheduler
 from .config import authorized, preferences
-from .db import Problem, Store, event, key, now, rows, save_setting, setting
+from .db import Problem, Store, event, key, now, private_path, rows, save_setting, setting
 
 
 def next_browser(store, owner):
@@ -30,8 +31,10 @@ def next_browser(store, owner):
 
 
 class Worker:
-    def __init__(self, store: Store):
+    def __init__(self, store: Store, port: int | None = None):
         self.store = store
+        self.port = port
+        self.slot = None
         self.id = key()
         self.halt = threading.Event()
         self.thread = threading.Thread(target=self.run, daemon=True, name="jobbot-worker")
@@ -44,14 +47,16 @@ class Worker:
         self.sender = ThreadPoolExecutor(max_workers=1, thread_name_prefix="approved-mail")
         self.sending = None
 
-    def heartbeat(self):
+    def heartbeat(self, *, starting=False):
         with self.store.tx() as db:
             if setting(db, "shutdown") == self.id:
                 return False
-            worker = setting(db, "worker", {})
-            if worker.get("at", 0) > now() - 30 and worker.get("id") != self.id:
+            if starting:
+                db.execute("DELETE FROM logins")
+                event(db, "worker_started")
+            elif setting(db, "worker", {}).get("id") != self.id:
                 return False
-            save_setting(db, "worker", {"at": now(), "id": self.id})
+            save_setting(db, "worker", {"at": now(), "id": self.id, "port": self.port})
         return True
 
     def tick(self):
@@ -104,9 +109,32 @@ class Worker:
             self.halt.wait(0.5 if self.running else 2)
 
     def start(self):
-        self.thread.start()
+        slot = sqlite3.connect(private_path(self.store.root / "worker.lock"), timeout=0)
+        try:
+            slot.execute("BEGIN EXCLUSIVE")
+        except sqlite3.OperationalError as exc:
+            slot.close()
+            if exc.sqlite_errorcode == sqlite3.SQLITE_BUSY:
+                raise Problem("A worker is already running for this private store.") from exc
+            raise
+        try:
+            self.heartbeat(starting=True)
+            self.thread.start()
+            self.slot = slot
+        except BaseException:
+            slot.close()
+            raise
 
     def stop(self):
+        if self.slot is None:
+            return
+        try:
+            self._shutdown()
+        finally:
+            self.slot.close()
+            self.slot = None
+
+    def _shutdown(self):
         self.halt.set()
         with self.store.tx() as db:
             if setting(db, "worker", {}).get("id") == self.id:

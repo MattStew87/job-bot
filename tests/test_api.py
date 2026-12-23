@@ -23,7 +23,15 @@ async def check_access(store):
         assert (await c.post("/api/login", json={"token": token})).status_code == 403
         assert (await c.get("/", headers={"Host": "example.org"})).status_code == 400
         c.headers.update(HEADERS)
-        assert (await c.post("/api/login", json={"token": token})).is_success
+        login = await c.post("/api/login", json={"token": token})
+        assert login.is_success
+        assert (await c.post("/api/system_status", json={})).status_code == 401
+        c.headers["x-job-bot-tab"] = login.json()["tab"]
+        assert "httponly" in login.headers["set-cookie"].lower()
+        assert "path=/api/" in login.headers["set-cookie"].lower()
+        assert (
+            await c.post("/api/system_status", json={}, headers={"x-job-bot-tab": "other"})
+        ).status_code == 401
         assert (await c.post("/api/login", json={"token": token})).status_code == 409
         assert (
             await c.post(

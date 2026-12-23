@@ -85,7 +85,7 @@ def app_for(store: Store, port: int, worker: Worker | None = None):
 
     @app.get("/health")
     def health():
-        return {"service": "job-bot"}
+        return {"service": "job-bot", "instance": worker.id if worker else None}
 
     @app.post("/api/{name}")
     async def api(name: str, request: Request):
@@ -101,6 +101,7 @@ def app_for(store: Store, port: int, worker: Worker | None = None):
                 token = data.get("token")
                 require(isinstance(token, str), "A launch link is required.")
                 session = secrets.token_urlsafe(32)
+                tab = secrets.token_urlsafe(32)
                 with store.tx() as db:
                     used = db.execute(
                         "DELETE FROM logins WHERE purpose='launch' AND digest=? AND expires>?",
@@ -108,14 +109,22 @@ def app_for(store: Store, port: int, worker: Worker | None = None):
                     ).rowcount
                     require(used, "Launch link expired. Open the dashboard again.")
                     db.execute(
-                        "INSERT INTO logins VALUES(?,'session',?)", (digest(session), now() + 43200)
+                        "INSERT INTO logins VALUES(?,'session',?)",
+                        (digest(session + ":" + tab), now() + 43200),
                     )
-                response = JSONResponse({"ok": True})
+                response = JSONResponse({"tab": tab})
                 response.set_cookie(
-                    "jb_session", session, httponly=True, samesite="strict", max_age=43200
+                    "jb_" + digest(tab)[:16],
+                    session,
+                    path="/api/",
+                    httponly=True,
+                    samesite="strict",
+                    max_age=43200,
                 )
                 return response
-            token = request.cookies.get("jb_session", "")
+            tab = request.headers.get("x-job-bot-tab", "")
+            cookie = "jb_" + digest(tab)[:16]
+            token = request.cookies.get(cookie, "") + ":" + tab
             with store.tx(write=False) as db:
                 if not authorized(db, token):
                     return JSONResponse({"error": "Open a fresh dashboard link."}, 401)
@@ -123,7 +132,7 @@ def app_for(store: Store, port: int, worker: Worker | None = None):
                 with store.tx() as db:
                     db.execute("DELETE FROM logins WHERE digest=?", (digest(token),))
                 response = JSONResponse({"ok": True})
-                response.delete_cookie("jb_session")
+                response.delete_cookie(cookie, path="/api/")
                 return response
             return await run_in_threadpool(dispatch, store, name, data, owner=True)
         except Problem as exc:

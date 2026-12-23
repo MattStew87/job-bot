@@ -26,10 +26,8 @@ function Invoke-JobBotNpm {
 }
 
 function Test-JobBotServer {
-    try {
-        $response = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 2
-        return $response.service -eq "job-bot"
-    } catch { return $false }
+    $response = Invoke-JobBotPython -m jobbot --port $Port probe | ConvertFrom-Json
+    return $response.ready -eq $true
 }
 
 try {
@@ -55,14 +53,14 @@ try {
                 $process = Start-Process -FilePath $executable -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru -ArgumentList "-m", "jobbot", "--port", "$Port", "serve"
                 $limit = [DateTime]::UtcNow.AddSeconds(30)
                 while (-not (Test-JobBotServer)) {
-                    if ($process.HasExited -or [DateTime]::UtcNow -ge $limit) { throw "Could not start Job Bot." }
+                    if ($process.HasExited -or [DateTime]::UtcNow -ge $limit) { throw "Could not start Job Bot. Check the data directory and port or run Serve for details." }
                     Start-Sleep -Milliseconds 300
                 }
             }
             Invoke-JobBotPython -m jobbot health
         }
         "Stop" {
-            Invoke-JobBotPython -m jobbot stop
+            Invoke-JobBotPython -m jobbot --port $Port stop
             $limit = [DateTime]::UtcNow.AddSeconds(30)
             while (Test-JobBotServer) {
                 if ([DateTime]::UtcNow -ge $limit) { throw "Worker still running. Check the selected data directory and port." }
@@ -79,6 +77,7 @@ try {
         }
         "Tool" {
             if (!$Tool) { throw "Use -Tool with a tool name and pipe a JSON object." }
+            $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
             $input | & $executable -m jobbot tool $Tool --stdin
             if ($LASTEXITCODE) { throw "The tool declined this request." }
         }

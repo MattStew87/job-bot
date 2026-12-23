@@ -1,9 +1,11 @@
 import argparse
 import json
 import logging
+import socket
 import sqlite3
 import sys
 import webbrowser
+from http.client import HTTPConnection, HTTPException
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -12,7 +14,7 @@ import uvicorn
 from . import activation, gmail, inbox, migration
 from .api import app_for, launch_key
 from .commands import dispatch, schemas
-from .db import ROOT, Problem, Store, private_path, require, save_setting, setting
+from .db import ROOT, Problem, Store, now, private_path, require, save_setting, setting
 from .system import check_database
 from .worker import Worker
 
@@ -24,7 +26,7 @@ def serve(store, port):
         format="%(asctime)s %(levelname)s %(message)s",
         level=logging.WARNING,
     )
-    worker = Worker(store)
+    worker = Worker(store, port)
     server = uvicorn.Server(
         uvicorn.Config(
             app_for(store, port, worker),
@@ -37,7 +39,37 @@ def serve(store, port):
         )
     )
     worker.on_exit = lambda: setattr(server, "should_exit", True)
-    server.run()
+    with socket.socket() as listener:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            listener.bind(("127.0.0.1", port))
+            listener.listen()
+        except OSError as exc:
+            raise Problem("Dashboard port is already in use.") from exc
+        server.run(sockets=[listener])
+    require(server.started, "Could not start Job Bot. Check for another worker on this store.")
+
+
+def ready(store, port):
+    with store.tx(write=False) as db:
+        worker = setting(db, "worker", {})
+        if worker.get("port") != port or worker.get("at", 0) <= now() - 30:
+            return False
+    client = HTTPConnection("127.0.0.1", port, timeout=2)
+    try:
+        client.request("GET", "/health")
+        response = client.getresponse()
+        return response.status == 200 and json.loads(response.read(2048)) == {
+            "service": "job-bot",
+            "instance": worker["id"],
+        }
+    except (OSError, HTTPException, ValueError):
+        return False
+    finally:
+        client.close()
 
 
 def parser():
@@ -51,6 +83,7 @@ def parser():
         "open",
         "stop",
         "health",
+        "probe",
         "backup",
         "tools",
         "review-restore",
@@ -107,15 +140,17 @@ def run(args):
             return check_database(store)
         case "serve":
             serve(store, args.port)
+        case "probe":
+            return {"ready": ready(store, args.port)}
         case "stop":
             with store.tx() as db:
-                worker = setting(db, "worker", {}).get("id")
-                if worker:
-                    save_setting(db, "shutdown", worker)
+                worker = setting(db, "worker", {})
+                if worker.get("id"):
+                    require(worker.get("port") == args.port, "Check the selected worker port.")
+                    save_setting(db, "shutdown", worker["id"])
             return {"requested": bool(worker)}
         case "open":
-            status = check_database(store)
-            require(status["worker"] == "online", "Start the local worker first.")
+            require(ready(store, args.port), "Start Job Bot for this data directory and port first.")
             url = f"http://127.0.0.1:{args.port}/#login={launch_key(store)}"
             require(webbrowser.open(url), "Could not open the default browser.")
         case "backup":
