@@ -71,11 +71,7 @@ try {
         }
         "Dev" { Invoke-JobBotNpm run dev }
         "Verify" {
-            Invoke-JobBotPython -m ruff check jobbot tools tests
-            Invoke-JobBotPython -m ruff format --check jobbot tools tests
-            Invoke-JobBotNpm run build
-            Invoke-JobBotPython -m pytest -q
-            Invoke-JobBotPython -m tools.privacy
+            Invoke-JobBotPython -m tools.verify
         }
         "Restore" {
             if (!$Snapshot -or !$Destination) { throw "Supply -Snapshot and a new -Destination directory." }

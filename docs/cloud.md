@@ -1,0 +1,27 @@
+# Development checks
+
+Use synthetic data for every run. Production services and credentials belong only on the private Windows computer. Never expose the dashboard through a preview or tunnel.
+
+## GitHub Actions
+
+The [verification workflow](../.github/workflows/verify.yml) runs on pull requests and pushes to main with read-only repository access. It pins [checkout](https://github.com/actions/checkout/releases/tag/v7.0.1), [setup-python](https://github.com/actions/setup-python/releases/tag/v7.1.0) and [setup-node](https://github.com/actions/setup-node/releases/tag/v7.2.0) to commit IDs. Windows uses the normal PowerShell installer and installed Chrome. Ubuntu uses the cloud bootstrap and Playwright Chromium. Both run the same [verification entry point](../tools/verify.py).
+
+The command checks Git objects in the index and HEAD, dependencies, Ruff, TypeScript, formatting, the production dashboard build, all five qualification gates, the correspondence replay and the rest of pytest. It creates an isolated test root. Production permissions and secrets are unnecessary. Check the two job summaries for the commit you intend to use.
+
+## Reusable Codex Cloud environment
+
+Use the [OpenAI environment guide](https://learn.chatgpt.com/docs/environments/cloud-environments) for the current interface. A passing GitHub Actions job establishes CI coverage only.
+
+1. Open **Settings → Codex Cloud → Environments** and create a private environment for Job Bot. In **Repositories**, select only `MattStew87/job-bot`. Use main to prepare it. Leave credentials, custom runtime variables, forwarded ports and shared accounts empty.
+2. Choose Linux with Python 3.12 and Node 22.12 or later. Allow package-manager access for setup and the official Playwright browser download if required. Use a checkout with its Git metadata. In the setup chat, run these commands at the repository root.
+
+```bash
+git status --short --branch
+bash tools/setup_cloud.sh
+.venv/bin/python -m tools.verify
+```
+
+The [bootstrap](../tools/setup_cloud.sh) accepts a Python executable through `PYTHON`. It uses a project virtual environment and the locked Python and npm dependencies. For a minimal Linux image, install the [Chromium system dependencies](https://playwright.dev/python/docs/ci) with `.venv/bin/python -m playwright install-deps chromium` if the environment permits it. Repeat the checks. If browser support is unavailable, run `.venv/bin/python -m pytest -q -m 'not browser'` and record the missing coverage. Windows credential tests need a Windows runner.
+
+3. Review the setup files and network policy. Select **Save for future chats** or **Publish** when offered. Start a fresh task with the saved environment. Check the repository, head commit, dependency versions and `.venv/bin/python -m tools.verify` again before treating the environment as verified.
+4. For pull requests, check out the requested branch, confirm its revision, rerun the bootstrap after dependency changes and inspect staged changes with `.venv/bin/python -m tools.privacy`. Use the connected repository's normal review process. Keep runtime files and test reports out of commits.

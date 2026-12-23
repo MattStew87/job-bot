@@ -1,0 +1,55 @@
+name: Verify Job Bot
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: "1"
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - name: Check published files
+        run: python -m tools.privacy --revision HEAD
+      - name: Install on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          .\jobbot.ps1 Install -Python (Get-Command python.exe).Source -DataDir (Join-Path $env:RUNNER_TEMP JobBot)
+      - name: Install on Linux
+        if: runner.os == 'Linux'
+        run: |
+          PYTHON=python bash tools/setup_cloud.sh
+          .venv/bin/python -m playwright install-deps chromium
+      - name: Verify on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .\jobbot.ps1 Verify
+      - name: Verify on Linux
+        if: runner.os == 'Linux'
+        run: .venv/bin/python -m tools.verify
