@@ -175,7 +175,7 @@ def candidates(db, run, kind, params, stats):
     return sorted(unique.values(), key=lambda item: -item[2]["score"])
 
 
-def route(db, job_id, kind, params, already):
+def route(db, job_id, kind, params, already, trusted=True):
     app = jobs.application(db, job_id)
     job = jobs.job_data(db, job_id)
     row = one(db, "SELECT grade,decision,score FROM jobs WHERE id=?", (job_id,))
@@ -191,21 +191,26 @@ def route(db, job_id, kind, params, already):
         return "manual"
     if already >= params["target"]:
         return "outside_target"
-    if not job.get("trusted_source") or job.get("manual"):
+    if not trusted or not job.get("trusted_source") or job.get("manual"):
         return "review"
     return jobs.queue_application(db, job_id)
 
 
 def record_hit(db, run, kind, params, job, trusted, grade, already):
     job_id, _ = jobs.record_job(db, job, trusted=trusted, assessment=grade)
+    outcome = publish_hit(db, run, kind, params, job_id, job.get("source", "direct"), trusted, already)
+    return job_id, outcome
+
+
+def publish_hit(db, run, kind, params, job_id, source, trusted, already):
     if one(db, "SELECT 1 FROM search_hits WHERE run_id=? AND job_id=?", (run, job_id)):
-        return job_id, None
-    outcome = route(db, job_id, kind, params, already)
+        return None
+    outcome = route(db, job_id, kind, params, already, trusted)
     db.execute(
         """INSERT INTO search_hits SELECT ?,id,?,score,decision,grade,?,? FROM jobs WHERE id=?""",
-        (run, outcome, job.get("source", "direct"), now(), job_id),
+        (run, outcome, source, now(), job_id),
     )
-    return job_id, outcome
+    return outcome
 
 
 def count_hits(db, run):
@@ -233,6 +238,14 @@ def rank(store, lease):
     with store.tx() as db:
         graph.owned(db, lease["id"], lease["token"])
         require(policy(db) == before, "Search policy changed while ranking.")
+        # Publish early supplements after the ranked batch, just as for late arrivals.
+        supplements = rows(
+            db,
+            """SELECT job_id,source FROM search_hits WHERE run_id=?
+                AND route NOT IN ('ready','held') ORDER BY rowid""",
+            (run,),
+        )
+        db.execute("DELETE FROM search_hits WHERE run_id=? AND route NOT IN ('ready','held')", (run,))
         _, qualified, _ = count_hits(db, run)
         for job, trusted, grade in ranked:
             db.execute("SAVEPOINT hit")
@@ -249,6 +262,12 @@ def rank(store, lease):
                 stats["invalid"] += 1
             finally:
                 db.execute("RELEASE hit")
+        for hit in supplements:
+            outcome = publish_hit(db, run, kind, params, hit["job_id"], hit["source"], False, qualified)
+            if outcome is None:
+                stats["duplicates"] += 1
+            if outcome in QUALIFIED:
+                qualified += 1
         ok = bool(stats["succeeded"])
         stats["status"] = "complete" if ok else "failed"
         if ok:

@@ -5,7 +5,7 @@ from typing import Literal
 
 from .commands import tool
 from .config import authorized
-from .db import dump, event, key, now, one, require, rows, setting
+from .db import Problem, dump, event, key, now, one, require, rows, setting
 
 READY = {"local": "ready", "dot": "waiting_dot", "model": "waiting_model"}
 TERMINAL = {"done", "failed", "cancelled"}
@@ -256,17 +256,31 @@ def control_run(store, run_id: str, action: Literal["pause", "resume", "cancel"]
 
 @tool()
 def get_work(store):
+    from .applications import gate
+
     with store.tx() as db:
         if setting(db, "paused") or setting(db, "restored"):
             return []
         expire(db)
-        return rows(
-            db,
+    with store.tx(write=False) as db:
+        if setting(db, "paused") or setting(db, "restored"):
+            return []
+        work = []
+        for node in db.execute(
             "SELECT n.id,n.step,n.subject,n.reason"
             + _AVAILABLE
-            + " AND r.used<r.budget AND (n.step<>'apply' OR ?) ORDER BY n.due,n.rowid LIMIT 50",
+            + " AND r.used<r.budget AND (n.step<>'apply' OR ?) ORDER BY n.due,n.rowid",
             ("dot", "waiting_dot", now(), authorized(db)),
-        )
+        ):
+            if node["step"] == "apply":
+                try:
+                    gate(db, node["subject"])
+                except Problem:
+                    continue
+            work.append(dict(node))
+            if len(work) == 50:
+                break
+        return work
 
 
 @tool()
