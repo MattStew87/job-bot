@@ -8,30 +8,40 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PRIVATE_PATH = re.compile(
-    r"(^|/)(?:\.env(?:\..*)?|\.audit|\.worktrees|(?:node_modules|private|runtime|data|exports|backups|"
-    r"credentials|secrets|profiles?|resumes?|documents|evidence|screenshots|browser-data|contacts|mail)"
-    r"(?:/|\.json|$)|[^/]*(?:credentials|client_secret|oauth_token|cookies)[^/]*\.json)|"
-    r"\.(?:db|db-.+|sqlite\d*(?:-.+)?|dump|bak|pem|pfx|p12|key|dpapi|pdf|docx?|eml|msg|mbox|"
-    r"log|zip|7z|csv|tsv|jsonl|jpe?g|png|webp|webm|mp4)$",
+    r"(^|/)(?:\.(?:audit|worktrees|aws|azure|ssh|codex)|node_modules|private|runtime|data|exports|"
+    r"backups|credentials|secrets|profiles?|resumes?|documents|evidence|screenshots|browser-data|"
+    r"contacts|mail|inbox-data|user-data)(?:/|\.json\b|$)|"
+    r"(^|/)(?:(?:config|answers)\.json|id_(?:rsa|dsa|ecdsa|ed25519))(?=\.|/|$)|"
+    r"(^|/)[^/]*(?:client[_-]?secret|cookie|(?:credentials?|token|session)[^/]*\.json)|"
+    r"\.(?:env|local|db|db-[^/]+|sqlite\d*(?:-[^/]+)?|dump|bak|pem|pfx|p12|key|kdbx|dpapi|pdf|"
+    r"doc[xm]?|xls[xmb]?|rtf|eml|msg|mbox|log|zip|7z|tar|gz|csv|tsv|jsonl|jpe?g|png|webp|webm|mp4)"
+    r"(?=\.|/|$)",
     re.I,
 )
 RULES = {
     "API token": r"\b(?:sk-[a-zA-Z0-9_-]{20,}|gh[pousr]_[a-zA-Z0-9]{20,}|github_pat_\w{20,}|"
-    r"AIza[\w-]{30,}|AKIA[A-Z0-9]{16}|ya29\.[\w.-]{15,}|xox[baprs]-[\w-]{10,})",
+    r"AIza[\w-]{30,}|(?:AKIA|ASIA)[A-Z0-9]{16}|ya29\.[\w.-]{15,}|GOCSPX-[\w-]{20,}|"
+    r"1//[\w-]{20,}|xox[baprs]-[\w-]{10,}|glpat-[\w-]{20,}|eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]{12,})",
     "private key": r"-----BEGIN (?:\w+ )?PRIVATE KEY-----",
-    "credential": r"""(?i)\b(?:api[_-]?key|password|access[_-]?token|refresh[_-]?token|client_secret|"""
-    r"""authorization|secret)["']?\s*[:=]\s*["']?[\w./+=-]{8,}["']?\s*(?:[,}]|$)|"""
-    r"""\bbearer\s+[\w./+=-]{15,}|https?://[^/\s]+:[^/\s]+@""",
+    "credential": r"(?i)\b(?:[a-z\d]+[_-]){0,8}(?:api[_-]?key|password|access[_-]?token|refresh[_-]?token|"
+    r"client[_-]?secret|secret[_-]access[_-]key|(?:github|session)[_-]token|authorization|secret)"
+    r"""["']?\s*[:=]\s*(?:["'][^"']{8,}["']|[\w./+=!@#$%^&*~-]{8,}\s*(?:[,};#]|$))|"""
+    r"\b(?:bearer|basic)\s+[\w./+=-]{15,}|\b[a-z][\w+.-]{0,31}://[^/\s:@]+:[^/\s@]+@",
     "local path": r"(?i)(?:[a-z]:[\\/]+users[\\/]+|/(?:home|Users)/)(?!Public\b)[a-z0-9._-]+[\\/]",
-    "phone number": r"(?<![\w.])(?:\+?1[ .-])?(?:\([2-9]\d{2}\)\s*|[2-9]\d{2}[ .-])\d{3}[ .-]\d{4}\b",
-    "personal email": r"(?i)[\w.+-]+@(?!(?:[\w.-]+\.)?(?:example\.(?:com|net|org)|example|test|invalid|"
-    r"localhost|users\.noreply\.github\.com)\b)[\w.-]+\.[a-z]{2,}\b",
+    "phone number": r"(?<![\w.])(?:\+[1-9]\d{9,14}|(?:\+?1[ .-]?)?"
+    r"(?:\([2-9]\d{2}\)\s*|[2-9]\d{2}[ .-])\d{3}[ .-]\d{4})\b|"
+    r"""(?i:^\s*|["']|\b(?:phone|tel|mobile)["']?\s*[:=]\s*)1?[2-9]\d{2}[2-9]\d{6}\b""",
+    "personal email": r"(?i)(?<![\w.+-])[\w.+-]+@(?!(?:[\w.-]+\.)?(?:example\.(?:com|net|org)|"
+    r"example|test|invalid|localhost|users\.noreply\.github\.com)(?![\w-]|\.[\w-]))[\w.-]+\.[a-z]{2,}\b",
 }
 PATTERNS = [(label, re.compile(expr)) for label, expr in RULES.items()]
 
 
 def findings(path: str, data: bytes):
-    if path != ".env.example" and PRIVATE_PATH.search(path):
+    normalized = "/".join(part.rstrip(" .") for part in path.replace("\\", "/").split("/"))
+    if path != ".env.example" and (
+        PRIVATE_PATH.search(normalized) or any(rule.search(path) for _, rule in PATTERNS)
+    ):
         yield "private path"
     if len(data) > 2_000_000 or b"\0" in data:
         yield "binary or oversized file"
@@ -73,13 +83,15 @@ def scan(revision: str | None):
     payload = git("cat-file", "--batch", data=b"".join(oid + b"\n" for _, oid in files))
     errors = []
     offset = 0
-    for path, oid in files:
+    for position, (path, oid) in enumerate(files, 1):
         end = payload.index(b"\n", offset)
         actual, kind, count = payload[offset:end].split()
         if actual != oid or kind != b"blob":
             raise ValueError("Unexpected object in Git tree")
         data = payload[end + 1 : end + 1 + int(count)]
-        errors.extend(f"{path}: {issue}" for issue in findings(path, data))
+        issues = list(findings(path, data))
+        location = f"Git entry #{position}" if "private path" in issues else path
+        errors.extend(f"{location}: {issue}" for issue in issues)
         offset = end + 2 + int(count)
     print(f"Checked {len(files)} files in {revision or 'the Git index'}. {len(errors)} findings.")
     for error in errors:
