@@ -21,13 +21,12 @@ def main():
         [python, "-m", "ruff", "format", "--check", *packages],
         [npm, "run", "check"],
         [npm, "run", "build"],
-        [python, "-m", "pytest", "-q", "--tb=short", "-W", "error", "-p", "no:cacheprovider"],
+        [python, "-m", "pytest", "-q", "--tb=short", "-W", "error"],
     ]
     with TemporaryDirectory(prefix="job-bot-verify-") as root:
         env = dict(
             os.environ,
             JOB_BOT_HOME=str(Path(root) / "store"),
-            PYTEST_DEBUG_TEMPROOT=root,
             PYTHONUTF8="1",
         )
         for command in checks:

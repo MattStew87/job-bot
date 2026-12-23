@@ -1,8 +1,18 @@
 import socket
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pytest
 
 from jobbot.db import Store
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config):
+    if config.option.basetemp is None:
+        workspace = TemporaryDirectory(prefix="job-bot-tests-")
+        config.add_cleanup(workspace.cleanup)
+        config.option.basetemp = str(Path(workspace.name) / "cases")
 
 
 @pytest.fixture(autouse=True)

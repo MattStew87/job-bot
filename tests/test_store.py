@@ -1,11 +1,37 @@
 import os
 import sqlite3
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from jobbot import vault
 from jobbot.db import Problem, Store, event, one, save_setting, setting, verify
+
+
+def test_focused_verification_does_not_need_a_shared_cache_or_temp_root(tmp_path):
+    blocked = tmp_path / "unavailable"
+    blocked.write_text("reserved")
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-W",
+            "error",
+            "-o",
+            f"cache_dir={blocked / 'cache'}",
+            f"{__file__}::test_rollback_and_private_paths",
+        ],
+        env=dict(os.environ, PYTEST_DEBUG_TEMPROOT=str(blocked)),
+        text=True,
+        capture_output=True,
+        timeout=45,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert blocked.read_text() == "reserved"
 
 
 def test_backup_and_restore_without_replacing_active_data(store, tmp_path):
