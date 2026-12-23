@@ -1,7 +1,6 @@
 """Keep a browser lease separate from the durable record of an external effect."""
 
 import hashlib
-from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Literal
@@ -12,6 +11,7 @@ from .commands import tool
 from .config import Text, approved_resume, authorized, fingerprint, policy, preferences
 from .db import dump, event, key, now, one, private_path, require, rows
 from .postings import canonical_url
+from .scheduler import period
 
 
 def unanswered(db, job_id):
@@ -19,9 +19,7 @@ def unanswered(db, job_id):
 
 
 def limits(db, job_id, prefs):
-    day = int(
-        datetime.fromtimestamp(now()).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-    )
+    day = period(db)["begin"]
     history = one(
         db,
         """
@@ -63,6 +61,10 @@ def gate(db, job_id, reservation=None):
         "Use an approved, available posting.",
     )
     target = job.get("apply_url") or job["url"]
+    require(
+        app["strategy"] != "browser" or jobs.strategy(job, prefs) == "browser",
+        "The local browser is no longer approved for this posting.",
+    )
     if job.get("registration") and not job.get("owner_reviewed"):
         require(
             one(
@@ -107,6 +109,10 @@ def lease_for(db, job_id, token):
 def take(db, job_id, owner, route):
     app = jobs.application(db, job_id)
     require(app["stage"] in {"ready", "recovery"}, "Application is not available.")
+    require(
+        route == ("local" if app["strategy"] == "browser" else "dot"),
+        "Use the current browser strategy.",
+    )
     job, resume = gate(db, job_id)
     lease = graph.claim(db, owner, route=route, node_id=app["node_id"], ttl=600)
     require(lease, "Browser is unavailable. Check ownership and recovery.")
@@ -280,6 +286,11 @@ def retry_application(store, job_id: str, previous_browser_stopped: bool):
             ),
             "No interrupted application to resume.",
         )
+        grade = jobs.refresh_grade(db, job_id)
+        require(
+            grade["decision"] == "eligible" and grade["score"] >= preferences(db)["min_score"],
+            "Check the changed requirements before retrying.",
+        )
         stage = "needs_answer" if unanswered(db, job_id) else "ready"
         if stage == "needs_answer":
             graph.transition(db, node["id"], "waiting_person")
@@ -298,7 +309,7 @@ def manifest(db, job_id, job, resume):
         db, "SELECT field,answer,evidence FROM responses WHERE job_id=? ORDER BY field", (job_id,)
     )
     require(
-        all(knowledge.evidence_current(db, r["evidence"], r["answer"]) for r in answers),
+        all(knowledge.evidence_current(db, job_id, r["evidence"], r["answer"]) for r in answers),
         "Answers changed. Review the form again.",
     )
     return fingerprint([job, resume, policy(db), answers]), [r["field"] for r in answers]

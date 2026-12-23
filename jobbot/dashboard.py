@@ -1,13 +1,12 @@
 """Read models for the owner's dashboard and a minimal daily handoff."""
 
 import json
-from datetime import datetime, time, timedelta
-from zoneinfo import ZoneInfo
 
 from . import discovery, graph, jobs, outreach, scheduler
 from .commands import tool
 from .config import approved_resume
 from .db import one, require, rows, setting
+from .scheduler import period
 
 HISTORY = """ FROM applications a JOIN jobs j ON j.id=a.job_id JOIN companies c ON c.id=j.employer
        LEFT JOIN nodes n ON n.id=a.node_id LEFT JOIN runs r ON r.id=n.run_id """
@@ -48,18 +47,6 @@ SORT = {
     "applied": "a.applied_at DESC",
     "interview": "a.interview_at IS NOT NULL,julianday(a.interview_at)",
 }
-
-
-def period(db, ago=0):
-    schedule = scheduler.schedule(db)
-    today = scheduler.local_time(schedule, "daily").date() - timedelta(days=ago)
-    tz = None if schedule.timezone == "local" else ZoneInfo(schedule.timezone)
-    start = datetime.combine(today, time.min, tzinfo=tz)
-    return {
-        "date": today.isoformat(),
-        "begin": int(start.timestamp()),
-        "end": int((start + timedelta(days=1)).timestamp()),
-    }
 
 
 def counts(db, day):

@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time, timedelta
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -32,6 +32,18 @@ def local_time(config, kind, at=None):
     at = at or datetime.now(UTC)
     tz = "America/New_York" if kind == "saic" else config.timezone
     return at.astimezone(None if tz == "local" else ZoneInfo(tz))
+
+
+def period(db, ago=0, *, at=None):
+    config = schedule(db)
+    today = local_time(config, "daily", at).date() - timedelta(days=ago)
+    zone = None if config.timezone == "local" else ZoneInfo(config.timezone)
+    start = datetime.combine(today, time.min, tzinfo=zone)
+    return {
+        "date": today.isoformat(),
+        "begin": int(start.timestamp()),
+        "end": int((start + timedelta(days=1)).timestamp()),
+    }
 
 
 @tool(owner=True)

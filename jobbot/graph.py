@@ -234,10 +234,11 @@ def control_run(store, run_id: str, action: Literal["pause", "resume", "cancel"]
         )
         if action == "cancel":
             db.execute(
-                """UPDATE applications SET stopped=1,stage='skipped',updated=?
+                """UPDATE applications SET stopped=1,stage=CASE WHEN job_id IN
+                    (SELECT job_id FROM attempts WHERE state IN ('reserved','uncertain'))
+                    THEN 'awaiting_confirmation' ELSE 'skipped' END,updated=?
                 WHERE node_id IN (SELECT id FROM nodes WHERE run_id=? AND step='apply')
-                AND applied_at IS NULL AND stage IN ('ready','needs_answer','verification','held','in_progress','recovery')
-                AND job_id NOT IN (SELECT job_id FROM attempts WHERE state<>'disproved')""",
+                AND applied_at IS NULL AND stage IN ('ready','needs_answer','verification','held','in_progress','recovery','awaiting_confirmation')""",
                 (now(), run_id),
             )
             db.execute("DELETE FROM search_batches WHERE run_id=?", (run_id,))

@@ -121,6 +121,37 @@ def strategy(job, prefs):
     return "dot"
 
 
+def sync_route(db, app, job, prefs):
+    if app["stopped"] or app["applied_at"]:
+        return
+    strategy_name = strategy(job, prefs)
+    if app["failures"] and strategy_name == "browser":
+        strategy_name = "dot"
+    if strategy_name == app["strategy"]:
+        return
+    db.execute(
+        "UPDATE applications SET strategy=?,updated=? WHERE job_id=?",
+        (strategy_name, now(), app["job_id"]),
+    )
+    node_id = app["node_id"]
+    if not node_id:
+        return
+    route = "local" if strategy_name == "browser" else "dot"
+    node = one(db, "SELECT state FROM nodes WHERE id=?", (node_id,))
+    db.execute("UPDATE nodes SET route=? WHERE id=?", (route, node_id))
+    if node["state"] == "running":
+        graph.transition(
+            db, node_id, "blocked", reason="Browser route changed. Check the previous session."
+        )
+    elif node["state"] in {"ready", "waiting_dot"}:
+        if strategy_name == "manual":
+            graph.transition(db, node_id, "cancelled", reason="Manual review only.")
+            db.execute("UPDATE applications SET stage='review' WHERE job_id=?", (app["job_id"],))
+        else:
+            graph.transition(db, node_id, graph.READY[route])
+    event(db, "application_route_changed", app["job_id"], strategy=strategy_name)
+
+
 def record_job(db, data, *, trusted=False, external_id=None, assessment=None):
     job = normalize_job(data)
     job.pop("owner_reviewed", None)
@@ -170,21 +201,26 @@ def record_job(db, data, *, trusted=False, external_id=None, assessment=None):
         previous = json.loads(old["data"])
         app = application(db, job_id)
         attempt = outstanding(db, job_id)
-        if (
-            trusted
-            and not app["stopped"]
-            and not app["applied_at"]
-            and (not attempt or attempt["state"] == "reserved")
-        ):
+        if trusted and not app["stopped"] and not app["applied_at"]:
             require(
                 previous["title"].casefold() == job["title"].casefold(),
                 "The posting title changed. Verify this opening.",
             )
             if job.get("closed") and not attempt:
                 close_posting(db, job_id)
-            elif app["stage"] in {"review", "ready", "held", "needs_answer", "in_progress", "recovery"}:
+            elif app["stage"] in {
+                "review",
+                "ready",
+                "held",
+                "needs_answer",
+                "in_progress",
+                "recovery",
+                "verification",
+                "awaiting_confirmation",
+            }:
                 job["trusted_source"] = True
-                job["manual"] = bool(old["manual"] or job.get("manual"))
+                if old["manual"] or job.get("manual"):
+                    job["manual"] = True
                 if previous.get("possible_repost"):
                     job["possible_repost"] = True
                 result = (
@@ -196,7 +232,7 @@ def record_job(db, data, *, trusted=False, external_id=None, assessment=None):
                     """UPDATE jobs SET data=?,manual=?,decision=?,score=?,grade=?,updated=? WHERE id=?""",
                     (
                         dump(job),
-                        job["manual"],
+                        bool(job.get("manual")),
                         result["decision"],
                         result["score"],
                         dump(result),
@@ -204,19 +240,7 @@ def record_job(db, data, *, trusted=False, external_id=None, assessment=None):
                         job_id,
                     ),
                 )
-                if app["stage"] == "in_progress" and any(
-                    job.get(k) != previous.get(k)
-                    for k in (
-                        "url",
-                        "apply_url",
-                        "description",
-                        "title",
-                        "location",
-                        "requisition",
-                        "company",
-                        "closed",
-                    )
-                ):
+                if app["stage"] == "in_progress" and job != previous:
                     graph.transition(
                         db,
                         app["node_id"],
@@ -224,6 +248,7 @@ def record_job(db, data, *, trusted=False, external_id=None, assessment=None):
                         reason="Posting changed during application. Verify the opening.",
                     )
                     event(db, "opening_changed", job_id)
+                sync_route(db, app, job, preferences(db))
         elif app["stage"] == "review" and not trusted:
             refresh_grade(db, job_id)
     for alias in aliases(job):

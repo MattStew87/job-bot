@@ -71,6 +71,24 @@ _ACCOUNT_PATH = re.compile(
 )
 
 
+def _browser_path(path: str) -> str:
+    def unreserved(match):
+        char = chr(int(match[1], 16))
+        return char if char.isascii() and (char.isalnum() or char in "-._~") else match[0].upper()
+
+    path = re.sub(r"%([a-fA-F0-9]{2})", unreserved, path)
+    segments = []
+    for segment in path.split("/")[1:]:
+        if segment == "..":
+            if segments:
+                segments.pop()
+        elif segment != ".":
+            segments.append(segment)
+    if path.endswith(("/.", "/..")):
+        segments.append("")
+    return "/" + "/".join(segments)
+
+
 def public_url(value: str) -> str:
     if not isinstance(value, str) or not value or len(value) > 8192:
         raise ValueError("Expected a public HTTPS URL")
@@ -84,7 +102,8 @@ def public_url(value: str) -> str:
         or parts.port not in (None, 443)
     ):
         raise ValueError("Expected public HTTPS on port 443 without credentials")
-    if _ACCOUNT_PATH.search(parts.path):
+    path = _browser_path(parts.path)
+    if _ACCOUNT_PATH.search(path) or re.search(r"%(?:2f|5c|0[0-9a-f]|1[0-9a-f]|7f)", path, re.I):
         raise ValueError("The URL points to an account action")
     host = parts.hostname.rstrip(".").encode("idna").decode("ascii").lower()
     if (
@@ -105,7 +124,7 @@ def public_url(value: str) -> str:
         or key.casefold() == "token"
         and not (
             host in GREENHOUSE
-            and parts.path.rstrip("/") == "/embed/job_app"
+            and path.rstrip("/") == "/embed/job_app"
             and re.fullmatch(r"[0-9]{1,20}", val)
         )
         for key, val in pairs
@@ -115,7 +134,7 @@ def public_url(value: str) -> str:
         (
             "https",
             host,
-            quote(parts.path or "/", safe="/%:@!$&'()*+,;=-._~"),
+            quote(path, safe="/%:@!$&'()*+,;=-._~"),
             quote(parts.query, safe="/%?:@!$&'()*+,;=-._~"),
             "",
         )

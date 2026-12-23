@@ -121,12 +121,19 @@ def save_profile(store, profile: Profile):
 
 @tool(owner=True)
 def save_preferences(store, preferences: Preferences):
+    from . import jobs
+
     for host in preferences.browser_hosts + preferences.dot_hosts + preferences.approved_hosts:
         require(re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z]{2,}", host), "Use exact lowercase domain names.")
     with store.tx() as db:
         if setting(db, "preferences") != preferences.model_dump():
             save_setting(db, "preferences", preferences.model_dump())
             revoke_applications(db)
+            for app in rows(
+                db,
+                "SELECT * FROM applications WHERE stopped=0 AND applied_at IS NULL AND node_id IS NOT NULL",
+            ):
+                jobs.sync_route(db, app, jobs.job_data(db, app["job_id"]), preferences.model_dump())
             event(db, "preferences_updated")
     return {"saved": True}
 

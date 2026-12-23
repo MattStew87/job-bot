@@ -174,14 +174,25 @@ def resolve(db, field, job_id, employer):
     return {"field": field_id, "needs_answer": True}
 
 
-def evidence_current(db, source, value):
+def evidence_current(db, job_id, source, value):
+    override = "job:" + job_id
     if source.startswith("answer:"):
         return bool(
-            one(db, "SELECT 1 FROM knowledge WHERE active=1 AND id=? AND answer=?", (source[7:], value))
+            one(
+                db,
+                """SELECT 1 FROM knowledge k WHERE k.active=1 AND k.id=? AND k.answer=?
+                    AND NOT EXISTS (SELECT 1 FROM knowledge other
+                    WHERE other.topic=k.topic AND other.active=1 AND other.scope=? AND other.id<>k.id)""",
+                (source[7:], value, override),
+            )
         )
     if source.startswith("profile:"):
-        _, _, stamp = source.split(":")
-        return stamp == fingerprint([setting(db, "profile", {}), value])
+        _, topic, stamp = source.split(":")
+        return stamp == fingerprint([setting(db, "profile", {}), value]) and not one(
+            db,
+            "SELECT 1 FROM knowledge WHERE active=1 AND topic=? AND scope IN ('global',?)",
+            (topic, override),
+        )
     return False
 
 

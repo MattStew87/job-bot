@@ -625,12 +625,19 @@ def _authorization_fit(grade: Grade, job: dict, posting: list[Clause], profile: 
             policy.add(False)
         elif _SPONSOR_OFFERED.search(text):
             policy.add(True)
-        if re.search(
+        no_auth = re.search(
+            r"\b(?:not|never|\w+n['’]t) (?:currently )?require\s+(?:(?:a|the|current|valid|legal|existing|US|United States) ){0,4}"
+            r"(?:(?:work|employment) (?:authorization|permit)|right to work)\b",
+            text,
+            re.I,
+        )
+        if not no_auth and re.search(
             r"\b(?:(?:must |only (?:applicants|candidates) )(?:(?:currently|already|be|legally) ){0,3}"
-            r"(?:work[- ]authorized|authorized (?:to work|for (?:(?:US|United States) )?employment))|"
-            r"(?:work|employment) authorization (?:is )?required|(?:must (?:have|possess)|requires?) "
-            r"(?:(?:current|valid|legal|existing|US|United States) ){0,2}"
-            r"(?:work|employment) authorization)\b",
+            r"(?:work[- ]authorized|(?:authorized|eligible) (?:to work|for (?:(?:US|United States) )?employment))|"
+            r"(?:(?:work|employment) (?:authorization|permit)|right to work) (?:is )?(?:required|mandatory)|"
+            r"(?:must (?:have|hold|possess)|requires?|need(?:s)? to have) "
+            r"(?:(?:a|the|current|valid|legal|existing|US|United States) ){0,4}"
+            r"(?:(?:work|employment) (?:authorization|permit)|right to work))\b",
             text,
             re.I,
         ):
@@ -742,6 +749,7 @@ def _clearance_value(clause: Clause, *, structured: bool = False) -> tuple[str, 
     if level == 0 or re.search(
         r"\bclearance\s*(?:(?:required|requirement)\s*)?[:–-]\s*(?:no|none|n/?a)\b|"
         r"\b(?:no (?:active |current )?(?:(?:security|secret) )?clearance|"
+        r"(?:not|never|\w+n['’]t) (?:currently )?require (?:an? )?(?:(?:active|current|valid|security) ){0,3}clearance|"
         r"clearance (?:is )?not (?:currently )?required)\b",
         text,
         re.I,
@@ -750,7 +758,7 @@ def _clearance_value(clause: Clause, *, structured: bool = False) -> tuple[str, 
     if (
         level is not None
         or structured
-        or re.search(r"\b(?:active|current|hold|required|must)\b", text, re.I)
+        or re.search(r"\b(?:active|current|hold|valid|require[ds]?|must)\b", text, re.I)
     ):
         if normalized(text) in {"unknown", "unspecified", "unconfirmed"}:
             return ("unknown", None)
