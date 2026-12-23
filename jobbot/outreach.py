@@ -9,6 +9,7 @@ from typing import NotRequired
 
 from typing_extensions import TypedDict
 
+from . import mail_rules
 from .commands import tool
 from .db import dump, event, key, now, one, require, rows, setting
 
@@ -180,6 +181,7 @@ def _review(db, draft):
     return {
         **payload,
         "candidate_id": draft["candidate_id"],
+        "opted_out": _opted_out(db, draft["conversation_id"]),
         "state": draft["state"],
         "approved_at": draft["approved_at"],
         "digest": digest,
@@ -252,6 +254,7 @@ def _ensure_no_attempt(db, draft):
 
 
 def _check_review(db, draft, expected):
+    require(not _opted_out(db, draft["conversation_id"]), "This contact requested no further outreach.")
     require(draft["state"] in {"review", "approved"}, "This message is already closed.")
     digest, payload = _payload(db, draft)
     require(digest == expected, "This draft changed. Review the current message and attachments.")
@@ -430,6 +433,7 @@ def revoke_pending(db, *, document_id=None):
 
 
 def _approved_payload(db, draft):
+    require(not _opted_out(db, draft["conversation_id"]), "This contact requested no further outreach.")
     require(
         draft["state"] == "approved" and draft["approved_at"] is not None,
         "Approve this exact outreach message.",
@@ -571,6 +575,12 @@ def reconcile_outreach_delivery(store, attempt_id: str, receipt: DeliveryReceipt
         return _review(db, _draft(db, attempt["draft_id"]))
 
 
+def _opted_out(db, conversation_id):
+    return bool(
+        one(db, "SELECT 1 FROM events WHERE subject=? AND kind='outreach_opt_out'", (conversation_id,))
+    )
+
+
 def record_outreach_nondelivery(store, attempt_id: str, token: str, evidence: str) -> dict:
     """Resolve a dispatch only on positive proof it did not send. Unknown outcomes stay uncertain."""
     require(
@@ -589,10 +599,11 @@ def record_outreach_nondelivery(store, attempt_id: str, token: str, evidence: st
                 "UPDATE outreach_attempts SET state='failed',resolved=?,delivery_evidence=? WHERE id=?",
                 (stamp, evidence, attempt_id),
             )
+            state = "declined" if _opted_out(db, attempt["conversation_id"]) else "review"
             db.execute(
-                """UPDATE outreach_drafts SET state='review',approval=NULL,approved_at=NULL,
+                """UPDATE outreach_drafts SET state=?,approval=NULL,approved_at=NULL,
                        revision=revision+1,updated=? WHERE id=?""",
-                (stamp, attempt["draft_id"]),
+                (state, stamp, attempt["draft_id"]),
             )
             event(db, "outreach_not_delivered", attempt["draft_id"], attempt_id=attempt_id)
         return _review(db, _draft(db, attempt["draft_id"]))
@@ -602,6 +613,7 @@ def record_outreach_nondelivery(store, attempt_id: str, token: str, evidence: st
 def prepare_followup(store, conversation_id: str):
     """Prepare a follow-up to a confirmed message for a separate owner review."""
     with store.tx() as db:
+        require(not _opted_out(db, conversation_id), "This contact requested no further outreach.")
         active = one(
             db,
             "SELECT * FROM outreach_drafts WHERE conversation_id=? AND state IN ('review','approved')",
@@ -671,6 +683,7 @@ def get_networking_conversations(
             (conversation_id, conversation_id, limit, offset),
         )
         for conversation in conversations:
+            conversation["opted_out"] = _opted_out(db, conversation["id"])
             conversation["messages"] = [
                 _review(db, draft)
                 for draft in rows(
@@ -688,9 +701,50 @@ def get_networking_conversations(
         return conversations
 
 
+def _pause_outreach(db, conversation_id, message):
+    stamp = now()
+    if mail_rules.opts_out(message):
+        event(db, "outreach_opt_out", conversation_id, message_id=message.get("id"))
+    state = "declined" if _opted_out(db, conversation_id) else "review"
+    db.execute(
+        """UPDATE outreach_attempts SET state='expired',resolved=?
+           WHERE conversation_id=? AND state='reserved'""",
+        (stamp, conversation_id),
+    )
+    db.execute(
+        """UPDATE outreach_drafts SET state=?,approval=NULL,approved_at=NULL,
+                  updated=?,revision=revision+1 WHERE conversation_id=? AND state IN ('review','approved')
+                  AND NOT EXISTS (SELECT 1 FROM outreach_attempts WHERE draft_id=outreach_drafts.id AND state='uncertain')""",
+        (state, stamp, conversation_id),
+    )
+
+
+def review_unmatched_reply(db, message):
+    """Preserve conflicting reply evidence or a direct opt-out without guessing a thread."""
+    if message.get("direction") in {"outbound", "sent"}:
+        return False
+    contact = one(
+        db,
+        """SELECT n.id FROM networking_identities i JOIN networking_conversations n ON n.contact_id=i.contact_id
+           WHERE i.identity=?""",
+        ("email:" + mail_rules.address(message["sender"]),),
+    )
+    if not contact:
+        return False
+    if not mail_rules.opts_out(message) and not one(
+        db,
+        """SELECT 1 FROM outreach_attempts WHERE conversation_id=? AND channel='email'
+            AND state='sent' AND dispatched<=? AND (thread_id=? OR internet_message_id=?)""",
+        (contact["id"], message["received_at"], message["thread_id"], message.get("in_reply_to")),
+    ):
+        return False
+    _pause_outreach(db, contact["id"], message)
+    return True
+
+
 def match_reply(db: sqlite3.Connection, message: dict) -> dict | None:
     """Link trusted inbound Gmail metadata by sender and thread or reply reference."""
-    if message.get("direction") in {"outbound", "sent"}:
+    if message.get("sender_verified") is False or message.get("direction") in {"outbound", "sent"}:
         return None
     identifier = message.get("id") or message.get("message_id")
     source = message.get("sender") or message.get("from")
@@ -720,6 +774,16 @@ def match_reply(db: sqlite3.Connection, message: dict) -> dict | None:
         (identifier,),
     ):
         return dict(prior)
+    parent = (
+        one(
+            db,
+            """SELECT r.attempt_id FROM networking_replies r JOIN mail_messages m ON m.id=r.id
+           WHERE m.internet_message_id=? AND r.sender=? AND r.thread_id=? AND r.received<=?""",
+            (in_reply_to, sender, thread, received),
+        )
+        if in_reply_to
+        else None
+    )
     matches = rows(
         db,
         """SELECT a.id AS attempt_id,n.id AS conversation_id,n.contact_id,n.job_id,
@@ -736,7 +800,10 @@ def match_reply(db: sqlite3.Connection, message: dict) -> dict | None:
         for item in matches
         if not (thread and item["thread_id"] and thread != item["thread_id"])
         and not (
-            in_reply_to and item["internet_message_id"] and in_reply_to != item["internet_message_id"]
+            in_reply_to
+            and item["internet_message_id"]
+            and in_reply_to != item["internet_message_id"]
+            and not (parent and parent["attempt_id"] == item["attempt_id"])
         )
     ]
     if len({item["conversation_id"] for item in matches}) != 1:
@@ -761,12 +828,7 @@ def match_reply(db: sqlite3.Connection, message: dict) -> dict | None:
         reply_id=identifier,
         attempt_id=match["attempt_id"],
     )
-    db.execute(
-        """UPDATE outreach_drafts SET state='review',approval=NULL,approved_at=NULL,
-                  updated=?,revision=revision+1 WHERE conversation_id=? AND state IN ('review','approved')
-                  AND NOT EXISTS (SELECT 1 FROM outreach_attempts WHERE draft_id=outreach_drafts.id AND state='uncertain')""",
-        (now(), match["conversation_id"]),
-    )
+    _pause_outreach(db, match["conversation_id"], message)
     return {
         k: v
         for k, v in {**match, "reply_id": identifier}.items()

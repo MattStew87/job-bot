@@ -102,11 +102,18 @@ def ingest(db, message):
     addressed = recipient_matches(message, setting(db, "mailbox"))
     reply = outreach.match_reply(db, message) if trusted and addressed else None
     conversation = reply["conversation_id"] if reply else None
+    conflict = (
+        trusted and addressed and not conversation and outreach.review_unmatched_reply(db, message)
+    )
     if conversation:
         kind = "networking"
+    elif conflict:
+        kind = "other"
     if (
         kind == "other"
         and not conversation
+        and not conflict
+        and not mail_rules.possible_update(message)
         and not (
             trusted
             and one(
@@ -119,7 +126,7 @@ def ingest(db, message):
         return False
     job_id = (
         None
-        if conversation or not addressed or kind == "alert"
+        if conversation or not addressed or kind in {"alert", "other"}
         else mail_rules.match(message, history(db))
     )
     if job_id and kind in outcomes.STAGES:

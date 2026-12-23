@@ -13,8 +13,9 @@ from typing_extensions import TypedDict
 
 from . import graph, scheduler
 from .commands import Input, tool
+from .contact_options import published_email
 from .db import dump, event, key, now, one, require, rows, save_setting, setting
-from .outreach import create_initial_draft, email_address
+from .outreach import create_initial_draft
 
 Terms = Annotated[
     list[Annotated[str, Field(min_length=1, max_length=120, pattern=r"\S")]], Field(max_length=30)
@@ -526,10 +527,8 @@ def _routes(candidate, profiles):
         channel, rank = ROUTES[channel]
         recipient = item.get("recipient", "")
         if channel == "email":
-            recipient = email_address(recipient)
-            if not recipient or not re.search(
-                rf"(?<![\w.+@-]){re.escape(recipient)}(?![\w@-]|\.\w)", observation, re.I
-            ):
+            recipient = published_email(recipient, observation)
+            if not recipient:
                 continue
         else:
             recipient = _url(recipient, linkedin=True)

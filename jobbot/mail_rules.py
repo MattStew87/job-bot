@@ -32,6 +32,26 @@ _QUOTE_BOUNDARY = re.compile(
     re.I,
 )
 _HYPOTHETICAL = re.compile(r"\b(?:if|may|might|could|should you|in the event)\b", re.I)
+_DENIED = re.compile(
+    r"\b(?:not|never|cannot|unable|no longer|\w+n['’]t)\s+(?:[\w'-]+\s+){0,4}"
+    r"(?:receiv(?:e|ed) your application|offer you (?:the (?:position|role)|employment|a (?:job|position))|"
+    r"job offer|offer (?:letter|of employment)|(?:schedule|arrange|confirm) (?:an? )?interview)\b|"
+    r"\bapplication (?:was |has |is )?(?:not|never|hasn['’]t|wasn['’]t) "
+    r"(?:yet |been |successfully |actually ){0,3}(?:received|submitted)\b|"
+    r"\b(?:application (?:is |remains |was )?(?:incomplete|unfinished)|(?:finish|complete) (?:your|the) application)\b|"
+    r"\b(?:offer|interview|invitation|application) (?:was |is |has |been ){0,3}"
+    r"(?:withdrawn|rescinded|retracted|cancell?ed|expired|revoked)\b|"
+    r"\b(?:withdraw|rescind|retract|cancel|revoke)(?:ing|led|ed)? (?:your |the |this |our |job ){0,3}"
+    r"(?:offer|interview|invitation|application)\b",
+    re.I,
+)
+_OPT_OUT = re.compile(
+    r"\b(?:(?:don['’]t|do not|never)\s+(?:(?:contact|email|message) me|reach out|follow up)|"
+    r"stop (?:contacting|emailing|messaging) me|remove me from (?:your|this|the) (?:mailing |contact )?list|"
+    r"no (?:more|further) (?:emails?|messages?|contact)|unsubscribe me)\b|"
+    r"^\s*(?:please )?(?:unsubscribe|stop|opt out)[.! ]*$",
+    re.I,
+)
 _OUTCOMES = (
     (
         "rejection",
@@ -93,7 +113,7 @@ _RECRUITER = re.compile(
     re.I,
 )
 _REQ = re.compile(
-    r"\b(?:requisition(?:\s+(?:id|number|no\.?))?|(?:job|posting)\s+id)"
+    r"\b(?:req(?:uisition)?(?:\s+(?:id|number|no\.?))?|(?:job|posting)\s+id)"
     r"(?:\s*[:#=]\s*|\s+)([A-Z0-9][A-Z0-9_.-]{0,39})(?![\w.-])",
     re.I,
 )
@@ -108,6 +128,11 @@ _ROLE_ONLY = re.compile(
     r"\b(?:application for|thank(?:s| you) for applying (?:for|to)|interview for)\s+(?:the |our )?"
     r"([^\n:;!?]{2,120}?)\s+(?:position|role|opening)(?=\s*[,!.;?]|\s*$)",
     re.I,
+)
+_BARE_ROLE = re.compile(
+    r"\b(?:application for|thank(?:s| you) for applying for|interview for)\s+(?:the |our )?"
+    r"([^\n:;!?]{2,120}?)(?:\s+(?:position|role|opening))?(?=\s*[,!.;?]|\s*$)",
+    re.I | re.M,
 )
 _ROLE_LINE = re.compile(
     r"^\s*(?:job title|role|position|application (?:received|submitted|confirmation)|"
@@ -149,6 +174,17 @@ def contains_verification(subject: str, body: str) -> bool:
     return bool(_VERIFICATION.search(text) or (_CODE_CONTEXT.search(text) and _CODE.search(text)))
 
 
+def opts_out(message: dict) -> bool:
+    subject, body = _text(message)
+    return bool(_OPT_OUT.search(body) or _OPT_OUT.fullmatch(subject))
+
+
+def possible_update(message: dict) -> bool:
+    subject, body = _text(message)
+    text = subject + "\n" + body
+    return bool(_DENIED.search(text) or any(pattern.search(text) for _, pattern in _OUTCOMES))
+
+
 def classify(message: dict) -> str:
     subject, body = _text(message)
     if message.get("verification") is True or contains_verification(subject, body):
@@ -157,6 +193,8 @@ def classify(message: dict) -> str:
         subject = ""
     if _ALERT.search(subject):
         return "alert"
+    if _DENIED.search(subject + "\n" + body):
+        return "other"
     sentences = re.split(r"(?<=[.!?])\s+|\n", body)
     direct = subject + "\n" + "\n".join(line for line in sentences if not _HYPOTHETICAL.search(line))
     outcomes = [category for category, pattern in _OUTCOMES if pattern.search(direct)]
@@ -207,6 +245,7 @@ def match(message: dict, jobs: list[dict]) -> str | None:
     role_pairs = _ROLE.findall(text)
     companies = {_key(company) for _, company in role_pairs}
     roles = {_key(role) for role, _ in role_pairs} | {_key(role) for role in _ROLE_ONLY.findall(text)}
+    roles |= {_key(role) for role in _BARE_ROLE.findall(_ROLE.sub("", text))}
     roles |= {_key(role) for role in _ROLE_LINE.findall(text)}
     if classify(message) == "recruiter" and not (reqs or roles):
         return None

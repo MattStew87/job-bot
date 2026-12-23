@@ -42,6 +42,7 @@ const draft = z.object({
   relationship: text,
   approved_at: num.nullable(),
   approval_valid: z.boolean(),
+  opted_out: z.boolean(),
   title: text.nullable(),
   job_id: text.nullable(),
   attachments: z.array(
@@ -369,7 +370,7 @@ function DraftCard({
   const action = useAction()
   const outstanding = item.delivery.find((d) => d.state === 'uncertain')
   const reserved = item.delivery.some((d) => d.state === 'reserved' && d.created + 300 > Date.now() / 1000)
-  const editable = !outstanding && !reserved && ['review', 'approved'].includes(item.state)
+  const editable = !item.opted_out && !outstanding && !reserved && ['review', 'approved'].includes(item.state)
   const job = item.job_id
   const close = () => setMode('read')
   return (
@@ -402,6 +403,7 @@ function DraftCard({
       ) : (
         <Payload item={item} />
       )}
+      {item.opted_out && <p className="notice">This contact requested no further outreach.</p>}
       {item.state === 'approved' && !item.approval_valid && (
         <p className="notice">This approval is stale. Edit and review the current draft.</p>
       )}
@@ -441,7 +443,7 @@ function DraftCard({
                 )}
               </>
             )}
-            {item.state === 'sent' && item.action !== 'connection_request' && (
+            {!item.opted_out && item.state === 'sent' && item.action !== 'connection_request' && (
               <button
                 disabled={action.busy}
                 onClick={async () => {

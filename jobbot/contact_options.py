@@ -117,6 +117,8 @@ def _profile_url(value: str) -> str:
 
 
 def _address(value: str) -> str:
+    if not isinstance(value, str):
+        return ""
     if len(value) > 254 or not re.fullmatch(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+", value):
         return ""
     try:
@@ -129,11 +131,20 @@ def _address(value: str) -> str:
         len(domain) < 2
         or len(local) > 64
         or re.split(r"[+._-]", local)[0] in _SHARED
-        or local in {"no-reply", "noreply", "do-not-reply"}
+        or local.partition("+")[0] in {"no-reply", "noreply", "do-not-reply"}
         or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", x, re.I) for x in domain)
     ):
         return ""
     return value.casefold()
+
+
+def published_email(recipient: str, observation: str) -> str:
+    address = _address(recipient)
+    if not address or not re.search(
+        rf"(?<![\w.!#$%&'*+/=?^_\x60{{|}}~@-]){re.escape(address)}(?![\w@-]|\.\w)", observation, re.I
+    ):
+        return ""
+    return address
 
 
 def verified_email(item: ContactObservation, *, name: str, public: bool) -> str:
