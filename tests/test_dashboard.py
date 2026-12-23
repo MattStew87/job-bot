@@ -494,3 +494,84 @@ def test_repair_review_queue_and_withdrawal_in_dashboard(repair_job, dashboard, 
     dialog.get_by_role("button", name="History", exact=True).click()
     expect(dialog.get_by_text("Posting corrections", exact=True)).to_be_visible()
     fits(p)
+
+
+@pytest.fixture
+def ambiguous_records(store):
+    from factory import configured, posting
+    from test_inbox import letter
+
+    from jobbot import inbox, jobs
+
+    configured(store, active=False)
+    jobs.import_job(
+        store, posting(description="Build tools for simulations. German fluency is mandatory.")
+    )
+    with store.tx() as db:
+        inbox.ingest(
+            db,
+            letter(1, "Interview invitation", "Please schedule an interview. Write to hr@example.test."),
+        )
+
+
+def test_selected_review_excerpts_and_private_handoffs_on_mobile(ambiguous_records, dashboard, store):
+    import json
+
+    from jobbot import inbox, models
+
+    p = dashboard
+    p.set_viewport_size({"width": 390, "height": 844})
+    p.get_by_role("button", name="Roles to assess 1").click()
+    p.get_by_role("button", name="Example Works", exact=False).click()
+    for purpose, choice in (("qualification", "Gap"), ("inbox", "Please schedule an interview")):
+        if purpose == "inbox":
+            p.keyboard.press("Escape")
+            goto(p, "Overview")
+            p.get_by_role("button", name="Inbox matches to review 1").click()
+            p.get_by_role("button", name="Interview invitation", exact=False).click()
+        p.get_by_role("button", name="Review with selected evidence").click()
+        export = p.get_by_role("button", name="Prepare for Dot")
+        expect(export).to_be_disabled()
+        selected = p.get_by_role("checkbox", name=choice, exact=False)
+        selected.check()
+        export.click()
+        output = p.get_by_label("Private handoff")
+        expect(output).to_be_visible()
+        payload = json.loads(output.input_value())
+        assert payload["advisory_only"] and payload["purpose"] == purpose
+        assert len(payload["item"]["evidence"]) == 1 and "@" not in str(payload)
+        expect(p.get_by_role("button", name="Request paid review")).to_have_count(0)
+        fits(p)
+        selected.uncheck()
+        expect(output).to_have_count(0)
+    assert not models.model_usage(store)["attempts"]
+    assert inbox.list_mail(store, review=True)[0]["job_id"] is None
+
+
+def test_draft_and_citations_follow_selected_opening_in_grouped_questions(realistic, dashboard, store):
+    from jobbot.db import dump
+
+    with store.tx() as db:
+        for number, job in enumerate(realistic["questions"], 1):
+            db.execute(
+                "UPDATE questions SET suggestion=?,evidence=? WHERE job_id=?",
+                (
+                    f"Draft for job {number}",
+                    dump([{"id": "role", "text": f"Role for job {number}"}]),
+                    job,
+                ),
+            )
+    p = dashboard
+    p.get_by_role("button", name="Application questions 1").click()
+    expect(p.get_by_text("Draft for job 1", exact=True)).to_be_visible()
+    p.get_by_role("button", name="Use and edit").click()
+    expect(p.get_by_label("Your answer")).to_have_value("Draft for job 1")
+    p.get_by_role("radio", name="Use answer for").last.check()
+    expect(p.get_by_text("Draft for job 2", exact=True)).to_be_visible()
+    expect(p.get_by_text("Role for job 2", exact=True)).to_be_visible()
+    expect(p.get_by_text("Draft for job 1", exact=True)).to_have_count(0)
+    expect(p.get_by_label("Your answer")).to_have_value("")
+    p.get_by_role("button", name="Use and edit").click()
+    expect(p.get_by_label("Your answer")).to_have_value("Draft for job 2")
+    p.get_by_role("radio", name="Use answer for").first.check()
+    expect(p.get_by_label("Your answer")).to_have_value("Draft for job 1")

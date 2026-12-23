@@ -10,13 +10,28 @@ const questions = z.array(
   z.object({
     id: str,
     scope: str,
-    suggestion: str.nullable(),
-    evidence: z.array(excerpt),
     field: z.object({ prompt: str, description: str, kind: str, options: z.array(str) }),
-    jobs: z.array(z.object({ id: str, job_id: str, title: str, company: str })).min(1),
+    jobs: z
+      .array(
+        z.object({
+          id: str,
+          job_id: str,
+          title: str,
+          company: str,
+          suggestion: str.nullable(),
+          evidence: z.array(excerpt),
+        }),
+      )
+      .min(1),
   }),
 )
-const preview = z.object({ draftable: z.boolean(), items: z.array(excerpt), version: str })
+const preview = z.object({
+  question: str,
+  draftable: z.boolean(),
+  items: z.array(excerpt),
+  version: str,
+  configured: z.boolean(),
+})
 const draft = z.object({ suggestion: str.nullable(), evidence: z.array(excerpt) })
 const messages = z.array(
   z.object({
@@ -67,14 +82,19 @@ export function Questions() {
 
 function Question({ item: q }: { item: z.infer<typeof questions>[number] }) {
   const { inspect } = useApp()
-  const [answer, setAnswer] = useState('')
+  const [answers, setAnswers] = useState<Record<string, string>>({})
   const [reuse, setReuse] = useState(false)
   const [selected, setSelected] = useState([q.id])
   const [show, setShow] = useState(false)
   const action = useAction()
   const { field } = q
   const current = q.jobs.filter((j) => selected.includes(j.id))
-  const selectedId = current[0]?.id
+  const opening = current[0]
+  const selectedId = opening?.id
+  const answer = selectedId ? (answers[selectedId] ?? '') : ''
+  function setAnswer(value: string) {
+    if (selectedId) setAnswers((previous) => ({ ...previous, [selectedId]: value }))
+  }
   return (
     <form
       className="panel pad stack"
@@ -145,17 +165,17 @@ function Question({ item: q }: { item: z.infer<typeof questions>[number] }) {
             <FileSearch size={16} />
             Review supporting evidence <ChevronDown size={15} />
           </button>
-          {show && <DraftEvidence id={q.id} />}
+          {show && selectedId && <Evidence target={{ question_id: selectedId }} />}
         </>
       )}
-      {q.suggestion && (
+      {opening?.suggestion && (
         <div className="inset stack tight">
-          <h3>Suggested draft</h3>
-          <p className="prose">{q.suggestion}</p>
-          {q.evidence.map((e) => (
+          <h3>Suggested draft for {opening.company}</h3>
+          <p className="prose">{opening.suggestion}</p>
+          {opening.evidence.map((e) => (
             <small key={e.id}>{e.text}</small>
           ))}
-          <button type="button" onClick={() => setAnswer(q.suggestion || '')}>
+          <button type="button" onClick={() => setAnswer(opening.suggestion || '')}>
             Use and edit
           </button>
         </div>
@@ -163,7 +183,7 @@ function Question({ item: q }: { item: z.infer<typeof questions>[number] }) {
       <label>
         Your answer
         {field.options.length ? (
-          <select value={answer} required onChange={(e) => setAnswer(e.target.value)}>
+          <select value={answer} disabled={!selectedId} required onChange={(e) => setAnswer(e.target.value)}>
             <option value="">Choose an answer</option>
             {field.options.map((o) => (
               <option key={o}>{o}</option>
@@ -174,6 +194,7 @@ function Question({ item: q }: { item: z.infer<typeof questions>[number] }) {
             required
             maxLength={5000}
             rows={field.kind === 'textarea' ? 5 : 2}
+            disabled={!selectedId}
             value={answer}
             onChange={(e) => setAnswer(e.target.value)}
           />
@@ -189,31 +210,62 @@ function Question({ item: q }: { item: z.infer<typeof questions>[number] }) {
   )
 }
 
-function DraftEvidence({ id }: { id: string }) {
-  const { status } = useApp()
-  const { data, error } = useQuery('question_evidence', preview, { question_id: id }, false)
-  const [ids, select] = useState<string[]>([])
-  const [note, setNote] = useState('')
-  const [handoff, setHandoff] = useState('')
-  const action = useAction()
+type ReviewTarget = { purpose: 'qualification' | 'inbox'; subject_id: string }
+type Target = ReviewTarget | { question_id: string }
+
+export function ReviewAdvice(target: ReviewTarget) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button type="button" className="text" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <FileSearch size={16} />
+        Review with selected evidence <ChevronDown size={15} />
+      </button>
+      {open && <Evidence target={target} />}
+    </>
+  )
+}
+
+function Evidence({ target }: { target: Target }) {
+  const isAnswer = 'question_id' in target
+  const { data, error } = useQuery(isAnswer ? 'question_evidence' : 'review_evidence', preview, target, false)
   if (!data) return <Loading error={error} />
   if (!data.draftable || !data.items.length)
-    return <p>Enter a direct personal answer. No supported drafting context is available.</p>
-  const params = { question_id: id, version: data.version, evidence_ids: ids }
+    return (
+      <p>
+        {isAnswer
+          ? 'Enter a direct personal answer. No supported drafting context is available.'
+          : 'Review this record directly. No suitable excerpts are available.'}
+      </p>
+    )
+  return <EvidenceSelection key={data.version} target={target} data={data} />
+}
+
+function EvidenceSelection({ target, data }: { target: Target; data: z.infer<typeof preview> }) {
+  const { status } = useApp()
+  const isAnswer = 'question_id' in target
+  const [ids, select] = useState<string[]>([])
+  const [advice, setAdvice] = useState<z.infer<typeof draft>>()
+  const [handoff, setHandoff] = useState('')
+  const action = useAction()
+  const params = { ...target, version: data.version, evidence_ids: ids }
   const disabled = action.busy || ids.length === 0
   return (
     <div className="inset stack">
+      <strong>{data.question}</strong>
       <p>
-        Choose what to include with the question. A local handoff prepares text for your own review. A paid
-        draft sends the selected material to the configured API.
+        Check each excerpt for personal details. Preparing a handoff keeps the text here. A paid request sends
+        the question and selected excerpts to the configured API.
       </p>
       {data.items.map((item) => (
         <label className="check" key={item.id}>
           <input
             type="checkbox"
+            disabled={action.busy}
             checked={ids.includes(item.id)}
             onChange={(e) => {
               setHandoff('')
+              setAdvice(undefined)
               select(e.target.checked ? [...ids, item.id] : ids.filter((x) => x !== item.id))
             }}
           />
@@ -230,29 +282,31 @@ function DraftEvidence({ id }: { id: string }) {
             disabled={disabled}
             onClick={() =>
               action.run(async () =>
-                setHandoff(JSON.stringify(await call('answer_handoff', { ...params, route }), null, 2)),
+                setHandoff(
+                  JSON.stringify(
+                    await call(isAnswer ? 'answer_handoff' : 'review_handoff', { ...params, route }),
+                    null,
+                    2,
+                  ),
+                ),
               )
             }
           >
             Prepare for {pretty(route)}
           </button>
         ))}
-        {status.permissions.models && (
+        {status.permissions.models && data.configured && (
           <button
             type="button"
             disabled={disabled || status.paused}
             onClick={() =>
               action.run(async () => {
-                const result = await read('suggest_answer', draft, params)
-                setNote(
-                  result.suggestion
-                    ? 'Review the new draft below.'
-                    : 'No supported draft returned. Check evidence and budget.',
-                )
+                setAdvice(undefined)
+                setAdvice(await read(isAnswer ? 'suggest_answer' : 'suggest_review', draft, params))
               })
             }
           >
-            Request paid draft
+            {isAnswer ? 'Request paid draft' : 'Request paid review'}
           </button>
         )}
       </div>
@@ -262,7 +316,22 @@ function DraftEvidence({ id }: { id: string }) {
           <textarea rows={7} readOnly value={handoff} />
         </label>
       )}
-      {note && <p>{note}</p>}
+      {advice &&
+        (!advice.suggestion ? (
+          <p>No suggestion returned. Check the evidence and budget.</p>
+        ) : isAnswer ? (
+          <p>Review the new draft below.</p>
+        ) : (
+          <div className="stack tight" role="status">
+            <h3>Suggested interpretation</h3>
+            <p className="prose">{advice.suggestion}</p>
+            <strong>Cited evidence</strong>
+            {advice.evidence.map((e) => (
+              <small key={e.id}>{e.text}</small>
+            ))}
+            <small>Check the original before deciding. No status or approval has changed.</small>
+          </div>
+        ))}
       <Alert error={action.error} />
     </div>
   )
@@ -365,6 +434,7 @@ function Message({ item: m, inJob }: { item: z.infer<typeof messages>[number]; i
             </p>
           )}
           <p className="prose">{m.body}</p>
+          {!!m.review && <ReviewAdvice purpose="inbox" subject_id={m.id} />}
           {m.links.map((link, i) => (
             <div className="inline wrap" key={link}>
               <LinkOut url={link}>Job link {i + 1}</LinkOut>

@@ -37,9 +37,10 @@ def excerpts(db, job_id, prompt):
     pool = []
 
     def add(name, text, *, always=False):
-        clean = " ".join(text.split())[:700]
-        if not clean or SENSITIVE.search(clean):
+        clean = " ".join(text.split())
+        if not clean or SENSITIVE.search(clean) or knowledge.VERIFICATION.search(clean):
             return
+        clean = clean[:700]
         score = sum(term in clean.lower() for term in terms)
         if score or always:
             pool.append((score, {"id": name, "text": clean}))
@@ -98,6 +99,7 @@ def review(db, question_id):
     items = excerpts(db, q["job_id"], prompt) if draftable else []
     return {
         "question": prompt.strip(),
+        "configured": "answer_draft" in setting(db, "model_settings", {}),
         "items": items,
         "draftable": draftable,
         "version": fingerprint([q["id"], prompt, items]),
@@ -112,7 +114,7 @@ def question_evidence(store, question_id: str):
 
 def selected(preview, version, ids):
     require(
-        preview["draftable"] and preview["version"] == version, "Refresh the evidence before drafting."
+        preview["draftable"] and preview["version"] == version, "Refresh the evidence before continuing."
     )
     items = [item for item in preview["items"] if item["id"] in ids]
     require(items and len(items) == len(ids), "Choose current evidence for this question.")
@@ -151,3 +153,121 @@ def answer_handoff(
     preview = question_evidence(store, question_id)
     items = selected(preview, version, evidence_ids)
     return models.build_handoff(route, "answer_draft", items, question=preview["question"])
+
+
+ReviewPurpose = Literal["qualification", "inbox"]
+
+
+def qualification_evidence(db, job_id):
+    job = jobs.normalize_job(jobs.job_data(db, job_id))
+    app = jobs.application(db, job_id)
+    grade = jobs.evaluate_job(db, job, job_id)
+    require(
+        app["stage"] == "review" and not app["stopped"] and grade["questions"],
+        "Choose a posting with open qualification questions.",
+    )
+    questions = grade["questions"]
+    items = [
+        {"id": f"gap:{index}", "text": q[:700]}
+        for index, q in enumerate(questions, 1)
+        if not SENSITIVE.search(q) and not knowledge.VERIFICATION.search(q)
+    ][:4]
+    if items:
+        items.extend(excerpts(db, job_id, " ".join(questions)))
+    return (
+        "What does the selected evidence establish about these requirements? Identify missing facts to verify.",
+        items[:8],
+        jobs.evidence_scope(db, job_id, job),
+    )
+
+
+def inbox_evidence(db, message_id):
+    from .inbox import review_excerpt
+
+    msg = one(db, "SELECT * FROM mail_messages WHERE id=? AND review=1", (message_id,))
+    require(msg, "Choose a message that still needs review.")
+    text = review_excerpt(msg)
+    items = []
+    raw = msg["subject"] + "\n" + msg["body"]
+    if not (
+        knowledge.VERIFICATION.search(raw)
+        or SENSITIVE.search(text["excerpt"])
+        or re.search(r"\b(?:password|token|secret|api key)\b", raw, re.I)
+    ):
+        note = "Partial message" if text["truncated"] else "Message"
+        items.append({"id": "message", "text": note + " — " + text["excerpt"]})
+        items.append(
+            {
+                "id": "classification",
+                "text": f"Local category is {msg['category']}. "
+                + (
+                    "The mail provider verified the sender."
+                    if msg["verified"]
+                    else "The sender is unverified."
+                ),
+            }
+        )
+        if msg["job_id"]:
+            job = jobs.job_data(db, msg["job_id"])
+            role = f"{job['title']} at {job['company']} {job.get('requisition', '')}".strip()
+            if not SENSITIVE.search(role) and not knowledge.VERIFICATION.search(role):
+                items.append({"id": "linked-role", "text": role[:700]})
+    return (
+        "What kind of message is this? Flag indications of a different opportunity or a missing match. Do not infer proof of submission.",
+        items,
+        [msg["job_id"], msg["category"], msg["verified"]],
+    )
+
+
+@tool(owner=True)
+def review_evidence(store, purpose: ReviewPurpose, subject_id: str):
+    with store.tx(write=False) as db:
+        require(purpose in {"qualification", "inbox"}, "Unknown review type.")
+        source = qualification_evidence if purpose == "qualification" else inbox_evidence
+        question, items, scope = source(db, subject_id)
+        return {
+            "question": question,
+            "configured": purpose in setting(db, "model_settings", {}),
+            "items": items,
+            "draftable": bool(items),
+            "version": fingerprint([purpose, subject_id, scope, question, items]),
+        }
+
+
+@tool(owner=True)
+def review_handoff(
+    store,
+    purpose: ReviewPurpose,
+    subject_id: str,
+    version: str,
+    evidence_ids: list[str],
+    route: Literal["dot", "codex"],
+):
+    preview = review_evidence(store, purpose, subject_id)
+    return models.build_handoff(
+        route, purpose, selected(preview, version, evidence_ids), question=preview["question"]
+    )
+
+
+def review_suggestion(store, purpose, subject_id, version, evidence_ids, *, provider=None):
+    with store.tx(write=False) as db:
+        graph.active(db)
+    preview = review_evidence(store, purpose, subject_id)
+    items = selected(preview, version, evidence_ids)
+    result = models.decide(store, purpose, items, question=preview["question"], provider=provider)
+    if not result:
+        return {"suggestion": None, "evidence": []}
+    with store.tx(write=False) as db:
+        graph.active(db)
+    selected(review_evidence(store, purpose, subject_id), version, evidence_ids)
+    return {
+        "suggestion": result["text"],
+        "evidence": [item for item in items if item["id"] in result["citations"]],
+    }
+
+
+@tool(owner=True)
+def suggest_review(
+    store, purpose: ReviewPurpose, subject_id: str, version: str, evidence_ids: list[str]
+):
+    return review_suggestion(store, purpose, subject_id, version, evidence_ids)

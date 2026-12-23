@@ -272,7 +272,12 @@ def needs_answer(store):
                     "jobs": [],
                 },
             )
-            group["jobs"].append({k: q[k] for k in ("id", "job_id", "title", "company")})
+            group["jobs"].append(
+                {
+                    **{k: q[k] for k in ("id", "job_id", "title", "company", "suggestion")},
+                    "evidence": json.loads(q["evidence"] or "[]"),
+                }
+            )
         return list(groups.values())
 
 

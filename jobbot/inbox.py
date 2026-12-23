@@ -320,6 +320,19 @@ def list_mail(store, review: bool = False, job_id: str | None = None, before: in
         return items
 
 
+def review_excerpt(msg):
+    excerpt = re.sub(
+        r"(?<!\S)\S*@\S+|https?://\S+|\+?\d[ ()-]*(?:\d[ ()-]*){8,}",
+        "[omitted]",
+        msg["subject"] + "\n" + msg["body"],
+        flags=re.I,
+    )
+    return {
+        "excerpt": excerpt[:600],
+        "truncated": len(excerpt) > 600 or len(msg["body"]) >= 40000,
+    }
+
+
 @tool()
 def review_mail_context(store, node_id: str, token: str):
     with store.tx(write=False) as db:
@@ -327,16 +340,11 @@ def review_mail_context(store, node_id: str, token: str):
         require(node["step"] == "review_mail", "Claim a mail review first.")
         msg = one(db, "SELECT * FROM mail_messages WHERE node_id=? AND review=1", (node_id,))
         require(msg, "Message already handled.")
-        excerpt = msg["subject"] + "\n" + msg["body"]
-        excerpt = re.sub(
-            r"(?<!\S)\S*@\S+|https?://\S+|\+?\d[ ()-]*(?:\d[ ()-]*){8,}", "[omitted]", excerpt
-        )
         return {
             "category": msg["category"],
             "sender_domain": msg["sender"].partition("@")[2],
             "verified": bool(msg["verified"]),
-            "excerpt": excerpt[:600],
-            "truncated": len(excerpt) > 600 or len(msg["body"]) >= 40000,
+            **review_excerpt(msg),
             "received": msg["received_at"],
         }
 

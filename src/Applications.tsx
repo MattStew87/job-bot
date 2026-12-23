@@ -28,7 +28,7 @@ import {
   useApp,
   useQuery,
 } from './ui'
-import { Questions, Messages, Verification } from './Review'
+import { Questions, Messages, Verification, ReviewAdvice } from './Review'
 import { CorrectPosting, Requirement, editablePosting, reviewSchema } from './PostingReview'
 
 const tabs = {
@@ -660,6 +660,9 @@ function MainDetail({ data }: { data: Detail }) {
             <button className="text" onClick={() => go('Settings', 'profile')}>
               Check your profile <ArrowRight size={14} />
             </button>
+            {a.stage === 'review' && review.editable && (
+              <ReviewAdvice key={review.revision} purpose="qualification" subject_id={job_id} />
+            )}
           </>
         )}
         {Object.keys(review.evidence).map((q) => (

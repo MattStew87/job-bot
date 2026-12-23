@@ -10,6 +10,8 @@ Use when a claimed form reveals new fields. Collect the visible prompt, separate
 
 Check for either an explicit evidence reference per answer or a saved Needs answer state. Do not include the answers in a public report.
 
+For longer answers, the owner can [select evidence for a draft](../../docs/models.md#review-a-specific-item). In a group, select the opening first. Each opening has its own suggestion and citations. If reusing an answer, check that it fits every selected role.
+
 ```mermaid
 flowchart LR
   Observe --> Retrieve --> Fill --> More{New fields?}

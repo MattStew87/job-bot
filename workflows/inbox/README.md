@@ -19,6 +19,8 @@ Choose a check interval in Settings. The first [Gmail sync](https://developers.g
 3. Compare the requisition, role and verified domain with the current openings. Stop when evidence is missing or conflicting. Submit a brief proposed interpretation or blocker with `report_task`. A completed note appears with the original message in **Inbox matches to review**. The owner checks both before changing the link or outcome.
 4. Verify the claim has ended. Check for a separate application proof before counting a submission. A corrected receipt can restore uncertainty. Never retry from a mail review.
 
+The owner can request [an optional interpretation](../../docs/models.md#review-a-specific-item) for a message awaiting review. The owner chooses the excerpts and checks them against the original. Advice cannot establish a receipt or update a link.
+
 **Start** — A local worker checks Gmail independently of Dot. Read from the last saved mailbox position.
 
 ```mermaid
