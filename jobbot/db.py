@@ -97,9 +97,9 @@ class Store:
         db.execute("PRAGMA synchronous=FULL")
         return db
 
-    def worker_lock(self):
+    def worker_lock(self, timeout=0):
         """Keep this separate connection open until all work has stopped."""
-        slot = sqlite3.connect(private_path(self.root / "worker.lock"), timeout=0)
+        slot = sqlite3.connect(private_path(self.root / "worker.lock"), timeout=timeout)
         try:
             slot.execute("BEGIN EXCLUSIVE")
         except sqlite3.Error as exc:

@@ -101,3 +101,26 @@ def test_a_second_worker_cannot_replace_a_live_owner_after_a_clock_jump(store):
     finally:
         second.stop()
         first.stop()
+
+
+def test_stop_waits_for_worker_after_dashboard_goes_offline(store):
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import closing
+
+    port = 8720
+    with store.tx() as db:
+        save_setting(db, "worker", {"id": "ending", "at": now(), "port": port})
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with closing(store.worker_lock()):
+            stop = pool.submit(invoke, store, port, "stop")
+            with pytest.raises(TimeoutError):
+                stop.result(timeout=1)
+            with store.tx(write=False) as db:
+                assert setting(db, "shutdown") == "ending"
+        assert stop.result(timeout=5)["stopped"] is True
+    with store.tx(write=False) as db:
+        assert not setting(db, "worker")
+
+
+def test_stop_without_server_remains_safe_to_repeat(store):
+    assert invoke(store, 8787, "stop") == {"requested": False, "stopped": True}

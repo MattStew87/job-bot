@@ -33,11 +33,29 @@ function Test-JobBotServer {
 
 try {
     if ($Action -eq "Install") {
-        if (-not (Test-Path -LiteralPath $executable)) {
-            if ($Python) { & $Python -m venv .venv }
-            elseif (Get-Command py.exe -ErrorAction SilentlyContinue) { & py.exe -3.12 -m venv .venv }
-            elseif (Get-Command python.exe -ErrorAction SilentlyContinue) { & python.exe -m venv .venv }
-            else { throw "Provide Python 3.12 with -Python or install it first." }
+        if (-not (Get-Command node.exe -ErrorAction SilentlyContinue) -or
+            -not (Get-Command npm.cmd -ErrorAction SilentlyContinue) -or
+            [version](& node.exe -p "process.versions.node") -lt [version]"22.12.0") {
+            throw "Install Node 22.12 or later with npm before building Job Bot."
+        }
+        $installed = Test-Path -LiteralPath $executable
+        $launcherArgs = @()
+        if ($installed) { $Python = $executable }
+        elseif (-not $Python) {
+            if (Get-Command py.exe -ErrorAction SilentlyContinue) {
+                $Python = "py.exe"
+                $launcherArgs = @("-3.12")
+            } elseif (Get-Command python.exe -ErrorAction SilentlyContinue) {
+                $Python = "python.exe"
+            } else { throw "Provide Python 3.12 with -Python or install it first." }
+        }
+        & $Python @launcherArgs -c "import sys; sys.exit(sys.version_info[:2] != (3, 12))"
+        if ($LASTEXITCODE) {
+            if ($installed) { throw "The project .venv needs Python 3.12. Recreate it with that version." }
+            throw "Provide a working Python 3.12 executable with -Python."
+        }
+        if (-not $installed) {
+            & $Python @launcherArgs -m venv .venv
             if ($LASTEXITCODE) { throw "Could not create the virtual environment." }
         }
         Invoke-JobBotPython -m pip install --only-binary=:all: -r requirements.txt
@@ -60,14 +78,7 @@ try {
             }
             Invoke-JobBotPython -m jobbot health
         }
-        "Stop" {
-            Invoke-JobBotPython -m jobbot --port $Port stop
-            $limit = [DateTime]::UtcNow.AddSeconds(30)
-            while (Test-JobBotServer) {
-                if ([DateTime]::UtcNow -ge $limit) { throw "Worker still running. Check the selected data directory and port." }
-                Start-Sleep -Milliseconds 400
-            }
-        }
+        "Stop" { Invoke-JobBotPython -m jobbot --port $Port stop }
         "Dev" { Invoke-JobBotNpm run dev }
         "ExportStartup" { Invoke-JobBotPython -m jobbot --port $Port export-startup }
         "Verify" {

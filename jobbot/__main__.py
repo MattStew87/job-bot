@@ -5,6 +5,7 @@ import socket
 import sqlite3
 import sys
 import webbrowser
+from contextlib import closing
 from http.client import HTTPConnection, HTTPException
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -154,7 +155,10 @@ def run(args):
                 if worker.get("id"):
                     require(worker.get("port") == args.port, "Check the selected worker port.")
                     save_setting(db, "shutdown", worker["id"])
-            return {"requested": bool(worker)}
+            with closing(store.worker_lock(timeout=120)), store.tx() as db:
+                if worker and setting(db, "worker", {}).get("id") == worker["id"]:
+                    save_setting(db, "worker", {})
+            return {"requested": bool(worker), "stopped": True}
         case "open":
             require(ready(store, args.port), "Start Job Bot for this data directory and port first.")
             url = f"http://127.0.0.1:{args.port}/#login={launch_key(store)}"
