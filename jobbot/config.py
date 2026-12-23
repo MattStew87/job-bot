@@ -79,6 +79,12 @@ def authorized(db):
     return permissions.get("applications") is True and permissions.get("policy") == policy(db)
 
 
+def active_channels(permissions):
+    if permissions.get("outreach") is not True:
+        return []
+    return [name for name in ("email", "linkedin") if name in permissions.get("channels", [])]
+
+
 def revoke_applications(db):
     db.execute(
         "UPDATE questions SET suggestion=NULL,evidence=NULL WHERE answer_id IS NULL AND suggestion IS NOT NULL"

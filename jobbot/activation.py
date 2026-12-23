@@ -72,7 +72,7 @@ def authorize(store, permission, confirm=terminal):
         permissions = setting(db, "permissions", {})
         if permission in {"email", "linkedin"}:
             outreach.revoke_pending(db)
-            permissions["channels"] = sorted(set(permissions.get("channels", [])) | {permission})
+            permissions["channels"] = sorted(set(config.active_channels(permissions)) | {permission})
             permissions["outreach"] = True
             save_setting(db, "send_due", 0)
         else:
@@ -89,7 +89,7 @@ def disable_permission(store, permission: Permission):
     with store.tx() as db:
         permissions = setting(db, "permissions", {})
         if permission in {"email", "linkedin"}:
-            permissions["channels"] = sorted(set(permissions.get("channels", [])) - {permission})
+            permissions["channels"] = sorted(set(config.active_channels(permissions)) - {permission})
             permissions["outreach"] = bool(permissions["channels"])
             outreach.revoke_pending(db)
         else:

@@ -84,3 +84,18 @@ def test_change_to_model_spend_requires_fresh_consent(store, monkeypatch):
         store, "answer_draft", model.model_copy(update={"daily_budget_microusd": 100})
     )
     assert not models.model_settings(store)["permitted"]
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_disabled_outreach_cannot_restore_a_stale_channel_during_a_permission_change(store, enabled):
+    from jobbot.db import save_setting
+
+    with store.tx() as db:
+        save_setting(db, "permissions", {"outreach": False, "channels": ["email"]})
+    if enabled:
+        activation.authorize(store, "linkedin", lambda x: x)
+    else:
+        activation.disable_permission(store, "linkedin")
+    result = system.system_status(store)["permissions"]
+    assert result["channels"] == (["linkedin"] if enabled else [])
+    assert result["outreach"] is enabled

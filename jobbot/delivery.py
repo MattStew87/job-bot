@@ -40,7 +40,7 @@ def deliver_email(store, draft_id, *, client=None):
     reservation = outreach.reserve_outreach_dispatch(store, draft_id, **channel)
     attempt_id, token = reservation["attempt_id"], reservation["token"]
     payload = outreach.consume_outreach_dispatch(store, attempt_id, token, **channel)
-    internet_id = f"<{attempt_id}@{sender.mailbox.rsplit('@', 1)[1]}>"
+    internet_id = outreach.email_message_id(attempt_id, sender.mailbox)
     try:
         proof = sender.send(
             recipient=payload["recipient"],
@@ -165,7 +165,10 @@ def resolve_outreach(
     receipt = {"payload_digest": attempt["payload_digest"], "message_id": proof}
     if attempt["channel"] == "email":
         require(
-            thread_id and internet_message_id and gmail._MESSAGE_ID.fullmatch(internet_message_id),
+            thread_id
+            and gmail._ID.fullmatch(thread_id)
+            and internet_message_id
+            and gmail._MESSAGE_ID.fullmatch(internet_message_id),
             "Include the Gmail thread and original Message-ID.",
         )
         receipt.update(thread_id=thread_id, internet_message_id=internet_message_id)

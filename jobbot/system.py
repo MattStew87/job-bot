@@ -1,5 +1,5 @@
 from .commands import tool
-from .config import authorized
+from .config import active_channels, authorized
 from .db import event, now, one, require, rows, save_setting, setting, verify
 from .scheduler import local_time, schedule
 
@@ -19,9 +19,7 @@ def system_status(store):
             "permissions": {
                 "applications": authorized(db),
                 "outreach": permissions.get("outreach") is True,
-                "channels": permissions.get("channels", [])
-                if permissions.get("outreach") is True
-                else [],
+                "channels": active_channels(permissions),
                 "models": permissions.get("models") is True,
             },
             "connections": {

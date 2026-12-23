@@ -107,7 +107,7 @@ def _web_url(value: str) -> str:
     return ""
 
 
-def _profile_url(value: str) -> str:
+def linkedin_profile(value: str) -> str:
     parts = urlsplit(_web_url(value))
     host = parts.hostname or ""
     if host == "linkedin.com" or host.endswith(".linkedin.com"):
@@ -262,7 +262,7 @@ def verified_linkedin_message(
         item,
         channel="linkedin_message",
         name=_clean(name),
-        profile_url=_profile_url(profile_url),
+        profile_url=linkedin_profile(profile_url),
         first_degree=marker if _FIRST_DEGREE.fullmatch(marker) else "",
     )
     return evidence
@@ -271,7 +271,7 @@ def verified_linkedin_message(
 def verified_linkedin_connection(item: ContactObservation, *, name: str, profile_url: str) -> str:
     """Return the label of an available profile invitation."""
     evidence, _ = _linkedin_option(
-        item, channel="linkedin_connection", name=_clean(name), profile_url=_profile_url(profile_url)
+        item, channel="linkedin_connection", name=_clean(name), profile_url=linkedin_profile(profile_url)
     )
     return evidence
 
@@ -297,8 +297,8 @@ def inspect_contact_options(
         for field, limit in (("label", 300), ("description", 300), ("visible_text", 300), ("href", 2000))
     ):
         raise ValueError("Provide at most 100 short contact observations.")
-    profile = _profile_url(source_url)
-    expected_profile = _profile_url(profile_url)
+    profile = linkedin_profile(source_url)
+    expected_profile = linkedin_profile(profile_url)
     if profile_url and not expected_profile:
         raise ValueError("Provide a LinkedIn person profile URL.")
     if name.casefold() != observed_name.casefold() or (

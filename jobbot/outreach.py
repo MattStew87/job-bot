@@ -9,8 +9,9 @@ from typing import NotRequired
 
 from typing_extensions import TypedDict
 
-from . import mail_rules
+from . import graph, mail_rules
 from .commands import tool
+from .config import active_channels
 from .db import dump, event, key, now, one, require, rows, setting
 
 RESERVATION_SECONDS = 300
@@ -356,7 +357,7 @@ def approve_outreach_batch(store, selections: list[ReviewSelection]):
     require(len(set(identifiers)) == len(identifiers), "Select each message once.")
     with store.tx() as db:
         permissions = setting(db, "permissions", {})
-        live = permissions.get("channels", []) if permissions.get("outreach") is True else []
+        live = active_channels(permissions)
         for item in selections:
             draft = _draft(db, item["draft_id"])
             digest, payload = _check_review(db, draft, item["digest"])
@@ -402,22 +403,21 @@ def decline_outreach(store, draft_id: str, expected_digest: str):
 
 
 def _delivery_permitted(db):
-    from .graph import active
-
     permissions = setting(db, "permissions", {})
     require(
         isinstance(permissions, dict) and permissions.get("outreach") is True, "Outreach is disabled."
     )
-    active(db)
+    graph.active(db)
 
 
-def revoke_pending(db, *, document_id=None):
+def revoke_pending(db, *, document_id=None, channel=None):
     pending = rows(
         db,
         """SELECT d.id FROM outreach_drafts d WHERE d.state='approved'
+        AND (? IS NULL OR d.channel=?)
         AND (? IS NULL OR ? IN (SELECT value FROM json_each(d.document_ids)))
         AND NOT EXISTS (SELECT 1 FROM outreach_attempts a WHERE a.draft_id=d.id AND a.state='uncertain')""",
-        (document_id, document_id),
+        (channel, channel, document_id, document_id),
     )
     for draft in pending:
         db.execute(
@@ -537,12 +537,15 @@ def reconcile_outreach_delivery(store, attempt_id: str, receipt: DeliveryReceipt
         thread_id = receipt.get("thread_id")
         internet_message_id = receipt.get("internet_message_id")
         require(
-            isinstance(message_id, str) and 0 < len(message_id.strip()) <= 1000,
+            isinstance(message_id, str)
+            and message_id == message_id.strip()
+            and 0 < len(message_id) <= 1000,
             "A provider message ID is required.",
         )
         require(
             all(
-                value is None or (isinstance(value, str) and 0 < len(value.strip()) <= 1000)
+                value is None
+                or (isinstance(value, str) and value == value.strip() and 0 < len(value) <= 1000)
                 for value in (thread_id, internet_message_id)
             ),
             "Invalid delivery references.",
@@ -572,6 +575,8 @@ def reconcile_outreach_delivery(store, attempt_id: str, receipt: DeliveryReceipt
             "UPDATE outreach_drafts SET state='sent',updated=? WHERE id=?", (stamp, attempt["draft_id"])
         )
         event(db, "outreach_sent", attempt["draft_id"], attempt_id=attempt_id, message_id=message_id)
+        if attempt["channel"] == "email" and thread_id and internet_message_id:
+            _link_pending_replies(db, attempt_id, thread_id, internet_message_id)
         return _review(db, _draft(db, attempt["draft_id"]))
 
 
@@ -606,6 +611,10 @@ def record_outreach_nondelivery(store, attempt_id: str, token: str, evidence: st
                 (state, stamp, attempt["draft_id"]),
             )
             event(db, "outreach_not_delivered", attempt["draft_id"], attempt_id=attempt_id)
+            if state == "declined":
+                from .network import replenish
+
+                replenish(db, _draft(db, attempt["draft_id"])["candidate_id"])
         return _review(db, _draft(db, attempt["draft_id"]))
 
 
@@ -703,7 +712,7 @@ def get_networking_conversations(
 
 def _pause_outreach(db, conversation_id, message):
     stamp = now()
-    if mail_rules.opts_out(message):
+    if mail_rules.opts_out(message) and not _opted_out(db, conversation_id):
         event(db, "outreach_opt_out", conversation_id, message_id=message.get("id"))
     state = "declined" if _opted_out(db, conversation_id) else "review"
     db.execute(
@@ -711,27 +720,79 @@ def _pause_outreach(db, conversation_id, message):
            WHERE conversation_id=? AND state='reserved'""",
         (stamp, conversation_id),
     )
-    db.execute(
+    changed = db.execute(
         """UPDATE outreach_drafts SET state=?,approval=NULL,approved_at=NULL,
                   updated=?,revision=revision+1 WHERE conversation_id=? AND state IN ('review','approved')
-                  AND NOT EXISTS (SELECT 1 FROM outreach_attempts WHERE draft_id=outreach_drafts.id AND state='uncertain')""",
+                  AND NOT EXISTS (SELECT 1 FROM outreach_attempts WHERE draft_id=outreach_drafts.id AND state='uncertain')
+                  RETURNING candidate_id, action""",
         (state, stamp, conversation_id),
+    ).fetchall()
+    if state == "declined":
+        from .network import replenish
+
+        for draft in changed:
+            if draft["action"] != "followup":
+                replenish(db, draft["candidate_id"])
+
+
+def email_message_id(attempt_id: str, mailbox: str) -> str:
+    return f"<{attempt_id}@{mailbox.rsplit('@', 1)[1]}>"
+
+
+def _link_pending_replies(db, attempt_id, thread_id, internet_message_id):
+    pending = rows(
+        db,
+        """SELECT m.*, n.state AS node_state FROM events e
+           JOIN mail_messages m ON m.id=json_extract(e.details,'$.message_id')
+           JOIN nodes n ON n.id=m.node_id
+           WHERE e.kind='outreach_reply_pending' AND e.subject=?
+           AND json_extract(e.details,'$.in_reply_to')=? AND m.thread_id=?
+           AND m.verified AND m.review AND m.job_id IS NULL
+           AND m.conversation_id IS NULL AND m.linked_by IS NULL ORDER BY m.received_at""",
+        (attempt_id, internet_message_id, thread_id),
     )
+    for message in pending:
+        reply = match_reply(db, {**message, "sender_verified": True, "in_reply_to": internet_message_id})
+        if not reply:
+            continue
+        db.execute(
+            "UPDATE mail_messages SET category='networking',conversation_id=?,review=0 WHERE id=?",
+            (reply["conversation_id"], message["id"]),
+        )
+        if message["node_state"] not in graph.TERMINAL:
+            graph.transition(db, message["node_id"], "done", reason="Matched confirmed outreach.")
 
 
 def review_unmatched_reply(db, message):
     """Preserve conflicting reply evidence or a direct opt-out without guessing a thread."""
     if message.get("direction") in {"outbound", "sent"}:
         return False
+    sender = mail_rules.address(message["sender"])
     contact = one(
         db,
         """SELECT n.id FROM networking_identities i JOIN networking_conversations n ON n.contact_id=i.contact_id
            WHERE i.identity=?""",
-        ("email:" + mail_rules.address(message["sender"]),),
+        ("email:" + sender,),
     )
     if not contact:
         return False
-    if not mail_rules.opts_out(message) and not one(
+    attempt = one(
+        db,
+        """SELECT a.id FROM outreach_attempts a JOIN outreach_drafts d ON d.id=a.draft_id
+           WHERE a.conversation_id=? AND a.channel='email' AND a.state='uncertain'
+           AND a.dispatched<=? AND d.recipient=?""",
+        (contact["id"], message["received_at"], sender),
+    )
+    mailbox = setting(db, "mailbox")
+    if attempt and mailbox and message.get("in_reply_to") == email_message_id(attempt["id"], mailbox):
+        event(
+            db,
+            "outreach_reply_pending",
+            attempt["id"],
+            message_id=message["id"],
+            in_reply_to=message["in_reply_to"],
+        )
+    elif not mail_rules.opts_out(message) and not one(
         db,
         """SELECT 1 FROM outreach_attempts WHERE conversation_id=? AND channel='email'
             AND state='sent' AND dispatched<=? AND (thread_id=? OR internet_message_id=?)""",

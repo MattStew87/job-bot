@@ -6,6 +6,7 @@ from itertools import islice
 
 from . import gmail, graph, jobs, mail_rules, outcomes, outreach, scheduler, vault
 from .commands import tool
+from .config import active_channels
 from .db import Problem, dump, event, key, now, one, require, rows, save_setting, setting
 
 DAY = 86400
@@ -27,9 +28,9 @@ def authorize(store, client, scope):
     name = "gmail-read" if scope == gmail.READ_SCOPE else "gmail-send"
     with store.tx(write=False) as db:
         expected = setting(db, "mailbox")
-    account = gmail.authorize(
-        client, scope, lambda value: vault.put(store.root, name, value), mailbox=expected
-    )
+    grant = {}
+    account = gmail.authorize(client, scope, grant.update, mailbox=expected)
+    require(grant.get("mailbox") == account, "Check the Gmail account before reconnecting.")
     with store.tx() as db:
         require(setting(db, "mailbox", account) == account, "Use the original mailbox for this profile.")
         save_setting(db, "mailbox", account)
@@ -37,8 +38,12 @@ def authorize(store, client, scope):
             save_setting(db, "mail_due", 0)
         else:
             permissions = setting(db, "permissions", {})
-            permissions.pop("outreach", None)
+            permissions["channels"] = [c for c in active_channels(permissions) if c != "email"]
+            permissions["outreach"] = bool(permissions["channels"])
+            outreach.revoke_pending(db, channel="email")
             save_setting(db, "permissions", permissions)
+    vault.put(store.root, name, grant)
+    with store.tx() as db:
         event(db, "gmail_authorized", name)
     return {"connected": name}
 

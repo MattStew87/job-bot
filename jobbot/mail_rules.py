@@ -189,7 +189,8 @@ def contains_verification(subject: str, body: str) -> bool:
 
 def opts_out(message: dict) -> bool:
     subject, body = _text(message)
-    return bool(_OPT_OUT.search(body) or _OPT_OUT.fullmatch(subject))
+    request = re.sub(r"^please\s+", "", subject, flags=re.I).rstrip(".! ")
+    return bool(_OPT_OUT.search(body) or _OPT_OUT.fullmatch(request))
 
 
 def possible_update(message: dict) -> bool:

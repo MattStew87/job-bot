@@ -6,14 +6,14 @@ import re
 import sqlite3
 from itertools import cycle, islice
 from typing import Annotated, NotRequired
-from urllib.parse import unquote, urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import Field
 from typing_extensions import TypedDict
 
 from . import graph, scheduler
 from .commands import Input, tool
-from .contact_options import published_email
+from .contact_options import linkedin_profile, published_email
 from .db import dump, event, key, now, one, require, rows, save_setting, setting
 from .outreach import create_initial_draft
 
@@ -156,13 +156,9 @@ def _url(value, *, linkedin=False):
             return ""
     except ValueError:
         return ""
-    if host == "linkedin.com" or host.endswith(".linkedin.com"):
-        match = re.fullmatch(r"/in/([\w-]+)/?", unquote(url.path))
-        if match:
-            return f"https://www.linkedin.com/in/{match[1].lower()}"
-        if linkedin:
-            return ""
-    elif linkedin:
+    if profile := linkedin_profile(value):
+        return profile
+    if linkedin:
         return ""
     return urlunsplit((url.scheme, host, url.path or "/", url.query, ""))
 
@@ -568,8 +564,8 @@ def _responsible(excerpt):
         return False
     return bool(
         re.search(
-            r"\b(?:hiring manager|reports? (?:directly )?to me|"
-            r"i(?: am|['’]m) hiring|join my team|hiring for my team|leading (?:the )?hiring)\b",
+            r"\b(?:i(?: am|['’]m) (?:(?:the |your )?hiring manager|hiring|leading (?:the )?hiring)"
+            r"|reports? (?:directly )?to me|join my team|hiring for my team)\b",
             excerpt,
             re.I,
         )
@@ -653,6 +649,8 @@ def _record_candidate(db, search, query_id, position, candidate):
         if (url := _url(value)) and (urlsplit(url).path != "/" or urlsplit(url).query)
     }
     routes, route_loss = _routes(candidate, profiles)
+    profiles.update(profile for route in routes if (profile := linkedin_profile(route["evidence_url"])))
+    linkedin_profiles = {profile for profile in profiles if linkedin_profile(profile)}
     identities = {
         *(f"web:{profile}" for profile in profiles),
         *(
@@ -662,12 +660,18 @@ def _record_candidate(db, search, query_id, position, candidate):
     }
     fit, relationship, grounding = _score(candidate, criteria, evidence)
     score = fit + (routes[0]["rank"] if routes else 0)
+    legacy_overlays = {
+        f"web:{profile}/overlay/contact-info{suffix}"
+        for profile in linkedin_profiles
+        for suffix in ("", "/")
+    }
     existing = {
         row["contact_id"]
-        for identity in identities
+        for identity in identities | legacy_overlays
         if (row := one(db, "SELECT contact_id FROM networking_identities WHERE identity=?", (identity,)))
     }
-    contact_id = next(iter(existing)) if len(existing) == 1 else None
+    conflict = len(existing) > 1 or len(linkedin_profiles) > 1
+    contact_id = next(iter(existing)) if existing and not conflict else None
     status = "ready"
     if not name:
         status = "invalid_candidate"
@@ -675,7 +679,7 @@ def _record_candidate(db, search, query_id, position, candidate):
         status = "missing_evidence"
     elif fit < criteria["fit_threshold"]:
         status = "below_fit"
-    elif len(existing) > 1:
+    elif conflict:
         status = "identity_conflict"
     elif contact_id and one(
         db,
@@ -690,7 +694,7 @@ def _record_candidate(db, search, query_id, position, candidate):
         status = "existing_conversation"
     elif not routes:
         status = route_loss
-    if len(existing) <= 1 and identities and name:
+    if not conflict and identities and name:
         if not contact_id:
             contact_id = key()
             db.execute("INSERT INTO networking_contacts VALUES(?,?,?)", (contact_id, name, now()))
