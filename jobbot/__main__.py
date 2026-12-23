@@ -84,6 +84,7 @@ def parser():
         "stop",
         "health",
         "probe",
+        "export-startup",
         "backup",
         "tools",
         "review-restore",
@@ -112,6 +113,7 @@ def parser():
 
 
 def run(args):
+    require(1024 <= args.port <= 65535, "Choose a port between 1024 and 65535.")
     if args.command == "tools":
         return schemas()
     if args.command == "restore":
@@ -142,6 +144,10 @@ def run(args):
             serve(store, args.port)
         case "probe":
             return {"ready": ready(store, args.port)}
+        case "export-startup":
+            from . import startup
+
+            return startup.export(store, args.port)
         case "stop":
             with store.tx() as db:
                 worker = setting(db, "worker", {})

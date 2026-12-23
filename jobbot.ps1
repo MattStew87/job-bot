@@ -1,12 +1,13 @@
 param(
     [Parameter(Position=0)]
-    [ValidateSet("Install","Init","Start","Open","Serve","Stop","Health","Dev","Verify","Backup","Restore","Tools","Tool")]
+    [ValidateSet("Install","Init","Start","Open","Serve","Stop","Health","Dev","Verify","Backup","Restore","ExportStartup","Tools","Tool")]
     [string]$Action = "Health",
     [string]$Python,
     [string]$DataDir,
     [string]$Snapshot,
     [string]$Destination,
     [string]$Tool,
+    [Parameter(ValueFromPipeline=$true)][AllowEmptyString()][string]$JsonLine,
     [ValidateRange(1024,65535)][int]$Port = 8787
 )
 $ErrorActionPreference = "Stop"
@@ -68,6 +69,7 @@ try {
             }
         }
         "Dev" { Invoke-JobBotNpm run dev }
+        "ExportStartup" { Invoke-JobBotPython -m jobbot --port $Port export-startup }
         "Verify" {
             Invoke-JobBotPython -m tools.verify
         }
