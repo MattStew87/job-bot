@@ -403,3 +403,43 @@ def test_mixed_reply_review_and_daily_target_at_phone_width(inbox_question, dash
     goto(p, "Overview")
     expect(p.get_by_text("0 / 4 ready")).to_be_visible()
     fits(p)
+
+
+@pytest.fixture
+def workflow_job(store):
+    from factory import configured, queued
+
+    from jobbot import graph
+
+    configured(store, active=False)
+    job_id = queued(store, company="Example Labs")
+    [run] = graph.workflow_status(store)
+    graph.control_run(store, run["id"], "pause")
+    return job_id, run["id"]
+
+
+def test_workflow_identification_and_cancellation_at_phone_width(workflow_job, dashboard, store):
+    from jobbot import graph
+
+    p = dashboard
+    p.set_viewport_size({"width": 390, "height": 844})
+    goto(p, "Settings")
+    p.get_by_label("Settings section").select_option("runs")
+    row = p.get_by_role("article", name="Systems Engineer at Example Labs")
+    expect(row).to_contain_text(workflow_job[1])
+    expect(row.get_by_role("button", name="Resume workflow")).to_be_enabled()
+    row.get_by_role("button", name="Open application").click()
+    expect(p.get_by_role("dialog")).to_contain_text("Systems Engineer")
+    p.keyboard.press("Escape")
+    fits(p)
+    row.get_by_role("button", name="Cancel workflow").click()
+    dialog = p.get_by_role("dialog")
+    expect(dialog).to_contain_text(workflow_job[1])
+    dialog.get_by_role("button", name="Keep workflow").click()
+    assert graph.workflow_status(store)[0]["control"] == "paused"
+    row.get_by_role("button", name="Cancel workflow").click()
+    dialog.get_by_role("button", name="Cancel workflow").click()
+    expect(p.get_by_text("No open workflows")).to_be_visible()
+    p.get_by_role("button", name="History", exact=True).click()
+    expect(row).to_contain_text("Cancelled")
+    fits(p)

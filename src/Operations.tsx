@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Archive, CalendarClock, RotateCw } from 'lucide-react'
 import { z } from 'zod'
 import { dateLabel, pretty, read } from './client'
-import { Alert, Badge, Empty, Loading, useAction, useApp, useQuery } from './ui'
+import { Alert, Badge, Dialog, Empty, Loading, Pager, Tabs, useAction, useApp, useQuery } from './ui'
 import { Form, NumberInput, field } from './Profile'
 
 const text = z.string(),
@@ -44,18 +44,30 @@ const metrics = z.object({
     z.object({ value: nullable, unit: text, numerator: nullable, denominator: nullable }),
   ),
 })
-const runs = z.array(
-  z.object({
-    id: text,
-    kind: text,
-    control: text,
-    created: num,
-    total: num,
-    completed: num,
-    failed: num,
-    blocked: num,
-  }),
-)
+const runSummary = z.object({
+  id: text,
+  kind: text,
+  control: text,
+  created: num,
+  total: num,
+  completed: num,
+  failed: num,
+  blocked: num,
+  job_id: text.nullable(),
+  title: text.nullable(),
+  company: text.nullable(),
+  search_date: text.nullable(),
+})
+const workflowPage = z.object({ items: z.array(runSummary), total: num, offset: num })
+const workflowViews = { open: 'Open workflows', history: 'History' }
+const workflowKinds: Record<string, string> = {
+  daily: 'Daily job search',
+  saic: 'SAIC review',
+  supplement: 'Platform search',
+  gmail: 'Gmail sync',
+  mail_review: 'Inbox review',
+  networking: 'Contact research',
+}
 const issues = z.array(
   z.object({ id: text, step: text, state: text, reason: text, updated: num, kind: text }),
 )
@@ -260,18 +272,17 @@ export function Usage() {
 }
 
 export function Workflows() {
-  const { data, error } = useQuery('workflow_status', runs)
+  const [view, setView] = useState('open')
+  const [offset, setOffset] = useState(0)
+  const [cancellation, setCancellation] = useState<{ id: string; label: string; kind: string }>()
+  const limit = 20
+  const { data, error } = useQuery('workflow_page', workflowPage, { view, offset, limit })
   const problems = useQuery('work_issues', issues)
   const action = useAction()
-  const { go } = useApp()
-  if (!data) return <Loading error={error} />
+  const { go, inspect } = useApp()
   return (
     <>
-      <p>
-        Pause or resume an individual workflow. Cancelling stops remaining steps. A submitted application or
-        dispatched message still needs reconciliation.
-      </p>
-      <Alert error={action.error || problems.error} />
+      <Alert error={(!cancellation && action.error) || problems.error} />
       {problems.data?.map((x) => (
         <div className="notice stack tight" key={x.id}>
           <strong>
@@ -290,49 +301,115 @@ export function Workflows() {
           )}
         </div>
       ))}
-      {!data.length && <Empty title="No workflows yet" icon={CalendarClock} />}
-      {data.map((run) => (
-        <div className="row stack tight" key={run.id}>
-          <div className="between">
-            <strong>{pretty(run.kind)}</strong>
-            <Badge value={run.control} />
-          </div>
-          <small>
-            {dateLabel(run.created)} · {run.completed} of {run.total} steps done · {run.failed} failed ·{' '}
-            {run.blocked} blocked
-          </small>
-          {['active', 'paused'].includes(run.control) && (
+      <Tabs
+        items={workflowViews}
+        current={view}
+        label="Workflow views"
+        choose={(next) => {
+          if (next === view) return
+          setView(next)
+          setOffset(0)
+        }}
+      />
+      {!data && <Loading error={error} />}
+      {data && !data.items.length && (
+        <Empty title={view === 'open' ? 'No open workflows' : 'No workflow history'} icon={CalendarClock} />
+      )}
+      {data?.items.map((run) => {
+        const kind = workflowKinds[run.kind] ?? pretty(run.kind)
+        const title = run.title || kind
+        const label = run.company ? title + ' at ' + run.company : title
+        const job = run.job_id
+        return (
+          <article className="row stack tight" aria-label={label} key={run.id}>
+            <div className="between">
+              <strong>{title}</strong>
+              <Badge value={run.control} />
+            </div>
+            {run.company && (
+              <small>
+                {run.company} · {kind}
+              </small>
+            )}
+            {run.search_date && (
+              <small>Search date · {dateLabel(run.search_date + 'T12:00:00', false)}</small>
+            )}
+            <small>
+              {dateLabel(run.created)} · {run.completed} of {run.total} steps done · {run.failed} failed ·{' '}
+              {run.blocked} blocked
+            </small>
+            <small>Run ID · {run.id}</small>
             <div className="inline wrap">
-              <button
-                disabled={action.busy}
-                onClick={() =>
-                  action.submit(
-                    'control_run',
-                    { run_id: run.id, action: run.control === 'paused' ? 'resume' : 'pause' },
-                    'Workflow updated',
-                  )
-                }
-              >
-                {run.control === 'paused' ? 'Resume workflow' : 'Pause workflow'}
+              {job && <button onClick={() => inspect(job)}>Open application</button>}
+              {view === 'open' && (
+                <>
+                  <button
+                    disabled={action.busy}
+                    onClick={() =>
+                      action.submit(
+                        'control_run',
+                        { run_id: run.id, action: run.control === 'paused' ? 'resume' : 'pause' },
+                        'Workflow updated',
+                      )
+                    }
+                  >
+                    {run.control === 'paused' ? 'Resume workflow' : 'Pause workflow'}
+                  </button>
+                  <button
+                    className="danger"
+                    disabled={action.busy}
+                    onClick={() => setCancellation({ id: run.id, label, kind: run.kind })}
+                  >
+                    Cancel workflow
+                  </button>
+                </>
+              )}
+            </div>
+          </article>
+        )
+      })}
+      {data && <Pager offset={data.offset} size={limit} total={data.total} move={setOffset} />}
+      {cancellation && (
+        <Dialog
+          title="Cancel this workflow?"
+          close={() => {
+            if (!action.busy) setCancellation(undefined)
+          }}
+        >
+          <div className="stack">
+            <strong>{cancellation.label}</strong>
+            <small>Run ID · {cancellation.id}</small>
+            <p>
+              Cancelling stops the remaining steps
+              {cancellation.kind === 'daily' && ' and any linked platform searches'}. An application or
+              message already sent may still need reconciliation.
+            </p>
+            <div className="inline wrap">
+              <button disabled={action.busy} onClick={() => setCancellation(undefined)}>
+                Keep workflow
               </button>
               <button
                 className="danger"
                 disabled={action.busy}
-                onClick={() => {
-                  if (window.confirm('Cancel the remaining steps of this workflow?'))
-                    void action.submit(
+                onClick={async () => {
+                  if (
+                    await action.submit(
                       'control_run',
-                      { run_id: run.id, action: 'cancel' },
+                      { run_id: cancellation.id, action: 'cancel' },
                       'Workflow cancelled',
                     )
+                  ) {
+                    setCancellation(undefined)
+                  }
                 }}
               >
                 Cancel workflow
               </button>
             </div>
-          )}
-        </div>
-      ))}
+            <Alert error={action.error} />
+          </div>
+        </Dialog>
+      )}
     </>
   )
 }

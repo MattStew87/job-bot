@@ -373,10 +373,49 @@ def report_task(
 @tool(owner=True)
 def workflow_status(store):
     with store.tx(write=False) as db:
-        return rows(
-            db,
-            """SELECT r.id,r.kind,r.control,r.created,r.finished,r.budget,r.used,
-              count(n.id) AS total,sum(n.state='done') AS completed,sum(n.state='failed') AS failed,
-              sum(n.state='blocked') AS blocked FROM runs r LEFT JOIN nodes n ON n.run_id=r.id
-              GROUP BY r.id ORDER BY r.created DESC,r.rowid DESC LIMIT 60""",
+        return _workflow_rows(db, "1", False, 60, 0)
+
+
+def _workflow_rows(db, scope, paused_first, limit, offset):
+    order = ("(r.control='paused') DESC, " if paused_first else "") + "r.created DESC, position DESC"
+    return rows(
+        db,
+        f"""WITH page AS (
+            SELECT r.*, r.rowid AS position FROM runs r WHERE {scope}
+            ORDER BY {order} LIMIT ? OFFSET ?
         )
+        SELECT r.id,r.kind,r.control,r.created,r.finished,r.budget,r.used,
+            count(n.id) AS total,
+            count(*) FILTER (WHERE n.state='done') AS completed,
+            count(*) FILTER (WHERE n.state='failed') AS failed,
+            count(*) FILTER (WHERE n.state='blocked') AS blocked,
+            j.id AS job_id,j.title,c.name AS company,
+            CASE WHEN r.kind IN ('daily','saic','supplement')
+                AND date(r.trigger_key, '+0 days')=r.trigger_key
+                THEN r.trigger_key END AS search_date
+        FROM page r LEFT JOIN nodes n ON n.run_id=r.id
+        LEFT JOIN networking_searches s ON r.kind='networking' AND s.id=json_extract(r.params,'$.search_id')
+        LEFT JOIN jobs j ON j.id=CASE WHEN r.kind='application' THEN r.trigger_key ELSE s.job_id END
+        LEFT JOIN companies c ON c.id=j.employer
+        GROUP BY r.id ORDER BY {order}""",
+        (limit, offset),
+    )
+
+
+@tool(owner=True)
+def workflow_page(store, view: Literal["open", "history"] = "open", offset: int = 0, limit: int = 20):
+    require(
+        view in {"open", "history"} and 1 <= limit <= 100 and 0 <= offset < 2**31,
+        "Use a valid workflow page.",
+    )
+    open_runs = view == "open"
+    scope = "control IN ('active','paused')" if open_runs else "control IN ('complete','cancelled')"
+    with store.tx(write=False) as db:
+        total = one(db, f"SELECT count(*) FROM runs WHERE {scope}")[0]
+        if offset >= total:
+            offset = (max(0, total - 1) // limit) * limit
+        return {
+            "items": _workflow_rows(db, scope, open_runs, limit, offset),
+            "total": total,
+            "offset": offset,
+        }

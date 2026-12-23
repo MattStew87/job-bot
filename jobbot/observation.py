@@ -8,12 +8,13 @@ _VISIBLE = """el => {
     if (!el.getClientRects().length || el.closest('[hidden], [inert]')) return false;
     return el.checkVisibility({opacityProperty: true, visibilityProperty: true});
 }"""
-_RELATED = (
-    "aside, nav, footer, [data-recommended-jobs], [data-related-jobs], "
+_RECOMMENDATIONS = (
+    "[data-recommended-jobs], [data-related-jobs], "
     "[data-job-results], .jobs-search-results-list, .similar-jobs, "
     "[aria-label*='recommended' i], [aria-label*='similar jobs' i], "
     "[aria-label*='related jobs' i], [aria-label*='job results' i]"
 )
+_RELATED = "aside, nav, footer, " + _RECOMMENDATIONS
 _RELEVANT = r"""el => {
     if (!VISIBLE(el) || el.closest(RELATED)) return false;
     const headings = 'h1, h2, h3, h4, [role=heading]';
@@ -54,7 +55,8 @@ _VERIFICATION = r"""root => {
     return {kind, input_visible: Boolean(code)};
 }""".replace("RELEVANT", _RELEVANT)
 
-_SNAPSHOT = r"""({company, title}) => {
+_SNAPSHOT = (
+    r"""({company, title}) => {
     const relevant = RELEVANT;
     const clean = text => (text || '').replace(/\s+/g, ' ').trim();
     const normalize = text => clean(text).normalize('NFKC').toLowerCase();
@@ -79,11 +81,17 @@ _SNAPSHOT = r"""({company, title}) => {
         clean(el.getAttribute('aria-label')) ||
         clean(Array.from(el.labels ?? []).filter(relevant).map(labelText).join(' '));
     const unique = list => [...new Set(list.filter(Boolean))];
-    const details = wrapper => [...wrapper.childNodes].flatMap(node => {
-        if (node.nodeType === Node.TEXT_NODE) return clean(node.textContent);
+    const bound = new Set();
+    const details = (wrapper, reviewed) => [...wrapper.childNodes].flatMap(node => {
+        if (node.nodeType === Node.TEXT_NODE) {
+            if (reviewed) bound.add(node);
+            return clean(node.textContent);
+        }
         if (node.nodeType !== Node.ELEMENT_NODE || !relevant(node) ||
             node.matches('legend, label, input, select, textarea, button, [role=option]')) return [];
-        return node.querySelector('label, input, select, textarea, button') ? details(node) : text(node);
+        if (node.querySelector('label, input, select, textarea, button')) return details(node, reviewed);
+        if (reviewed) bound.add(node);
+        return text(node);
     });
 
     const selected = matching(document,
@@ -173,16 +181,24 @@ _SNAPSHOT = r"""({company, title}) => {
         const individualLabel = label(el);
         const prompt = kind === 'radio' ? groupPrompt :
             unique([groupPrompt, individualLabel || clean(el.placeholder)]).join(' / ');
-        const described = unique([
-            ...[wrapper, ...radio].filter(Boolean).flatMap(input =>
-                [...refs(input, 'aria-describedby'), ...refs(input, 'aria-details')].map(text)),
-            ...(wrapper ? details(wrapper) : []),
-        ]);
-        const description = described.join(' ');
         const enabled = input => !input.matches(':disabled') && !input.closest('[aria-disabled=true]');
         const required = [fieldset, ...radio].filter(Boolean).some(input =>
             input.required || input.getAttribute('aria-required') === 'true'
         );
+        const editable = radio.some(input => enabled(input) && !input.readOnly);
+        const reviewed = required && editable;
+        const description = unique([
+            ...[wrapper, ...radio].filter(Boolean).flatMap(input =>
+                [...refs(input, 'aria-describedby'), ...refs(input, 'aria-details')].map(text)),
+            ...(wrapper ? details(wrapper, reviewed) : []),
+        ]).join(' ');
+        if (reviewed && legend && groupPrompt === text(legend)) bound.add(legend);
+        for (const input of radio) {
+            bound.add(input);
+            for (const caption of input.labels ?? []) {
+                if (label(input) === labelText(caption)) bound.add(caption);
+            }
+        }
         let options = [];
         if (kind === 'radio') {
             options = radio.map(input => ({
@@ -208,7 +224,7 @@ _SNAPSHOT = r"""({company, title}) => {
             Boolean(clean(el.value));
         questions.push({
             kind, prompt, description, options, required, answered,
-            enabled: radio.some(input => enabled(input) && !input.readOnly),
+            enabled: editable,
             selector: path(el), name: clean(el.name || el.id),
             invalid: radio.some(input => input.getAttribute('aria-invalid') === 'true' ||
                 (answered && input.validity && !input.validity.valid)),
@@ -220,8 +236,35 @@ _SNAPSHOT = r"""({company, title}) => {
             platform: Boolean(el.closest('[data-platform-apply], .indeed-apply-button, #indeedApplyButton, [data-indeed-apply-jobid]'))};
     }).filter(control => /^(?:(?:easy|quick|indeed) apply|apply(?: now| for this (?:job|position)| (?:on|at) (?:the )?(?:company|employer)(?:'s)? (?:site|website)| externally)?|continue to application)$/i.test(control.label));
     const submit = submits.length === 1 ? submits[0] : null;
+    const reviewTerms = () => {
+        if (!applicationForm) return false;
+        const navigation = /^(?:review|back|next|cancel|(?:job )?application|apply for this (?:job|position))$/i;
+        const hint = /^(?:\*|fields marked with (?:\*|an asterisk) are required\.?)$/i;
+        const statusLink = /^already applied\?(?: check (?:your )?(?:application )?status(?: here)?\.?)?$/i;
+        if (finalLabel.test(text(submit))) bound.add(submit);
+        for (const section of descriptions) {
+            if (!section.contains(applicationForm) && !applicationForm.contains(section)) bound.add(section);
+        }
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        for (let node; (node = walker.nextNode());) {
+            const value = clean(node.textContent);
+            if (!value) continue;
+            let ancestor = node;
+            while (ancestor && !bound.has(ancestor)) ancestor = ancestor.parentElement;
+            if (ancestor) continue;
+            let el = node.parentElement;
+            while (el && getComputedStyle(el).display === 'contents') el = el.parentElement;
+            if (!el?.checkVisibility({opacityProperty: true, visibilityProperty: true})) continue;
+            if (!applicationForm.contains(node) && el.closest(RECOMMENDATIONS)) continue;
+            if ([company, title, 'apply for ' + title].includes(normalize(value))) continue;
+            if (navigation.test(value) || hint.test(value) || statusLink.test(value)) continue;
+            return true;
+        }
+        return false;
+    };
     return {
         titleMatch, companyMatch, conflictingTitle, ambiguous, postingIds, canonical, apply, messages, notices,
+        review_terms: reviewTerms(),
         description: descriptions.map(text).join('\n\n'),
         verification: formVerification || null,
         questions, ambiguous_form: submits.length > 1 || (!applicationForm && applicationRoots.length > 1),
@@ -235,7 +278,10 @@ _SNAPSHOT = r"""({company, title}) => {
         active_form: Boolean(submits.length || applicationRoots.length || applicationFields.length),
         visible_fields: fields.length,
     };
-}""".replace("RELEVANT", _RELEVANT).replace("VERIFICATION", _VERIFICATION)
+}""".replace("RELEVANT", _RELEVANT)
+    .replace("VERIFICATION", _VERIFICATION)
+    .replace("RECOMMENDATIONS", repr(_RECOMMENDATIONS))
+)
 
 _ACCESS = re.compile(
     r"^(?:(?:403\s*[:–-]?\s*)?access denied|forbidden|(?:please )?sign in to (?:continue|apply|view this job)"
@@ -467,7 +513,14 @@ def observe(page: Page, job: dict) -> dict:
         any(_PRIOR_APPLICATION.match(message) for message in notices)
         or (matching_receipt and snapshot["active_form"] and not contradiction)
     )
-    blocked_form = restricted or closed or verification or prior or snapshot["ambiguous_form"]
+    blocked_form = (
+        restricted
+        or closed
+        or verification
+        or prior
+        or snapshot["ambiguous_form"]
+        or snapshot["review_terms"]
+    )
     questions = snapshot["questions"] if verified and not blocked_form else []
     for question in questions:
         question["key"] = _question_key(question)
@@ -502,6 +555,8 @@ def observe(page: Page, job: dict) -> dict:
         status = "receipt"
     elif snapshot["ambiguous_form"]:
         status = "ambiguous_form"
+    elif snapshot["review_terms"]:
+        status = "review_terms"
     elif submit and submit["ready"]:
         status = "ready"
     elif snapshot["active_form"]:

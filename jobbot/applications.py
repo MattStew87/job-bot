@@ -248,15 +248,24 @@ def record_application_progress(
                    VALUES(?,?,?,'uncertain',?,?)""",
                 (key(), job_id, node["id"], fingerprint(blocker), now()),
             )
-        elif outcome == "verification":
+        elif outcome == "verification" and node["route"] == "dot":
             stage, work = "verification", "waiting_person"
-            blocker = "Complete the employer's verification. Do not save the code."
+            blocker = (
+                "Complete verification in the connected employer portal. "
+                "Do not share or save codes. Stop the browser before resuming."
+            )
         elif outcome == "questions" or unanswered(db, job_id):
             require(unanswered(db, job_id), "No outstanding questions.")
             stage, work = "needs_answer", "waiting_person"
         elif outcome == "release":
             stage, work = "ready", graph.READY[node["route"]]
         else:
+            if outcome == "verification":
+                blocker = (
+                    "The local browser closed before submission. Claim this job in Dot and open "
+                    "the saved employer link in a connected browser. Check for prior applications "
+                    "and let the owner complete verification there. Do not share or save codes."
+                )
             require(blocker.strip(), "Provide the exact technical blocker.")
             failures += 1
             stage, work = "recovery", "waiting_dot" if failures < 3 else "blocked"
@@ -405,7 +414,11 @@ def record_submission_evidence(
             "UPDATE applications SET blocker=?,updated=? WHERE job_id=?",
             (
                 {
-                    "verification": "Complete verification on the original page. Never resubmit.",
+                    "verification": (
+                        "Verification appeared after submission was attempted. Check the employer "
+                        "portal and inbox for an existing application or verification request. "
+                        "Never resubmit."
+                    ),
                     "receipt_seen": "Check the reported receipt.",
                     "no_receipt": "Awaiting employer receipt.",
                     "interrupted": "Dispatch interrupted. Check for a receipt.",

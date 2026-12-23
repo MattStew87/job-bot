@@ -197,6 +197,12 @@ def run_page(store, lease, page, endpoint, wait_ms):
     if state["status"] == "verification":
         forms.wait_for_verification(page, wait_ms)
         return "verification", ""
+    if state["status"] == "review_terms":
+        return (
+            "technical",
+            "Review the employer's submission terms in a connected browser. "
+            "Get the owner's approval for any new commitments before submitting.",
+        )
     if state["status"] == "access_restricted":
         return "restricted", "This platform requires interactive access."
     if state["status"] == "closed" and not re.search(
