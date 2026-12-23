@@ -13,6 +13,8 @@ PRIVATE = re.compile(
     r"terms|conditions|background check|disclos\w*|affirm|privacy|consent|authorization|authorized|"
     r"visa|sponsor\w*|citizen\w*|disabilit\w*|veteran|government|sex|gender|ethnic\w*|race|"
     r"travel|commute|office|hybrid|notice|commit\w*|referral|available|availability|"
+    r"shifts?|weekends?|overtime|on[- ]call|work (?:nights?|evenings?)|can you work|willing to|"
+    r"(?:for|with|to|at|by|of) (?:us|our)|previously (?:worked|applied)|former employee|"
     r"this (?:role|position|job|company)|essential (?:duties|functions)|our company|you agree|"
     r"you confirm|confirm that|current employer|employment status|i can|i will|i understand|i confirm|"
     r"i have read|i acknowledge|i am willing|our team|our mission|work here|this opportunity)\b",
@@ -156,6 +158,12 @@ def resolve(db, field, job_id, employer):
     value, source = retrieve(db, field, job_id, employer)
     field_id = field.field or topic
     if source:
+        if source.startswith("answer:"):
+            db.execute(
+                """UPDATE questions SET answer_id=? WHERE job_id=? AND topic=? AND scope=?
+                   AND answer_id IS NULL""",
+                (source[7:], job_id, topic, scope),
+            )
         db.execute(
             """INSERT INTO responses VALUES(?,?,?,?,?,?) ON CONFLICT(job_id,field) DO UPDATE SET
                    prompt=excluded.prompt,answer=excluded.answer,evidence=excluded.evidence,at=excluded.at""",

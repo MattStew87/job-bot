@@ -271,6 +271,15 @@ def identities(job: dict) -> list[str]:
         if key:
             aliases.append(key)
         aliases.append(f"url:{url}")
+        if not key:
+            parts = urlsplit(url)
+            parent, _, action = parts.path.rpartition("/")
+            if action.lower() in {"apply", "apply-now", "application", "application-form"} and any(
+                c.isdigit() for c in parent.rsplit("/", 1)[-1]
+            ):
+                posting = parts._replace(path=parent).geturl()
+                if specific_link(posting):
+                    aliases.append(f"url:{posting}")
     req = job.get("requisition")
     if isinstance(req, str | int) and not isinstance(req, bool) and ID.fullmatch(str(req)):
         domain = job.get("employer_domain")

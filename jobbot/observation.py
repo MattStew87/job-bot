@@ -79,6 +79,12 @@ _SNAPSHOT = r"""({company, title}) => {
         clean(el.getAttribute('aria-label')) ||
         clean(Array.from(el.labels ?? []).filter(relevant).map(labelText).join(' '));
     const unique = list => [...new Set(list.filter(Boolean))];
+    const details = wrapper => [...wrapper.childNodes].flatMap(node => {
+        if (node.nodeType === Node.TEXT_NODE) return clean(node.textContent);
+        if (node.nodeType !== Node.ELEMENT_NODE || !relevant(node) ||
+            node.matches('legend, label, input, select, textarea, button, [role=option]')) return [];
+        return node.querySelector('label, input, select, textarea, button') ? details(node) : text(node);
+    });
 
     const selected = matching(document,
         '[data-selected-posting], [data-job-detail], [itemtype$="/JobPosting"], ' +
@@ -117,11 +123,16 @@ _SNAPSHOT = r"""({company, title}) => {
     const controls = matching(formRoot, 'input, textarea, select, button, a[href], [role=button], [role=combobox]');
     const verification = VERIFICATION;
     const formVerification = verification(formRoot) || (formRoot !== root && verification(root));
+    const outsideQuestion = node => !node.closest('[data-job-description], [itemprop=description], fieldset');
     const messages = unique(
         [root, formRoot].flatMap(el => matching(el,
             'h1, h2, h3, p, [role=alert], [role=status], [data-application-receipt], [data-application-error]'
-        ).filter(node => !node.closest('[data-job-description], [itemprop=description], fieldset')).map(text))
+        ).filter(outsideQuestion).map(text))
     );
+    const notices = unique([root, formRoot].flatMap(el =>
+        matching(el, 'div, span, strong, li, button, small').filter(node =>
+            outsideQuestion(node) && !node.querySelector('aside, form, fieldset, section, [data-job-description]')
+        ).map(text)));
     const descriptions = matching(root, '[itemprop=description], [data-job-description], #job-details, #jobDescriptionText');
 
     const typeOf = el => el.matches('[role=combobox]:not(select)') ? 'combobox' : el.type || el.localName;
@@ -165,7 +176,7 @@ _SNAPSHOT = r"""({company, title}) => {
         const described = unique([
             ...[wrapper, ...radio].filter(Boolean).flatMap(input =>
                 [...refs(input, 'aria-describedby'), ...refs(input, 'aria-details')].map(text)),
-            ...(wrapper ? matching(wrapper, ':scope > p, [data-question-description]').map(text) : []),
+            ...(wrapper ? details(wrapper) : []),
         ]);
         const description = described.join(' ');
         const enabled = input => !input.matches(':disabled') && !input.closest('[aria-disabled=true]');
@@ -210,7 +221,7 @@ _SNAPSHOT = r"""({company, title}) => {
     }).filter(control => /^(?:(?:easy|quick|indeed) apply|apply(?: now| for this (?:job|position)| (?:on|at) (?:the )?(?:company|employer)(?:'s)? (?:site|website)| externally)?|continue to application)$/i.test(control.label));
     const submit = submits.length === 1 ? submits[0] : null;
     return {
-        titleMatch, companyMatch, conflictingTitle, ambiguous, postingIds, canonical, apply, messages,
+        titleMatch, companyMatch, conflictingTitle, ambiguous, postingIds, canonical, apply, messages, notices,
         description: descriptions.map(text).join('\n\n'),
         verification: formVerification || null,
         questions, ambiguous_form: submits.length > 1 || (!applicationForm && applicationRoots.length > 1),
@@ -252,7 +263,23 @@ _CONTRADICTION = re.compile(
     r"\b(?:preview|sample (?:receipt|confirmation)|example (?:of|receipt|confirmation)|could not|"
     r"unsuccessful|something went wrong|(?:server|validation) error|(?:error|failed) (?:while|to|submitting)|"
     r"please (?:finish|complete|correct|verify)|fix required fields|not (?:yet )?(?:submitted|received)|"
+    r"to (?:submit|finish|complete) (?:your|the) application|(?:click|press|select) (?:the )?submit|"
+    r"(?:application|submission) (?:is )?(?:incomplete|pending)|one (?:last|more) step|"
     r"(?:receipt|confirmation) (?:example|sample)|you (?:will|may) see|frequently asked questions)\b",
+    re.I,
+)
+_PRIOR_APPLICATION = re.compile(
+    r"^(?![^.?!]*\?)(?:(?:you(?: have|[’']ve)? )?(?:already|previously) "
+    r"(?:applied|submitted (?:your |an )?application)"
+    r"|(?:you )?applied (?:on|to this|for this)\b"
+    r"|(?:your |an )?application (?:has |was |is )?already (?:been )?(?:submitted|received|on file))\b",
+    re.I,
+)
+_PENDING_VERIFICATION = re.compile(
+    r"\b(?:(?:must|need to|please) (?:first )?(?:verify|confirm) (?:your )?"
+    r"(?:e-?mail|phone|mobile|identity)|(?:e-?mail|phone|identity|account) verification "
+    r"(?:is )?(?:required|pending)|(?:verify|confirm) your e-?mail (?:address )?to "
+    r"(?:complete|finish|submit))\b",
     re.I,
 )
 _PLATFORM = re.compile(r"(?:^|\.)(?:linkedin\.com|indeed\.com)$")
@@ -424,13 +451,23 @@ def observe(page: Page, job: dict) -> dict:
     verified, issue = _identity(job, snapshot, page_url)
     route, apply_url = _route(page_url or job["url"], snapshot["apply"], snapshot["active_form"])
     messages = snapshot["messages"]
+    notices = messages + snapshot["notices"]
     verification = snapshot["verification"]
+    if not verification and any(_PENDING_VERIFICATION.search(message) for message in notices):
+        verification = {"kind": "verification", "input_visible": False}
     closed = any(_CLOSED.match(message) for message in messages)
     restricted = any(_ACCESS.match(message) for message in messages)
-    contradiction = snapshot["invalid"] or any(_CONTRADICTION.search(message) for message in messages)
+    contradiction = snapshot["invalid"] or any(_CONTRADICTION.search(message) for message in notices)
     receipt_matches = [match for message in messages if (match := _RECEIPT.fullmatch(message))]
     receipt_signals = sorted({_normalize(match[0]) for match in receipt_matches})
-    blocked_form = restricted or closed or verification or snapshot["ambiguous_form"]
+    matching_receipt = bool(receipt_matches) and all(
+        _receipt_target_matches(match, job) for match in receipt_matches
+    )
+    prior = verified and (
+        any(_PRIOR_APPLICATION.match(message) for message in notices)
+        or (matching_receipt and snapshot["active_form"] and not contradiction)
+    )
+    blocked_form = restricted or closed or verification or prior or snapshot["ambiguous_form"]
     questions = snapshot["questions"] if verified and not blocked_form else []
     for question in questions:
         question["key"] = _question_key(question)
@@ -447,12 +484,13 @@ def observe(page: Page, job: dict) -> dict:
         )
     receipt = bool(
         verified
-        and receipt_signals
-        and all(_receipt_target_matches(match, job) for match in receipt_matches)
-        and not (verification or restricted or closed or contradiction)
+        and matching_receipt
+        and not (verification or restricted or closed or contradiction or prior)
         and not (snapshot["active_form"] or snapshot["visible_fields"])
     )
-    if verification:
+    if prior:
+        status = "prior_application"
+    elif verification:
         status = "verification"
     elif restricted:
         status = "access_restricted"

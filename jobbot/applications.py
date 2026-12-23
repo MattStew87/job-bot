@@ -223,7 +223,9 @@ def record_application_progress(
     store,
     job_id: str,
     token: str,
-    outcome: Literal["technical", "questions", "verification", "closed", "restricted", "release"],
+    outcome: Literal[
+        "technical", "questions", "verification", "closed", "restricted", "release", "prior_application"
+    ],
     blocker: str = "",
 ):
     require(
@@ -238,7 +240,15 @@ def record_application_progress(
             jobs.close_posting(db, job_id)
             return {"stage": "closed"}
         failures = jobs.application(db, job_id)["failures"]
-        if outcome == "verification":
+        if outcome == "prior_application":
+            stage, work = "awaiting_confirmation", "waiting_receipt"
+            blocker = "The employer reports a prior application. Check its history before proceeding."
+            db.execute(
+                """INSERT INTO attempts(id,job_id,node_id,state,stamp,created)
+                   VALUES(?,?,?,'uncertain',?,?)""",
+                (key(), job_id, node["id"], fingerprint(blocker), now()),
+            )
+        elif outcome == "verification":
             stage, work = "verification", "waiting_person"
             blocker = "Complete the employer's verification. Do not save the code."
         elif outcome == "questions" or unanswered(db, job_id):

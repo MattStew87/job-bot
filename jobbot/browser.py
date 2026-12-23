@@ -189,6 +189,11 @@ def run_page(store, lease, page, endpoint, wait_ms):
     response = page.goto(endpoint.url, wait_until="domcontentloaded", timeout=20000)
     require(response and response.ok, "The application page did not load.")
     state = forms.observe(page, job)
+    if state["status"] in {"prior_application", "receipt"}:
+        return (
+            "prior_application",
+            "The portal shows an earlier application. Verify its status before retrying.",
+        )
     if state["status"] == "verification":
         forms.wait_for_verification(page, wait_ms)
         return "verification", ""

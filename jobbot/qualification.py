@@ -668,11 +668,11 @@ def _authorization_fit(grade: Grade, job: dict, posting: list[Clause], profile: 
         )
         if not no_auth and re.search(
             r"\b(?:(?:must |only (?:applicants|candidates) )(?:(?:currently|already|be|legally) ){0,3}"
-            r"(?:work[- ]authorized|(?:authorized|eligible) (?:to work|for (?:(?:US|United States) )?employment))|"
+            r"(?:work[- ]authorized|(?:authori[sz]ed|permitted|eligible) (?:to work|for (?:(?:US|United States) )?employment))|"
             r"(?:(?:work|employment) (?:authorization|permit)|right to work) (?:is )?(?:required|mandatory)|"
             r"(?:must (?:have|hold|possess)|requires?|need(?:s)? to have) "
             r"(?:(?:a|the|current|valid|legal|existing|US|United States) ){0,4}"
-            r"(?:(?:work|employment) (?:authorization|permit)|right to work))\b",
+            r"(?:(?:work|employment) (?:authori[sz]ation|permit)|(?:authori[sz]ation|permission|right) to work))\b",
             text,
             re.I,
         ):
@@ -680,7 +680,7 @@ def _authorization_fit(grade: Grade, job: dict, posting: list[Clause], profile: 
         citizen_rule = re.search(
             r"\b(?:must be (?:a )?(?:US|United States) citizens?|"
             r"(?:restricted|limited|open only) to (?:a )?(?:US|United States) citizens?|"
-            r"only (?:US|United States) citizens? (?:may|can|are eligible)|"
+            r"only (?:US|United States) citizens? (?:may|can|are eligible|will be (?:considered|accepted))|"
             r"(?:requires?|must (?:have|hold|possess)) (?:US|United States) citizenship|"
             r"(?:US|United States) citizenship "
             r"(?:is )?(?:required|mandatory)|(?:US|United States) citizens only)\b",
