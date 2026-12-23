@@ -37,7 +37,9 @@ flowchart TD
   H -->|Other| L[Leave application unchanged]
 ```
 
-**Matching** — Start with thread, requisition, and employer identifiers. Use a model for ambiguous language only. Treat email text as evidence, never as permission to send or apply.
+**Matching** — Compare the authenticated sender, intended mailbox, posting, requisition and role. A generic follow-up needs an unambiguous thread. A recruiter can identify a separate opening inside that thread. Leave conflicting matches for review. Treat email text as evidence, never as permission to send or apply.
+
+**Receipts** — A message can belong to a job without proving a submission. Check the evidence notice on the message. Changing a link can retract the original proof. The new job needs its own matching evidence. A message from before the current attempt cannot confirm that attempt. Review a linked message lacking an attempt before applying again.
 
 **Recovery** — Save each result or pending review before advancing the mailbox position. Replay safely after downtime using message IDs. Keep verification codes out of logs and saved answers.
 

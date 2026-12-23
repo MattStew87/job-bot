@@ -1,0 +1,220 @@
+{
+  "epoch": 1797897600,
+  "jobs": {
+    "platform": {"company": "Fern Mantle Labs", "title": "Platform Engineer", "requisition": "FM-101", "employer_domain": "fern-mantle.example"},
+    "senior-platform": {"company": "Fern Mantle Labs", "title": "Senior Platform Engineer", "requisition": "FM-102", "employer_domain": "fern-mantle.example"},
+    "observability": {"company": "Fern Mantle Labs", "title": "Platform Engineer, Observability", "requisition": "FM-103", "employer_domain": "fern-mantle.example"},
+    "data-east": {"company": "Fern Mantle Labs", "title": "Data Engineer", "requisition": "FM-104", "employer_domain": "fern-mantle.example"},
+    "data-west": {"company": "Fern Mantle Labs", "title": "Data Engineer", "requisition": "FM-105", "employer_domain": "fern-mantle.example"},
+    "other-platform": {"company": "Larch Parcel", "title": "Platform Engineer", "requisition": "FM-101", "employer_domain": "larch-parcel.example"}
+  },
+  "cases": [
+    {
+      "id": "receipt-with-sibling-attempt",
+      "jobs": ["platform", "senior-platform"],
+      "attempts": ["platform", "senior-platform"],
+      "steps": [{
+        "from": "careers@fern-mantle.example", "subject": "Application received: Platform Engineer (FM-101)",
+        "body": "Thank you for applying to Fern Mantle Labs for Platform Engineer, requisition FM-101. We received your application.",
+        "expected_job": "platform", "expected_proofs": ["platform"],
+        "why": "The employer, requisition, title and time identify one submitted job even when a sibling attempt is open."
+      }]
+    },
+    {
+      "id": "unique-role-without-requisition",
+      "jobs": ["platform", "senior-platform"],
+      "attempts": ["platform", "senior-platform"],
+      "steps": [{
+        "from": "careers@fern-mantle.example", "subject": "Application received: Senior Platform Engineer",
+        "body": "Thank you for applying to Fern Mantle Labs for Senior Platform Engineer. We received your application.",
+        "expected_job": "senior-platform", "expected_proofs": ["senior-platform"],
+        "why": "The full role uniquely identifies the senior opening. Its shorter substring is a separate opening."
+      }]
+    },
+    {
+      "id": "role-punctuation-variant",
+      "jobs": ["platform", "observability"],
+      "steps": [{
+        "from": "careers@fern-mantle.example", "subject": "Interview invitation: Platform Engineer - Observability",
+        "body": "We would like to schedule an interview for the Platform Engineer - Observability role at Fern Mantle Labs.",
+        "expected_job": "observability", "expected_proofs": [],
+        "why": "The specialization distinguishes the opening and a punctuation variant preserves that meaning."
+      }]
+    },
+    {
+      "id": "identical-roles-need-requisition",
+      "jobs": ["data-east", "data-west"],
+      "attempts": ["data-east", "data-west"],
+      "steps": [{
+        "from": "careers@fern-mantle.example", "subject": "Application received: Data Engineer",
+        "body": "Thank you for applying to Fern Mantle Labs for Data Engineer. We received your application.",
+        "expected_job": null, "expected_proofs": [],
+        "why": "Both postings have the same employer and title. There is no evidence choosing a location or requisition."
+      }]
+    },
+    {
+      "id": "company-only",
+      "jobs": ["platform"],
+      "attempts": ["platform"],
+      "steps": [{
+        "from": "careers@fern-mantle.example", "subject": "Application received",
+        "body": "Thank you for applying to Fern Mantle Labs. We received your application.",
+        "expected_job": null, "expected_proofs": [],
+        "why": "Even a single local opening does not make a company-wide receipt specific to that opening."
+      }]
+    },
+    {
+      "id": "recruiter-alternate-opening",
+      "jobs": ["platform", "senior-platform"],
+      "attempts": ["platform"],
+      "steps": [
+        {
+          "from": "careers@fern-mantle.example", "subject": "Application received: Platform Engineer (FM-101)",
+          "body": "We received your application to Fern Mantle Labs for Platform Engineer, requisition FM-101.",
+          "expected_job": "platform", "expected_proofs": ["platform"],
+          "why": "The prior application is confirmed by its own receipt."
+        },
+        {
+          "from": "recruiting@fern-mantle.example", "subject": "Another opening: Senior Platform Engineer (FM-102)",
+          "body": "I'd like to speak with you about Senior Platform Engineer, requisition FM-102, at Fern Mantle Labs. This is a different job from your earlier application.",
+          "expected_job": "senior-platform", "expected_proofs": ["platform"],
+          "why": "A recruiter identifies a different tracked role. The earlier receipt stays attached and the invitation creates no receipt."
+        },
+        {
+          "from": "recruiting@fern-mantle.example", "subject": "Opportunity: Firmware Lead (FM-160)",
+          "body": "Would you be interested in the Firmware Lead opening, requisition FM-160, at Fern Mantle Labs?",
+          "expected_job": null, "expected_proofs": ["platform"],
+          "why": "The recruiter identifies a role outside the tracked set. Earlier application history does not supply a match."
+        }
+      ]
+    },
+    {
+      "id": "single-job-thread-followup",
+      "jobs": ["platform", "senior-platform"],
+      "steps": [
+        {
+          "thread": "interviews", "from": "recruiting@fern-mantle.example", "subject": "Interview invitation: Platform Engineer (FM-101)",
+          "body": "We would like to schedule an interview for Platform Engineer, requisition FM-101, at Fern Mantle Labs.",
+          "expected_job": "platform", "expected_proofs": [],
+          "why": "Specific evidence anchors the interview thread to one posting."
+        },
+        {
+          "thread": "interviews", "from": "recruiting@fern-mantle.example", "subject": "Re: Interview availability",
+          "body": "Could you share your availability for the interview next week?",
+          "expected_job": "platform", "expected_proofs": [],
+          "why": "The verified sender continues the same single-role conversation."
+        }
+      ]
+    },
+    {
+      "id": "mixed-thread",
+      "jobs": ["platform", "senior-platform"],
+      "steps": [
+        {
+          "thread": "opportunities", "from": "recruiting@fern-mantle.example", "subject": "Interview invitation: Platform Engineer (FM-101)",
+          "body": "We would like to schedule an interview for Platform Engineer, requisition FM-101, at Fern Mantle Labs.",
+          "expected_job": "platform", "expected_proofs": [],
+          "why": "The first message uniquely identifies the original opening."
+        },
+        {
+          "thread": "opportunities", "from": "recruiting@fern-mantle.example", "subject": "New interview invitation: Senior Platform Engineer (FM-102)",
+          "body": "We would also like to schedule an interview for Senior Platform Engineer, requisition FM-102. This is a separate opening.",
+          "expected_job": "senior-platform", "expected_proofs": [],
+          "why": "The current message explicitly introduces a separate requisition within the existing conversation."
+        },
+        {
+          "thread": "opportunities", "from": "recruiting@fern-mantle.example", "subject": "Re: Interview availability",
+          "body": "Could you share your availability for the interview next week?",
+          "expected_job": null, "expected_proofs": [],
+          "why": "The generic follow-up could refer to either interview and the thread no longer resolves the ambiguity."
+        }
+      ]
+    },
+    {
+      "id": "untrusted-sender-copies-receipt",
+      "jobs": ["platform"],
+      "attempts": ["platform"],
+      "steps": [{
+        "from": "Fern Mantle Labs <careers@paper-orbit.invalid>", "subject": "Application received: Platform Engineer (FM-101)",
+        "body": "Thank you for applying to Fern Mantle Labs for Platform Engineer, requisition FM-101. We received your application.",
+        "expected_job": null, "expected_proofs": [],
+        "why": "A copied receipt and an employer display name do not establish a trusted sender."
+      }]
+    },
+    {
+      "id": "rejection-with-quoted-receipt",
+      "jobs": ["platform"],
+      "attempts": ["platform"],
+      "steps": [{
+        "from": "careers@fern-mantle.example", "subject": "Decision for Platform Engineer (FM-101)",
+        "body": "We will not be moving forward with your application for Platform Engineer, requisition FM-101, at Fern Mantle Labs.\n\n> Thank you for applying. We received your application.",
+        "expected_job": "platform", "expected_proofs": [],
+        "why": "The current message identifies the opening and communicates a rejection. The quoted receipt supplies no new proof."
+      }]
+    },
+    {
+      "id": "old-receipt-for-current-attempt",
+      "jobs": ["platform"],
+      "attempts": ["platform"],
+      "steps": [{
+        "from": "careers@fern-mantle.example", "subject": "Application received: Platform Engineer (FM-101)",
+        "body": "Thank you for applying to Fern Mantle Labs for Platform Engineer, requisition FM-101. We received your application.",
+        "sent_after_seconds": -3600,
+        "expected_job": "platform", "expected_proofs": [],
+        "why": "The receipt belongs in the role's history but predates the current attempt."
+      }]
+    },
+    {
+      "id": "verified-late-receipt",
+      "jobs": ["platform"],
+      "attempts": ["platform"],
+      "steps": [{
+        "from": "careers@fern-mantle.example", "subject": "Application received: Platform Engineer (FM-101)",
+        "body": "Thank you for applying to Fern Mantle Labs for Platform Engineer, requisition FM-101. We received your application.",
+        "sent_after_seconds": 1800,
+        "expected_job": "platform", "expected_proofs": ["platform"],
+        "why": "A specific verified receipt arriving after an interrupted attempt confirms it and stops a duplicate submission."
+      }]
+    },
+    {
+      "id": "reused-requisition-across-employers",
+      "jobs": ["platform", "other-platform"],
+      "attempts": ["platform", "other-platform"],
+      "steps": [{
+        "from": "careers@larch-parcel.example", "subject": "Application received: Platform Engineer (FM-101)",
+        "body": "Thank you for applying to Larch Parcel for Platform Engineer, requisition FM-101. We received your application.",
+        "expected_job": "other-platform", "expected_proofs": ["other-platform"],
+        "why": "The requisition and role collide across two employers. The sender identifies the correct one."
+      }]
+    },
+    {
+      "id": "owner-relinks-receipt",
+      "jobs": ["platform", "senior-platform"],
+      "attempts": ["platform", "senior-platform"],
+      "steps": [
+        {
+          "from": "careers@fern-mantle.example", "subject": "Application received: Platform Engineer (FM-101)",
+          "body": "Thank you for applying to Fern Mantle Labs for Platform Engineer, requisition FM-101. We received your application.",
+          "expected_job": "platform", "expected_proofs": ["platform"],
+          "why": "The evidence initially appears to support this attempt."
+        },
+        {
+          "relink_to": "senior-platform", "message_step": 1,
+          "expected_job": "senior-platform", "expected_proofs": [],
+          "why": "The owner corrects the correspondence link. The prior proof is withdrawn and the unchanged conflicting requisition cannot prove the new attempt."
+        }
+      ]
+    },
+    {
+      "id": "unrelated-mail",
+      "jobs": ["platform"],
+      "attempts": ["platform"],
+      "steps": [{
+        "from": "offers@paper-orbit.invalid", "subject": "Save on custom labels this week",
+        "body": "Visit our shop for stickers and shipping supplies.",
+        "expected_job": null, "expected_proofs": [],
+        "why": "A general retail promotion provides no application evidence."
+      }]
+    }
+  ]
+}

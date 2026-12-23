@@ -10,6 +10,7 @@ npm.cmd run build
 .\.venv\Scripts\python.exe -m tools.evaluate --cases evals/holdout.json --gate --details
 .\.venv\Scripts\python.exe -m tools.evaluate --cases evals/field.json --gate --details
 .\.venv\Scripts\python.exe -m tools.evaluate --cases evals/release.json --gate --details
+.\.venv\Scripts\python.exe -m tools.evaluate_mail --gate
 ```
 
 ## Qualification
@@ -33,6 +34,21 @@ The release cohort was frozen at SHA-256 `8df905496db16e3280ac035a4462a001ad94f3
 Across the five unchanged files, 520 of 524 decisions match exactly. All 213 approvals are supported by the labels. Two other eligible jobs go to review. All potentially relevant jobs were retained and no grading tokens were used. The [regression test](../tests/test_benchmark.py) also pins file hashes and checks for false approvals and hard rejections.
 
 All five sets now serve as regression tests. They do not estimate live accuracy. The command reports unknowns held, hard exclusions, review retention, false rejections, missed eligible roles, a confusion matrix and a dataset hash. Exact labels are judgment calls, the geography rules do not calculate travel distances and unfamiliar language can still hide a requirement. Preserve initial predictions when adding a fresh set. Freeze it before inspection. Never edit labels to pass the gate.
+
+## Mail matching and proof
+
+The [mail corpus](../evals/correspondence.json) was written and frozen before its author inspected the matcher. Fifteen scenarios exercise 20 automatic decisions and one owner correction in separate temporary databases. The [runner](../tools/evaluate_mail.py) passes each synthetic message through inbox sync and compares the resulting link, active proofs and confirmation state with the labels. It never requests mail access.
+
+| Result | First run at `2b17006` | Replay after fixes |
+| --- | ---: | ---: |
+| Correct links plus correct abstentions | 7/20 | 20/20 |
+| Linked automatically | 1/20 | 14/20 |
+| Incorrect automatic links | 0 | 0 |
+| Missed links | 13 | 0 |
+| Incorrect proof observations | 1 | 0 |
+| Missing proof observations | 7 | 0 |
+
+The initial errors included a receipt reassigned to the wrong requisition, roles within a mixed thread and historical messages that belonged to a posting but preceded its current attempt. Six messages should remain unlinked. Counts of proof errors include each observation of each job after each step. This is a small regression set of normalized messages. Provider authentication, MIME parsing, real matching accuracy and email delivery require separate evidence.
 
 ## Other evidence
 

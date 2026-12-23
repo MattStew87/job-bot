@@ -26,6 +26,8 @@ const messages = z.array(
     body: str,
     category: str,
     links: z.array(str),
+    receipt_job_id: str.nullable(),
+    receipt_proven: z.number(),
     verified: z.number(),
     position: z.number(),
     received_at: z.number(),
@@ -344,6 +346,18 @@ function Message({ item: m, inJob }: { item: z.infer<typeof messages>[number]; i
           {!m.verified && (
             <p className="notice">Unverified sender. Check this message before relying on it.</p>
           )}
+          {selected && m.category === 'receipt' && (
+            <p className="notice">
+              {m.receipt_proven
+                ? 'This message confirms the linked application.'
+                : 'Filed as correspondence only. Check submission evidence before retrying.'}
+            </p>
+          )}
+          {selected && !!m.review && (
+            <p>
+              Review this link before applying. Job Bot found no matching attempt at the time of this message.
+            </p>
+          )}
           <p className="prose">{m.body}</p>
           {m.links.map((link, i) => (
             <div className="inline wrap" key={link}>
@@ -401,7 +415,7 @@ function Message({ item: m, inJob }: { item: z.infer<typeof messages>[number]; i
 function CorrectLink({ item, close }: { item: z.infer<typeof messages>[number]; close: () => void }) {
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState(item.category)
-  const [job, choose] = useState('')
+  const [job, choose] = useState(item.review && item.job_id ? item.job_id : '')
   const action = useAction()
   const { data, error } = useQuery(
     'list_applications',
@@ -415,7 +429,14 @@ function CorrectLink({ item, close }: { item: z.infer<typeof messages>[number]; 
       onSubmit={async (e) => {
         e.preventDefault()
         if (
+          item.receipt_proven &&
+          (item.job_id !== job || category !== 'receipt') &&
+          !confirm('Withdraw this message as proof for the original application and recalculate its status?')
+        )
+          return
+        if (
           category === 'receipt' &&
+          item.receipt_job_id === job &&
           !confirm('Does this message positively confirm receipt for the selected opening?')
         )
           return
@@ -460,6 +481,12 @@ function CorrectLink({ item, close }: { item: z.infer<typeof messages>[number]; 
           )}
         </select>
       </label>
+      {category === 'receipt' && job && item.receipt_job_id !== job && (
+        <p className="notice">
+          Saving this link cannot confirm submission. If you verified it separately, record that evidence on
+          the application.
+        </p>
+      )}
       <Alert error={error || action.error} />
       <button className="primary" disabled={action.busy}>
         Save link

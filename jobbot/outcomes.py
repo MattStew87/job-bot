@@ -70,20 +70,21 @@ def recompute(db, job_id):
             )
 
 
-def attach(db, job_id, message_id, category, by):
+def attach(db, job_id, message_id, category, by, *, review=False):
     msg = one(db, "SELECT * FROM mail_messages WHERE id=?", (message_id,))
     app = jobs.application(db, job_id)
-    if category in STAGES and not app["applied_at"]:
-        require(
-            app["attempted_at"] or jobs.outstanding(db, job_id),
-            "Verify an application before recording this outcome.",
-        )
-    baseline(db, job_id)
+    latest = one(db, "SELECT MAX(dispatched) FROM attempts WHERE job_id=?", (job_id,))[0]
+    start = max(latest or 0, app["attempted_at"] or 0, app["applied_at"] or 0)
+    current = not review and start and start <= msg["received_at"]
+    confirms = current and category == "receipt" and msg["receipt_job_id"] == job_id
+    outcome = current and (category in STAGES or category == "assessment")
+    if confirms or outcome:
+        baseline(db, job_id)
     db.execute(
-        "UPDATE mail_messages SET job_id=?,category=?,review=0,linked_by=? WHERE id=?",
-        (job_id, category, by, message_id),
+        "UPDATE mail_messages SET job_id=?,category=?,review=?,linked_by=? WHERE id=?",
+        (job_id, category, review, by, message_id),
     )
-    if category == "receipt":
+    if confirms:
         applications.confirm(
             db,
             job_id,
@@ -92,24 +93,27 @@ def attach(db, job_id, message_id, category, by):
             {"thread_id": msg["thread_id"], "matched_by": by},
             msg["received_at"],
         )
-    if category in STAGES or category == "assessment":
+    if outcome:
         db.execute(
             """INSERT INTO outcome_events(job_id,kind,message_id,at) VALUES(?,?,?,?)""",
             (job_id, category, message_id, msg["received_at"]),
         )
         event(db, "mail_" + category, job_id, message_id=message_id)
-    if category in STAGES or category == "receipt":
+    if confirms or (outcome and category in STAGES):
         recompute(db, job_id)
     event(db, "message_linked", job_id, message_id=message_id, by=by)
 
 
 def retract(db, msg):
     former = msg["job_id"]
-    db.execute("UPDATE outcome_events SET active=0 WHERE message_id=?", (msg["id"],))
-    if msg["category"] == "receipt":
-        db.execute(
-            "UPDATE proofs SET kind='retracted',ref=? WHERE kind='gmail' AND ref=?", (key(), msg["id"])
-        )
+    outcome = db.execute(
+        "UPDATE outcome_events SET active=0 WHERE message_id=? AND active=1", (msg["id"],)
+    ).rowcount
+    proof = db.execute(
+        "UPDATE proofs SET kind='retracted',ref=? WHERE kind='gmail' AND ref=? AND job_id=?",
+        (key(), msg["id"], former),
+    ).rowcount
+    if proof:
         baseline_row = one(db, "SELECT applied_at FROM mail_baselines WHERE job_id=?", (former,))
         remaining = one(db, "SELECT 1 FROM proofs WHERE job_id=? AND kind<>'retracted'", (former,))
         if not remaining and baseline_row and not baseline_row["applied_at"]:
@@ -134,7 +138,7 @@ def retract(db, msg):
                 graph.transition(
                     db, app["node_id"], "waiting_receipt", reason="Owner corrected a receipt link."
                 )
-    if msg["category"] == "receipt" or msg["category"] in STAGES:
+    if proof or outcome:
         recompute(db, former)
     event(db, "message_unlinked", former, message_id=msg["id"])
 
@@ -147,7 +151,7 @@ def link_message(store, message_id: str, job_id: str | None, category: Category)
         if msg["job_id"] and (msg["job_id"], msg["category"]) != (job_id, category):
             retract(db, msg)
         if job_id:
-            if (msg["job_id"], msg["category"]) != (job_id, category):
+            if msg["review"] or (msg["job_id"], msg["category"]) != (job_id, category):
                 attach(db, job_id, message_id, category, "owner")
         else:
             db.execute(

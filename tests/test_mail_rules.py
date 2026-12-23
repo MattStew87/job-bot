@@ -143,3 +143,11 @@ def test_verification_code_is_bound_to_issuer_recipient_employer_and_attempt(msg
         )
         is None
     )
+
+
+@pytest.mark.parametrize("domain", ["com", "gmail.com", "co.uk", ["example.com"], 2027])
+def test_a_shared_or_invalid_employer_domain_is_never_enough(msg, job, domain):
+    sender = "jobs@example.com"
+    if domain in ("gmail.com", "co.uk"):
+        sender = sender.replace("example.com", domain)
+    assert match({**msg, "sender": sender}, [{**job, "employer_domain": domain}]) is None

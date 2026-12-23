@@ -85,14 +85,12 @@ def test_message_and_cursor_commit_together_recover_auth_then_catchup(store):
     )
     with store.tx(write=False) as db:
         assert jobs.application(db, job)["interview_stage"] == "scheduled"
-    inbox.sync_once(
-        store, client=Mailbox([([letter(5, "Outcome", "We have decided not to move forward.")], "49")])
-    )
+    stamp = now()
+    rejection = letter(5, "Outcome", "We have decided not to move forward.", received_at=stamp + 5)
+    delayed = letter(4, "Interview invitation", "Please schedule an interview.", received_at=stamp + 4)
+    inbox.sync_once(store, client=Mailbox([([rejection], "49")]))
     assert applications.inspect_application(store, job)["stage"] == "rejected"
-    inbox.sync_once(
-        store,
-        client=Mailbox([([letter(4, "Interview invitation", "Please schedule an interview.")], "50")]),
-    )
+    inbox.sync_once(store, client=Mailbox([([delayed], "50")]))
     assert applications.inspect_application(store, job)["stage"] == "rejected"
     outcomes.link_message(store, "m5", None, "rejection")
     with store.tx(write=False) as db:

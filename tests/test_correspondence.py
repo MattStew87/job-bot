@@ -163,3 +163,101 @@ def test_full_individual_email_preserves_punctuation(store):
     search = network.start_networking_search(store, target=1)
     assert query(store, search, [person])["ready"] == 1
     assert outreach.get_outreach_review(store)[0]["recipient"] == address
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"sender_verified": False},
+        {"sender": "jobs@other.example"},
+        {"recipient": "different@example.test"},
+        {"subject": "Application received: Analyst (347)", "body": "Thank you for applying."},
+        {"body": "We have not received your application. Requisition 347"},
+        {"received_at": 12345},
+        {
+            "subject": "Application received: Software Engineer (REQ-471)",
+            "body": "Thank you for applying. Requisition 347",
+        },
+    ],
+)
+def test_filing_a_message_never_manufactures_evidence(store, changes):
+    from jobbot import outcomes
+
+    configured(store)
+    job = uncertain(store)
+    message = letter(11, **changes)
+    assert inbox.sync_once(store, client=Mailbox([([message], "20")]))["state"] == "ok"
+    outcomes.link_message(store, "m11", job, "receipt")
+    app = applications.inspect_application(store, job)
+    assert app["stage"] == "awaiting_confirmation" and not app["proofs"]
+    outcomes.link_message(store, "m11", None, "other")
+    assert applications.inspect_application(store, job)["stage"] == "awaiting_confirmation"
+
+
+def test_historical_receipt_correction_does_not_create_or_erase_an_attempt(store):
+    from factory import queued
+
+    from jobbot import outcomes
+
+    configured(store)
+    job = queued(store, 347, employer_domain="example.test")
+    message = letter(1, received_at=12345)
+    with store.tx() as db:
+        assert inbox.ingest(db, message)
+    outcomes.link_message(store, "m1", job, "receipt")
+    outcomes.link_message(store, "m1", None, "other")
+    app = applications.inspect_application(store, job)
+    assert not app["proofs"] and app["attempt"] is None
+    assert app["stage"] == "ready"
+
+
+def test_recruiter_cannot_reassign_the_current_application_via_role_substring(store):
+    from factory import posting
+
+    from jobbot import jobs
+
+    configured(store)
+    old = uncertain(store)
+    new = jobs.import_job(store, posting(348, title="Data Architect", employer_domain="example.test"))[
+        "job_id"
+    ]
+    invite = letter(
+        2, "Another opening: Data Architect", "Are you interested in a role? Requisition 348."
+    )
+    mixed = letter(3, "Re: Screening", "We have decided not to proceed with your application.")
+    inbox.sync_once(store, client=Mailbox([([letter(1), invite, mixed], "33")]))
+    links = {row["id"]: row["job_id"] for row in inbox.list_mail(store)}
+    assert links == {"m1": old, "m2": new, "m3": None}
+    assert applications.inspect_application(store, old)["stage"] == "applied"
+    assert not applications.inspect_application(store, new)["applied_at"]
+
+
+def test_reassigned_receipt_cannot_anchor_later_confirmation(store):
+    from jobbot import outcomes
+
+    configured(store)
+    first, second = uncertain(store), uncertain(store, 348)
+    with store.tx() as db:
+        assert inbox.ingest(db, letter(1))
+    outcomes.link_message(store, "m1", second, "receipt")
+    with store.tx() as db:
+        assert inbox.ingest(db, letter(2, body="We received your application."))
+    for job in (first, second):
+        assert applications.inspect_application(store, job)["stage"] == "awaiting_confirmation"
+
+
+def test_verified_correspondence_about_a_queued_job_requires_review(store):
+    from factory import queued
+
+    from jobbot import outcomes
+
+    configured(store)
+    job = queued(store, employer_domain="example.test")
+    with store.tx() as db:
+        assert inbox.ingest(db, letter(1))
+    [entry] = inbox.list_mail(store, review=True)
+    assert entry["job_id"] == job and not entry["receipt_proven"]
+    with pytest.raises(Problem, match="correspondence"):
+        applications.claim_application(store, job, "worker")
+    outcomes.link_message(store, "m1", None, "other")
+    assert applications.claim_application(store, job, "worker")["subject"] == job

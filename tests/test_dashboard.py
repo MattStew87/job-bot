@@ -148,6 +148,7 @@ def test_interview_messages_and_correspondence_correction(realistic, dashboard, 
         assert jobs.application(db, realistic["interview"])["interview_stage"] == "scheduled"
     p.get_by_role("button", name="Messages (2)").click()
     expect(stage).to_have_count(0)
+    expect(p.get_by_text("This message confirms the linked application.")).to_be_visible()
     expect(p.get_by_text("Please schedule an interview.")).to_be_visible()
     p.get_by_role("button", name="Correct link").first.click()
     p.get_by_role("combobox", name="Opening", exact=True).select_option(realistic["interview"])

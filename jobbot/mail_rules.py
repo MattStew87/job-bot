@@ -1,5 +1,6 @@
 import re
 from email.utils import parseaddr
+from typing import NamedTuple
 from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 _ADDRESS = re.compile(
@@ -8,6 +9,16 @@ _ADDRESS = re.compile(
 )
 _ATS_DOMAINS = ("greenhouse-mail.io", "ashbyhq.com", "lever.co", "myworkday.com", "smartrecruiters.com")
 _BOARD_DOMAINS = ("wellfound.com", "joinhandshake.com", "linkedin.com", "indeed.com")
+_PERSONAL_MAIL = {
+    "gmail.com",
+    "googlemail.com",
+    "hotmail.com",
+    "icloud.com",
+    "outlook.com",
+    "yahoo.com",
+    "proton.me",
+    "protonmail.com",
+}
 _URL = re.compile(r"https://[^\s<>\[\]\"']{1,2000}", re.I)
 _VERIFICATION = re.compile(
     r"\b(?:verification|security|authentication|activation|confirmation|sign[ -]?in|log[ -]?in|access|"
@@ -109,6 +120,8 @@ _ALERT = re.compile(
 _RECRUITER = re.compile(
     r"\b(?:recruiter|recruiting|talent acquisition|job opportunit(?:y|ies)|"
     r"your (?:background|experience) caught my (?:eye|attention)|"
+    r"(?:another|new) opening|(?:opportunity|opening): |speak with you about|"
+    r"interested in (?:the )?[^.\n]{2,90} (?:role|position|opening)|"
     r"(?:interested in|open to) (?:a |an )?(?:new )?(?:role|position|opportunity))\b",
     re.I,
 )
@@ -136,7 +149,7 @@ _BARE_ROLE = re.compile(
 )
 _ROLE_LINE = re.compile(
     r"^\s*(?:job title|role|position|application (?:received|submitted|confirmation)|"
-    r"interview invitation|assessment invitation)\s*[:\-–—]\s*(.{2,120})\s*$",
+    r"interview invitation|assessment invitation|(?:another|new) opening|opportunity)\s*[:\-–—]\s*(.{2,120})\s*$",
     re.I | re.M,
 )
 
@@ -227,60 +240,120 @@ def _named_in(name: str, text: str) -> bool:
     return bool(key) and f" {key} " in f" {_key(text)} "
 
 
-def match(message: dict, jobs: list[dict]) -> str | None:
-    sender_domain = _domain(message.get("sender", ""))
-    if message.get("sender_verified") is not True or not sender_domain:
-        return None
-    if classify(message) in {"alert", "other", "verification"}:
-        return None
-    received_at = message.get("received_at")
-    if type(received_at) is not int:
-        return None
+_PAREN_REQ = re.compile(r"\(\s*#?((?=[A-Z0-9_.-]*\d)[A-Z0-9][A-Z0-9_.-]{1,39})\s*\)", re.I)
+_COMPANY_ROLE = re.compile(
+    r"\b(?:thank(?:s| you) for applying|received your application) to "
+    r"([^\n.;!?]{2,100}?) for (?:the )?([^\n.;!?]{2,120}?)(?: (?:role|position|opening))?(?=[.;!?\n]|$)",
+    re.I,
+)
+_FOLLOWUP = re.compile(r"\b(?:interview|schedule|scheduling|availability|assessment)\b", re.I)
 
-    subject, body = _text(message)
-    text = subject + "\n" + body
+
+class Correlation(NamedTuple):
+    job_id: str | None = None
+    current: bool = False
+    receipt_for: str | None = None
+
+
+def _references(message, text):
     reqs = {match.rstrip(".").casefold() for match in _REQ.findall(text)}
+    reqs.update(match.casefold() for match in _PAREN_REQ.findall(text))
     if message.get("requisition"):
         reqs.add(message["requisition"].strip().casefold())
-    role_pairs = _ROLE.findall(text)
-    companies = {_key(company) for _, company in role_pairs}
-    roles = {_key(role) for role, _ in role_pairs} | {_key(role) for role in _ROLE_ONLY.findall(text)}
-    roles |= {_key(role) for role in _BARE_ROLE.findall(_ROLE.sub("", text))}
-    roles |= {_key(role) for role in _ROLE_LINE.findall(text)}
-    if classify(message) == "recruiter" and not (reqs or roles):
-        return None
-    if len(reqs) > 1 or len(roles) > 1 or len(companies) > 1:
-        return None
 
+    def punctuation(match):
+        return "." if match[0].endswith(".") else ""
+
+    clean = _PAREN_REQ.sub("", _REQ.sub(punctuation, text))
+    clean = re.sub(r"[ \t]+", " ", clean)
+    clean = re.sub(r" *, *(?=[,.!?]|(?:at|with)\b|$)", " ", clean, flags=re.I | re.M)
+    clean = re.sub(r" +([.!?,])", r"\1", clean)
+    clean = re.sub(r"(?<!\bSr)(?<!\bJr)\. +", "\n", clean)
+    pairs = _ROLE.findall(clean)
+    companies = {_key(company) for _, company in pairs}
+    roles = {_key(role) for role, _ in pairs} | {_key(role) for role in _ROLE_ONLY.findall(clean)}
+    roles |= {_key(role) for role in _BARE_ROLE.findall(_ROLE.sub("", clean))}
+    roles |= {_key(role) for role in _ROLE_LINE.findall(clean)}
+    for company, role in _COMPANY_ROLE.findall(clean):
+        companies.add(_key(company))
+        roles.add(_key(role))
+    return reqs, companies, roles
+
+
+def _sender_supports(job, sender_domain, text, in_thread):
+    domain = job.get("employer_domain") or _host(job.get("url", ""))
+    if not isinstance(domain, str):
+        return False
+    domain = domain.casefold().rstrip(".")
+    if (
+        domain in _PERSONAL_MAIL
+        or "." not in domain
+        or re.fullmatch(r"(?:ac|co|com|edu|gov|net|org)\.[a-z]{2}", domain)
+    ):
+        return False
+    shared_site = any(
+        _within(domain, shared) for shared in (*_ATS_DOMAINS, *_BOARD_DOMAINS, "greenhouse.io")
+    )
+    if not shared_site and _within(sender_domain, domain):
+        return True
+    return any(_within(sender_domain, domain) for domain in _ATS_DOMAINS) and (
+        in_thread or _named_in(job["company"], text)
+    )
+
+
+def correlate(message: dict, jobs: list[dict]) -> Correlation:
+    """Identify correspondence separately from evidence about the current attempt."""
+    sender_domain = _domain(message.get("sender", ""))
+    received_at = message.get("received_at")
+    if message.get("sender_verified") is not True or not sender_domain or type(received_at) is not int:
+        return Correlation()
+    kind = classify(message)
+    subject, body = _text(message)
+    text = subject + "\n" + body
     thread = message.get("thread_id")
-    linked = [job for job in jobs if thread and thread in job.get("thread_ids", [])]
-    if len(linked) > 1:
-        return None
+    linked = {job["id"] for job in jobs if thread and thread in job.get("thread_ids", [])}
+    if kind in {"alert", "verification"}:
+        return Correlation()
+    if kind == "other" and (len(linked) != 1 or possible_update(message) or not _FOLLOWUP.search(text)):
+        return Correlation()
+    reqs, companies, roles = _references(message, text)
+    if len(reqs) > 1 or len(roles) > 1 or len(companies) > 1:
+        return Correlation()
+    if kind == "recruiter" and not (reqs or roles):
+        return Correlation()
+    different_opening = reqs and roles and kind in {"interview", "recruiter", "assessment"}
+    if len(linked) > 1 and not different_opening:
+        return Correlation()
 
-    shared_ats = any(_within(sender_domain, domain) for domain in _ATS_DOMAINS)
     matches = []
-    for job in linked or jobs:
-        timeline = [job.get("attempted_at"), job.get("applied_at")]
-        timestamps = [value for value in timeline if type(value) is int]
-        if not timestamps or received_at < max(timestamps):
+    for job in jobs:
+        in_thread = job["id"] in linked
+        if linked and not in_thread and not different_opening:
             continue
-        company, title = job["company"], job["title"]
-        if companies and _key(company) not in companies or roles and _key(title) not in roles:
+        if (
+            companies
+            and _key(job["company"]) not in companies
+            or roles
+            and _key(job["title"]) not in roles
+        ):
             continue
-        requisition = job.get("requisition") or ""
-        if reqs and requisition.casefold() not in reqs:
+        if reqs and (job.get("requisition") or "").casefold() not in reqs:
             continue
-        domain = job.get("employer_domain") or _host(job.get("url", ""))
-        domain = domain.casefold().rstrip(".")
-        shared_site = any(
-            _within(domain, shared) for shared in (*_ATS_DOMAINS, *_BOARD_DOMAINS, "greenhouse.io")
-        )
-        employer_sender = not shared_site and _within(sender_domain, domain)
-        if not employer_sender and not (shared_ats and (linked or _named_in(company, text))):
+        if not _sender_supports(job, sender_domain, text, in_thread):
             continue
-        if linked or roles or reqs:
-            matches.append(job["id"])
-    return matches[0] if len(matches) == 1 else None
+        dates = [t for t in (job.get("attempted_at"), job.get("applied_at")) if type(t) is int]
+        current = bool(dates and max(dates) <= received_at)
+        if in_thread or roles or reqs:
+            proof = job["id"] if kind == "receipt" and current else None
+            matches.append(Correlation(job["id"], current, proof))
+        elif kind == "receipt" and current and _named_in(job["company"], text):
+            matches.append(Correlation(receipt_for=job["id"]))
+    return matches[0] if len(matches) == 1 else Correlation()
+
+
+def match(message: dict, jobs: list[dict]) -> str | None:
+    result = correlate(message, jobs)
+    return result.job_id if result.current else None
 
 
 def _posting_url(url: str, sender_domain: str) -> str | None:

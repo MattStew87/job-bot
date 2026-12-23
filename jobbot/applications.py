@@ -46,6 +46,10 @@ def gate(db, job_id, reservation=None):
         "This application is stopped, held or confirmed.",
     )
     require(app["stage"] in {"ready", "in_progress", "recovery"}, "Application is not ready.")
+    require(
+        not one(db, "SELECT 1 FROM mail_messages WHERE job_id=? AND review=1", (job_id,)),
+        "Review the linked correspondence before applying.",
+    )
     attempt = jobs.outstanding(db, job_id)
     if reservation is None:
         require(not attempt, "Reconcile the earlier attempt.")

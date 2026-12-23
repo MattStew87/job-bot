@@ -2,7 +2,6 @@
 
 import json
 import re
-from collections import defaultdict
 from itertools import islice
 
 from . import gmail, graph, jobs, mail_rules, outcomes, outreach, scheduler, vault
@@ -44,35 +43,31 @@ def authorize(store, client, scope):
     return {"connected": name}
 
 
-def history(db):
-    threads = defaultdict(list)
-    for row in db.execute(
-        "SELECT DISTINCT thread_id,job_id FROM mail_messages WHERE job_id IS NOT NULL AND linked_by IS NOT 'career_desk'"
-    ):
-        threads[row["job_id"]].append(row["thread_id"])
-    result = []
-    for (
-        row
-    ) in db.execute("""SELECT a.job_id,a.applied_at,coalesce(a.attempted_at,t.first_try) attempted_at,
-             c.name,j.title,json_extract(j.data,'$.url') url,json_extract(j.data,'$.requisition') requisition,
-             json_extract(j.data,'$.employer_domain') domain FROM applications a JOIN jobs j ON j.id=a.job_id
-             JOIN companies c ON c.id=j.employer LEFT JOIN
-             (SELECT job_id,min(dispatched) first_try FROM attempts WHERE dispatched IS NOT NULL GROUP BY job_id) t
-             ON t.job_id=a.job_id WHERE a.applied_at IS NOT NULL OR a.attempted_at IS NOT NULL OR t.first_try IS NOT NULL"""):
-        result.append(
-            {
-                "id": row["job_id"],
-                "company": row["name"],
-                "title": row["title"],
-                "url": row["url"],
-                "employer_domain": row["domain"],
-                "requisition": row["requisition"],
-                "attempted_at": row["attempted_at"],
-                "applied_at": row["applied_at"],
-                "thread_ids": threads[row["job_id"]],
-            }
+def history(db, thread_id):
+    anchors = {
+        row[0]
+        for row in db.execute(
+            """SELECT job_id FROM mail_messages WHERE thread_id=? AND verified
+               AND job_id IN (matched_job_id, receipt_job_id)""",
+            (thread_id,),
         )
-    return result
+    }
+    candidates = rows(
+        db,
+        """
+        SELECT a.job_id id, a.applied_at, coalesce(a.attempted_at,t.latest) attempted_at,
+             c.name company,j.title,json_extract(j.data,'$.url') url,
+             json_extract(j.data,'$.requisition') requisition,
+             json_extract(j.data,'$.employer_domain') employer_domain
+        FROM applications a JOIN jobs j ON j.id=a.job_id JOIN companies c ON c.id=j.employer
+        LEFT JOIN (SELECT job_id,max(dispatched) latest FROM attempts
+                   WHERE dispatched IS NOT NULL GROUP BY job_id) t ON t.job_id=a.job_id
+    """,
+    )
+    for job in candidates:
+        if job["id"] in anchors:
+            job["thread_ids"] = [thread_id]
+    return candidates
 
 
 def recipient_matches(message, mailbox):
@@ -124,16 +119,12 @@ def ingest(db, message):
         )
     ):
         return False
-    job_id = (
-        None
-        if conversation or not addressed or kind in {"alert", "other"}
-        else mail_rules.match(message, history(db))
-    )
-    if job_id and kind in outcomes.STAGES:
-        app = jobs.application(db, job_id)
-        if not app["applied_at"] and not app["attempted_at"]:
-            job_id = None
-    review = not job_id and not conversation and kind != "alert"
+    match = mail_rules.Correlation()
+    if trusted and addressed and not conversation and not conflict and kind != "alert":
+        match = mail_rules.correlate(message, history(db, thread))
+    job_id = match.job_id
+    needs_attempt = kind in outcomes.STAGES or kind in {"assessment", "receipt"}
+    review = not conversation and kind != "alert" and (not job_id or needs_attempt and not match.current)
     node = None
     if review:
         run, _ = graph.start(db, "mail_review", mid, {}, budget=3)
@@ -147,7 +138,8 @@ def ingest(db, message):
     )
     db.execute(
         """INSERT INTO mail_messages(id,thread_id,sender,verified,received_at,subject,body,
-            internet_message_id,links,category,conversation_id,review,node_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            internet_message_id,links,category,conversation_id,review,node_id,receipt_job_id,matched_job_id)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             mid,
             thread,
@@ -162,10 +154,12 @@ def ingest(db, message):
             conversation,
             review,
             node,
+            match.receipt_for,
+            job_id,
         ),
     )
     if job_id:
-        outcomes.attach(db, job_id, mid, kind, "rules")
+        outcomes.attach(db, job_id, mid, kind, "rules", review=review)
     event(db, "mail_received", mid, category=kind, review=review)
     return True
 
@@ -294,7 +288,8 @@ def list_mail(store, review: bool = False, job_id: str | None = None, before: in
     with store.tx(write=False) as db:
         items = rows(
             db,
-            """SELECT rowid position,* FROM mail_messages
+            """SELECT rowid position,*,EXISTS(SELECT 1 FROM proofs p WHERE p.kind='gmail'
+                 AND p.ref=mail_messages.id AND p.job_id=mail_messages.job_id) receipt_proven FROM mail_messages
              WHERE (NOT ? OR review) AND (? IS NULL OR job_id=?) AND (? IS NULL OR rowid<?)
              ORDER BY rowid DESC LIMIT 100""",
             (review, job_id, job_id, before, before),
