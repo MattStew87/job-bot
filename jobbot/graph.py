@@ -329,7 +329,7 @@ def claim_task(store, node_id: str, owner: str):
         )
         retire_searches(db)
         lease = claim(db, owner, route="dot", node_id=node_id, ttl=600)
-    require(lease, "No longer available.")
+    require(lease, "This task is no longer available.")
     return lease
 
 
