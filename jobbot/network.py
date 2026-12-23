@@ -391,21 +391,21 @@ def _search_summary(db, search_id, *, offset=0, limit=50):
         "SELECT id,position,lane,terms,completed FROM networking_queries WHERE search_id=? ORDER BY position",
         (search_id,),
     )
-    candidates = rows(
-        db,
-        """SELECT c.id,c.name,c.company,c.relationship,c.score,c.status,c.evidence,c.routes,
-        d.id AS draft_id,d.state AS draft_state
-        FROM networking_candidates c JOIN networking_queries q ON q.id=c.query_id
+    cohort = """ FROM networking_candidates c JOIN networking_queries q ON q.id=c.query_id
         LEFT JOIN outreach_drafts d ON d.candidate_id=c.id AND d.action<>'followup'
-        WHERE q.search_id=? ORDER BY c.score DESC,q.position,c.position""",
+        WHERE q.search_id=? """
+    groups = rows(
+        db,
+        "SELECT c.status,d.state AS draft_state,count(*) AS n" + cohort + "GROUP BY c.status,d.state",
         (search_id,),
     )
-    ready = sum(candidate["draft_state"] in {"review", "approved", "sent"} for candidate in candidates)
+    found = sum(g["n"] for g in groups)
+    ready = sum(g["n"] for g in groups if g["draft_state"] in {"review", "approved", "sent"})
     limit_reasons = [
         reason
         for reason, reached in (
             ("time_limit", now() >= search["deadline"]),
-            ("candidate_limit", len(candidates) >= search["candidate_limit"]),
+            ("candidate_limit", found >= search["candidate_limit"]),
             ("search_limit", all(query["completed"] is not None for query in queries)),
         )
         if reached
@@ -426,11 +426,22 @@ def _search_summary(db, search_id, *, offset=0, limit=50):
         else []
     )
     losses = dict.fromkeys((*LOSS_STAGES, "declined"), 0)
-    for candidate in candidates:
-        stage = "declined" if candidate["draft_state"] == "declined" else candidate["status"]
+    for group in groups:
+        stage = "declined" if group["draft_state"] == "declined" else group["status"]
         if stage in losses:
-            losses[stage] += 1
-    page = candidates[offset : offset + limit]
+            losses[stage] += group["n"]
+    page = (
+        rows(
+            db,
+            """SELECT c.id,c.name,c.company,c.relationship,c.score,c.status,c.evidence,c.routes,
+        d.id AS draft_id,d.state AS draft_state"""
+            + cohort
+            + "ORDER BY c.score DESC,q.position,c.position LIMIT ? OFFSET ?",
+            (search_id, limit, offset),
+        )
+        if limit
+        else []
+    )
     for candidate in page:
         candidate["evidence"] = json.loads(candidate["evidence"])
         candidate["routes"] = json.loads(candidate["routes"])
@@ -442,14 +453,14 @@ def _search_summary(db, search_id, *, offset=0, limit=50):
         "status": status,
         "ready": ready,
         "shortfall": max(search["target"] - ready, 0),
-        "found": len(candidates),
+        "found": found,
         "losses": losses,
         "limit_reasons": limit_reasons,
         "queries_completed": len(queries) - len(pending),
-        "remaining_candidates": search["candidate_limit"] - len(candidates),
+        "remaining_candidates": search["candidate_limit"] - found,
         "next_queries": next_queries,
         "candidates": page,
-        "next_candidate_offset": offset + limit if limit and offset + limit < len(candidates) else None,
+        "next_candidate_offset": offset + limit if limit and offset + limit < found else None,
     }
 
 

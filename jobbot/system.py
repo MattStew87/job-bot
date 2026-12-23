@@ -1,6 +1,7 @@
 from .commands import tool
 from .config import authorized
 from .db import event, now, one, require, rows, save_setting, setting, verify
+from .scheduler import local_time, schedule
 
 
 @tool()
@@ -11,6 +12,7 @@ def system_status(store):
         return {
             "worker": "online" if heartbeat.get("at", 0) > now() - 30 else "offline",
             "heartbeat": heartbeat.get("at"),
+            "day": local_time(schedule(db), "daily").date().isoformat(),
             "paused": setting(db, "paused", False),
             "restored": setting(db, "restored", False),
             "schema": one(db, "PRAGMA user_version")[0],

@@ -116,3 +116,19 @@ def test_cancel_preserves_history_without_reporting_an_active_application(store)
     assert dashboard.list_applications(store, view="all")["total"] == 1
     assert dashboard.list_applications(store, view="closed")["total"] == 1
     assert not graph.get_work(store)
+
+
+def test_network_review_pages_bind_exact_items_and_today_count(store):
+    from jobbot import outreach
+
+    first, second = drafts(store)
+    outreach.decline_outreach(store, first["id"], first["digest"])
+    assert dashboard.outreach_page(store)["items"][0]["digest"] == second["digest"]
+    assert dashboard.outreach_page(store, view="declined", search=first["name"])["total"] == 1
+    assert (
+        dashboard.outreach_page(store, view="today")["total"]
+        == dashboard.get_daily_summary(store)["today"]["drafts"]
+        == 2
+    )
+    with pytest.raises(Problem):
+        dispatch(store, "outreach_page", {})

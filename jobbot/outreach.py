@@ -19,6 +19,7 @@ EMAIL = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0
 class ReviewSelection(TypedDict):
     draft_id: str
     digest: str
+    allow_delivery: NotRequired[bool]
 
 
 class DeliveryReceipt(TypedDict):
@@ -169,7 +170,12 @@ def _payload(db, draft, *, include_bytes=False):
 def _review(db, draft):
     digest, payload = _payload(db, draft)
     research = one(
-        db, "SELECT name,evidence,routes FROM networking_candidates WHERE id=?", (draft["candidate_id"],)
+        db,
+        """SELECT c.name,c.evidence,c.routes,c.company,c.relationship,s.job_id,j.title
+             FROM networking_candidates c JOIN networking_queries q ON q.id=c.query_id
+             JOIN networking_searches s ON s.id=q.search_id LEFT JOIN jobs j ON s.job_id=j.id
+             WHERE c.id=?""",
+        (draft["candidate_id"],),
     )
     return {
         **payload,
@@ -179,6 +185,11 @@ def _review(db, draft):
         "digest": digest,
         "approval_valid": draft["state"] == "approved" and draft["approval"] == digest,
         "name": research["name"],
+        "company": research["company"],
+        "relationship": research["relationship"],
+        "job_id": research["job_id"],
+        "title": research["title"],
+        "created": draft["created"],
         "evidence": json.loads(research["evidence"]),
         "routes": json.loads(research["routes"]),
         "delivery": rows(
@@ -341,9 +352,16 @@ def approve_outreach_batch(store, selections: list[ReviewSelection]):
     identifiers = [item["draft_id"] for item in selections]
     require(len(set(identifiers)) == len(identifiers), "Select each message once.")
     with store.tx() as db:
+        permissions = setting(db, "permissions", {})
+        live = permissions.get("channels", []) if permissions.get("outreach") is True else []
         for item in selections:
             draft = _draft(db, item["draft_id"])
             digest, payload = _check_review(db, draft, item["digest"])
+            channel = "email" if draft["channel"] == "email" else "linkedin"
+            require(
+                (channel in live) == item.get("allow_delivery", False),
+                "Delivery permission changed. Refresh and review these messages again.",
+            )
             _validate_payload(payload)
             if draft["state"] == "approved" and draft["approval"] == digest:
                 continue
@@ -357,8 +375,9 @@ def approve_outreach_batch(store, selections: list[ReviewSelection]):
 
 
 @tool(owner=True)
-def approve_outreach(store, draft_id: str, expected_digest: str):
-    return approve_outreach_batch(store, [{"draft_id": draft_id, "digest": expected_digest}])[0]
+def approve_outreach(store, draft_id: str, expected_digest: str, allow_delivery: bool = False):
+    selection = ReviewSelection(draft_id=draft_id, digest=expected_digest, allow_delivery=allow_delivery)
+    return approve_outreach_batch(store, [selection])[0]
 
 
 @tool(owner=True)

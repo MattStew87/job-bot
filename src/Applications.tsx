@@ -1,0 +1,907 @@
+import { useDeferredValue, useState } from 'react'
+import {
+  ArrowRight,
+  CalendarDays,
+  ChevronRight,
+  CircleHelp,
+  Clock3,
+  FileText,
+  MapPin,
+  Plus,
+  Search,
+} from 'lucide-react'
+import { z } from 'zod'
+import { dateLabel, docSchema, pay, pretty, read } from './client'
+import {
+  Alert,
+  Avatar,
+  Badge,
+  Dialog,
+  Empty,
+  FileLink,
+  Find,
+  LinkOut,
+  Loading,
+  Pager,
+  Tabs,
+  useAction,
+  useApp,
+  useQuery,
+} from './ui'
+import { Questions, Messages, Verification } from './Review'
+
+const tabs = {
+  all: 'Applications',
+  interview: 'Interviews',
+  questions: 'Needs answer',
+  inbox: 'Inbox',
+  saic: 'SAIC',
+}
+const views: Record<string, string> = {
+  all: 'All statuses',
+  in_progress: 'In progress',
+  review: 'For review',
+  held: 'Networking holds',
+  needs_answer: 'Needs answer',
+  awaiting_confirmation: 'Awaiting confirmation',
+  applied: 'Applied',
+  interview: 'Interview',
+  offer: 'Offer',
+  rejected: 'Rejected',
+  closed: 'Closed or skipped',
+  recovery: 'Recovery',
+  clarify: 'Check fit',
+  unsuitable: 'Excluded',
+  manual: 'Manual only',
+  confirmed_today: 'Confirmed today',
+  evaluated_today: 'Evaluated today',
+  invitations_today: 'Invitations today',
+  saic: 'Latest SAIC matches',
+}
+const text = z.string(),
+  num = z.number(),
+  maybe = text.nullish()
+const summaryFields = {
+  title: text,
+  company: text,
+  location: maybe,
+  arrangement: maybe,
+  salary_min: num.nullish(),
+  salary_max: num.nullish(),
+  requisition: maybe,
+}
+const summary = z.object({
+  ...summaryFields,
+  job_id: text,
+  stage: text,
+  score: num,
+  decision: text,
+  applied_at: num.nullable(),
+  updated: num,
+  interview_stage: maybe,
+  interview_at: maybe,
+  manual: num,
+  work: maybe,
+  control: maybe,
+})
+const list = z.object({
+  items: z.array(summary),
+  total: num,
+  employers: z.array(z.object({ id: text, name: text })),
+})
+const imported = z.object({ job_id: text, created: z.boolean() })
+const saic = z.object({ date: maybe, status: text, qualified: num.optional(), evaluated: num.optional() })
+const pageSize = 30
+
+function AddJob({ close }: { close: () => void }) {
+  const { inspect } = useApp()
+  const [manual, setManual] = useState(false)
+  const action = useAction()
+  return (
+    <Dialog title="Add an opening" close={close}>
+      <form
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault()
+          const job = Object.fromEntries(new FormData(e.currentTarget))
+          void action.run(async () => {
+            const result = manual
+              ? await read('import_job', imported, { job })
+              : await read('import_url', imported, job)
+            close()
+            inspect(result.job_id)
+          })
+        }}
+      >
+        <p>Save a specific opening for review. Adding a link won’t submit an application.</p>
+        <label>
+          Posting URL
+          <input type="url" name="url" placeholder="https://" required />
+        </label>
+        <label>
+          Employer{!manual && ' (if missing from the listing)'}
+          <input name="company" required={manual} />
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={manual} onChange={(e) => setManual(e.target.checked)} />
+          Enter posting details myself
+        </label>
+        {manual && (
+          <>
+            <label>
+              Title
+              <input name="title" required />
+            </label>
+            <label>
+              Location
+              <input name="location" />
+            </label>
+            <label>
+              Description
+              <textarea rows={6} name="description" required />
+            </label>
+          </>
+        )}
+        <Alert error={action.error} />
+        <div className="actions">
+          <button type="button" onClick={close}>
+            Cancel
+          </button>
+          <button className="primary" disabled={action.busy}>
+            {action.busy ? 'Reading…' : 'Add for review'}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
+export function Applications({ section }: { section?: string }) {
+  const { go } = useApp()
+  const [add, setAdd] = useState(false)
+  const initial = section && Object.hasOwn(views, section) ? section : 'all'
+  const [view, setView] = useState(initial)
+  const current =
+    section === 'questions' || section === 'inbox' ? section : Object.hasOwn(tabs, view) ? view : 'all'
+  return (
+    <div className="stack">
+      <div className="between toolbar">
+        <Tabs
+          items={tabs}
+          current={current}
+          choose={(v) => {
+            if (section === v) setView(v)
+            else go('Applications', v)
+          }}
+          label="Application views"
+        />
+        <button className="primary" onClick={() => setAdd(true)}>
+          <Plus size={16} />
+          Add job
+        </button>
+      </div>
+      {current === 'questions' ? (
+        <Questions />
+      ) : current === 'inbox' ? (
+        <Messages />
+      ) : (
+        <History view={view} setView={setView} />
+      )}
+      {add && <AddJob close={() => setAdd(false)} />}
+    </div>
+  )
+}
+
+function EmployerReview() {
+  const { data, error } = useQuery('get_saic_review', saic, { limit: 0 })
+  const { go, status } = useApp()
+  const action = useAction()
+  return (
+    <div className="notice stack tight">
+      <div className="between wrap">
+        <div>
+          <h3>SAIC · Manual applications only</h3>
+          <p>
+            {data?.date
+              ? data.date + ' · ' + data.evaluated + ' scanned · ' + data.qualified + ' matches'
+              : 'No complete scan yet.'}{' '}
+            The last complete list stays visible during a new scan.
+          </p>
+        </div>
+        <div className="inline">
+          <button onClick={() => go('Settings', 'schedules')}>Schedule</button>
+          <button
+            disabled={action.busy || status.paused}
+            onClick={() => action.submit('start_saic_review', {}, 'Today’s scan requested')}
+          >
+            Check today
+          </button>
+        </div>
+      </div>
+      <Alert error={error || action.error} />
+    </div>
+  )
+}
+
+function History({ view, setView }: { view: string; setView: (choice: string) => void }) {
+  const { inspect } = useApp()
+  const [search, setSearch] = useState('')
+  const [employer, setEmployer] = useState('')
+  const [sort, setSort] = useState(view === 'interview' ? 'interview' : view === 'saic' ? 'score' : 'recent')
+  const [offset, setOffset] = useState(0)
+  const { data, error } = useQuery('list_applications', list, {
+    search: useDeferredValue(search),
+    employer,
+    view,
+    sort,
+    offset,
+    limit: pageSize,
+  })
+  const interview = view === 'interview'
+  return (
+    <>
+      {view === 'saic' && <EmployerReview />}
+      <div className="filters">
+        <Find
+          label="Search jobs, employers or IDs"
+          value={search}
+          onChange={(v) => {
+            setSearch(v)
+            setOffset(0)
+          }}
+        />
+        <select
+          aria-label="Employer"
+          value={employer}
+          onChange={(e) => {
+            setEmployer(e.target.value)
+            setOffset(0)
+          }}
+        >
+          <option value="">All employers</option>
+          {data?.employers.map((e) => (
+            <option key={e.id} value={e.id}>
+              {e.name}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="Status"
+          value={view}
+          onChange={(e) => {
+            setView(e.target.value)
+            setOffset(0)
+            setSort(
+              e.target.value === 'interview' ? 'interview' : e.target.value === 'saic' ? 'score' : 'recent',
+            )
+          }}
+        >
+          {Object.entries(views).map(([k, v]) => (
+            <option key={k} value={k}>
+              {v}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="Sort"
+          value={sort}
+          onChange={(e) => {
+            setSort(e.target.value)
+            setOffset(0)
+          }}
+        >
+          <option value="recent">Last updated</option>
+          <option value="score">Best match</option>
+          <option value="company">Employer A–Z</option>
+          <option value="applied">Applied date</option>
+          <option value="interview">Interview date</option>
+        </select>
+      </div>
+      <section className="panel table">
+        <div className="jobrow headings">
+          <span>Role {data && '· ' + data.total.toLocaleString()}</span>
+          <span>Match</span>
+          <span>{interview ? 'Interview stage' : 'Status'}</span>
+          <span>{interview ? 'Interview date' : 'Applied'}</span>
+        </div>
+        {!data ? (
+          <Loading error={error} />
+        ) : (
+          <>
+            {data.items.map((job) => {
+              const state =
+                job.control === 'cancelled'
+                  ? 'skipped'
+                  : job.work === 'blocked'
+                    ? 'recovery'
+                    : job.stage === 'review' && job.decision === 'unsuitable'
+                      ? 'unsuitable'
+                      : job.stage
+              const where = [
+                job.location,
+                job.arrangement && job.arrangement !== 'unknown' ? pretty(job.arrangement) : '',
+                pay(job.salary_min, job.salary_max),
+              ].filter(Boolean)
+              return (
+                <button className="jobrow" key={job.job_id} onClick={() => inspect(job.job_id)}>
+                  <span className="person">
+                    <Avatar name={job.company} />
+                    <span>
+                      <strong>{job.title}</strong>
+                      <span>
+                        {job.company}
+                        {job.requisition && ' · ' + job.requisition}
+                      </span>
+                      {where.length > 0 && <small>{where.join(' · ')}</small>}
+                    </span>
+                  </span>
+                  <span className={'score ' + job.decision}>
+                    {job.score}
+                    <small>/100</small>
+                  </span>
+                  <span className="badges">
+                    <Badge value={state === 'interview' ? job.interview_stage || 'interview' : state} />
+                    {job.manual === 1 && <small>Manual</small>}
+                  </span>
+                  <span className="job-date">
+                    {interview ? dateLabel(job.interview_at) : dateLabel(job.applied_at, false)}
+                  </span>
+                  <ChevronRight size={16} />
+                </button>
+              )
+            })}
+            {!data.items.length && (
+              <Empty
+                icon={interview ? CalendarDays : Search}
+                title={interview ? 'No interviews in this view' : 'No matching jobs'}
+              >
+                <p>
+                  {search || employer
+                    ? 'Try a different search or filter.'
+                    : 'Results will appear here after a search or import.'}
+                </p>
+              </Empty>
+            )}
+            <Pager offset={offset} size={pageSize} total={data.total} move={setOffset} />
+          </>
+        )}
+      </section>
+    </>
+  )
+}
+
+const response = z.object({ field: text, prompt: text, answer: text, evidence: text })
+const moment = z.object({ at: num, kind: text })
+const detail = z.object({
+  posting: z.object({
+    ...summaryFields,
+    url: text,
+    apply_url: maybe,
+    description: maybe,
+    posted_at: maybe,
+    manual: z.boolean().optional(),
+    source: maybe,
+  }),
+  application: z.object({
+    job_id: text,
+    stage: text,
+    strategy: text,
+    hold: maybe,
+    blocker: maybe,
+    stopped: num,
+    applied_at: num.nullable(),
+    attempted_at: num.nullable(),
+    interview_stage: maybe,
+    interview_at: maybe,
+  }),
+  grade: z.object({ score: num, decision: text, reasons: z.array(text), questions: z.array(text) }),
+  responses: z.array(response),
+  documents: z.array(docSchema),
+  attempts: z.array(
+    z.object({ id: text, state: text, dispatched: num.nullable(), created: num, answers: z.array(response) }),
+  ),
+  workflow: z.array(z.object({ state: text, reason: text, at: num })),
+  events: z.array(moment),
+  outcomes: z.array(moment.extend({ active: num, interview_stage: maybe, interview_at: maybe })),
+  proofs: z.array(moment.extend({ ref: text, detail: z.record(text, z.unknown()) })),
+  message_count: num,
+})
+type Detail = z.infer<typeof detail>
+type Application = Detail['application']
+
+export function JobDrawer({ id, close }: { id: string; close: () => void }) {
+  const { data, error } = useQuery('application_detail', detail, { job_id: id })
+  const [tab, setTab] = useState('details')
+  const job = data?.posting
+  return (
+    <Dialog title="Application details" drawer close={close}>
+      {!data || !job ? (
+        <Loading error={error} />
+      ) : (
+        <div className="stack">
+          <div className="stack tight">
+            <div className="person hero">
+              <Avatar name={job.company} />
+              <div>
+                <h2>{job.title}</h2>
+                <p>
+                  {job.company}
+                  {job.requisition && ' · ' + job.requisition}
+                </p>
+              </div>
+            </div>
+            <div className="inline wrap">
+              <Badge value={data.application.stage} />
+              {job.manual && <Badge value="manual">Manual only</Badge>}
+              <small>
+                {job.location && (
+                  <>
+                    <MapPin size={13} /> {job.location}{' '}
+                  </>
+                )}
+                {job.arrangement && pretty(job.arrangement)}
+              </small>
+              {pay(job.salary_min, job.salary_max) && <small>{pay(job.salary_min, job.salary_max)}</small>}
+            </div>
+            <div className="inline wrap">
+              <LinkOut url={job.url}>Original posting</LinkOut>
+              {job.apply_url && job.apply_url !== job.url && (
+                <LinkOut url={job.apply_url}>Employer application</LinkOut>
+              )}
+              {job.source && <small>{pretty(job.source)}</small>}
+            </div>
+          </div>
+          <Tabs
+            items={{
+              details: 'Details',
+              answers: 'Answers',
+              messages: 'Messages (' + data.message_count + ')',
+              history: 'History',
+            }}
+            current={tab}
+            choose={setTab}
+            label="Job details"
+          />
+          {tab === 'details' && <MainDetail data={data} />}
+          {tab === 'answers' && <Submitted data={data} />}
+          {tab === 'messages' && <Messages jobId={id} />}
+          {tab === 'history' && <Timeline data={data} />}
+        </div>
+      )}
+    </Dialog>
+  )
+}
+
+function MainDetail({ data }: { data: Detail }) {
+  const { application: a, posting: job, grade } = data
+  const { go, status } = useApp()
+  const action = useAction()
+  const [reason, setReason] = useState('')
+  const job_id = a.job_id
+  const work = data.workflow.at(-1)
+  const pending = data.attempts.some((item) => ['reserved', 'uncertain'].includes(item.state))
+  const unsubmitted = !a.applied_at && !pending && !a.stopped
+  const retry = unsubmitted && (work?.state === 'blocked' || a.stage === 'verification')
+  return (
+    <>
+      <div className="facts">
+        <div>
+          <small>Applied</small>
+          <strong>{dateLabel(a.applied_at)}</strong>
+        </div>
+        <div>
+          <small>Strategy</small>
+          <strong>{a.strategy === 'dot' ? 'Dot' : pretty(a.strategy)}</strong>
+        </div>
+        <div>
+          <small>Match</small>
+          <strong>
+            {grade.score}/100 · {pretty(grade.decision)}
+          </strong>
+        </div>
+      </div>
+      {a.hold && a.stage === 'held' && (
+        <div className="notice stack tight">
+          <h3>Networking hold</h3>
+          <p>{a.hold}</p>
+          <div className="inline wrap">
+            <button onClick={() => go('Networking', 'research')}>Open research</button>
+            <button
+              className="primary"
+              disabled={action.busy}
+              onClick={() => action.submit('release_hold', { job_id }, 'Hold released')}
+            >
+              Release hold
+            </button>
+          </div>
+        </div>
+      )}
+      {a.stage === 'needs_answer' && (
+        <button className="primary" onClick={() => go('Applications', 'questions')}>
+          <CircleHelp size={16} />
+          Review questions
+        </button>
+      )}
+      {(a.blocker || work?.reason) && <p className="notice">{a.blocker || work?.reason}</p>}
+      {(a.stage === 'verification' || pending) && <Verification jobId={job_id} />}
+      {retry && (
+        <button
+          disabled={action.busy}
+          onClick={() => {
+            if (
+              window.confirm(
+                'Has the previous browser stopped? Check the employer portal and inbox first. A retry may start immediately.',
+              )
+            )
+              void action.submit(
+                'retry_application',
+                { job_id, previous_browser_stopped: true },
+                'Retry queued',
+              )
+          }}
+        >
+          Retry after checking the previous session
+        </button>
+      )}
+      {a.stage === 'interview' && <Interview key={a.interview_stage + '-' + a.interview_at} app={a} />}
+      {(a.applied_at || a.attempted_at) && <Outcome key={a.stage} app={a} />}
+      {!a.applied_at && <Reconcile key={String(pending)} jobId={job_id} pending={pending} />}
+      {unsubmitted && a.stage === 'ready' && (
+        <details>
+          <summary>Hold for networking</summary>
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void action.submit('hold_application', { job_id, reason }, 'Application held')
+            }}
+          >
+            <label>
+              Reason for the hold
+              <textarea required value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} />
+            </label>
+            <button disabled={action.busy}>Hold and start research</button>
+          </form>
+        </details>
+      )}
+      {unsubmitted && a.stage === 'review' && (
+        <div className="inline wrap">
+          {!job.manual && grade.decision === 'eligible' && (
+            <button
+              className="primary"
+              disabled={action.busy}
+              onClick={() => {
+                if (
+                  window.confirm(
+                    'Trust this opening and queue it? ' +
+                      (status.permissions.applications
+                        ? 'Live applications are enabled.'
+                        : 'Live applications are off.'),
+                  )
+                )
+                  void action.submit('prepare_application', { job_id }, 'Opening reviewed')
+              }}
+            >
+              Trust and queue
+            </button>
+          )}
+          <button
+            disabled={action.busy}
+            onClick={() => action.submit('reassess_job', { job_id }, 'Match updated')}
+          >
+            Reassess fit
+          </button>
+          <button
+            disabled={action.busy}
+            onClick={() =>
+              action.submit(
+                'start_networking_search',
+                { job_id, trigger: 'role-' + job_id },
+                'Research requested',
+              )
+            }
+          >
+            Research contacts
+          </button>
+        </div>
+      )}
+      <Alert error={action.error} />
+      <div className="stack tight">
+        <h3>Qualification</h3>
+        <ul>
+          {grade.reasons.map((reason) => (
+            <li key={reason}>{reason}</li>
+          ))}
+        </ul>
+        {!!grade.questions.length && (
+          <>
+            <h3>Open questions</h3>
+            <ul>
+              {grade.questions.map((q) => (
+                <li key={q}>{q}</li>
+              ))}
+            </ul>
+            <button className="text" onClick={() => go('Settings', 'profile')}>
+              Check your profile <ArrowRight size={14} />
+            </button>
+          </>
+        )}
+      </div>
+      <section className="stack tight">
+        <div className="between">
+          <h3>Job description</h3>
+          <small>{job.posted_at}</small>
+        </div>
+        <p className="prose">
+          {job.description || 'No description was captured. Review the original listing.'}
+        </p>
+      </section>
+      {unsubmitted && a.stage !== 'closed' && (
+        <div className="actions">
+          <button
+            className="danger"
+            disabled={action.busy}
+            onClick={() => {
+              if (window.confirm('Stop work and skip this opening? Its history will remain.'))
+                void action.submit('skip_job', { job_id }, 'Job skipped')
+            }}
+          >
+            Skip job
+          </button>
+        </div>
+      )}
+    </>
+  )
+}
+
+function localInput(iso?: string | null) {
+  if (!iso) return ''
+  const date = new Date(iso)
+  return new Date(+date - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+}
+
+function Interview({ app }: { app: Application }) {
+  const [stage, setStage] = useState(app.interview_stage || 'needs_scheduling')
+  const [date, setDate] = useState(localInput(app.interview_at))
+  const action = useAction()
+  return (
+    <form
+      className="stack inset"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void action.submit(
+          'set_interview',
+          { job_id: app.job_id, stage, interview_at: date ? new Date(date).toISOString() : null },
+          'Interview saved',
+        )
+      }}
+    >
+      <div className="between wrap">
+        <h3>Interview</h3>
+        <Badge value={app.interview_stage || 'needs_scheduling'} />
+      </div>
+      <div className="form-grid">
+        <label>
+          Interview stage
+          <select value={stage} onChange={(e) => setStage(e.target.value)}>
+            <option value="needs_scheduling">Needs scheduling</option>
+            <option value="scheduled">Scheduled</option>
+            <option value="awaiting_outcome">Awaiting outcome</option>
+          </select>
+        </label>
+        <label>
+          Local date and time
+          <input
+            type="datetime-local"
+            required={stage === 'scheduled'}
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+          />
+        </label>
+      </div>
+      <Alert error={action.error} />
+      <button className="primary" disabled={action.busy}>
+        Save interview
+      </button>
+    </form>
+  )
+}
+
+function Outcome({ app }: { app: Application }) {
+  const action = useAction()
+  const [value, setValue] = useState(app.stage)
+  return (
+    <details>
+      <summary>Correct application status</summary>
+      <div className="stack">
+        <label>
+          Application status
+          <select value={value} onChange={(e) => setValue(e.target.value)}>
+            {!app.applied_at && (
+              <option disabled value={app.stage}>
+                {pretty(app.stage)}
+              </option>
+            )}
+            {['applied', 'interview', 'offer', 'rejected', 'closed']
+              .filter((x) => x !== 'applied' || app.applied_at)
+              .map((x) => (
+                <option key={x} value={x}>
+                  {pretty(x)}
+                </option>
+              ))}
+          </select>
+        </label>
+        <Alert error={action.error} />
+        <button
+          disabled={action.busy || value === app.stage}
+          onClick={() => action.submit('set_outcome', { job_id: app.job_id, stage: value }, 'Status saved')}
+        >
+          Save status
+        </button>
+      </div>
+    </details>
+  )
+}
+
+function Reconcile({ jobId, pending }: { jobId: string; pending: boolean }) {
+  const [outcome, setOutcome] = useState('')
+  const [evidence, setEvidence] = useState('')
+  const action = useAction()
+  return (
+    <details open={pending}>
+      <summary>{pending ? 'Verify the earlier attempt' : 'Record a manual submission'}</summary>
+      <form
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (
+            outcome === 'not_submitted' &&
+            !window.confirm(
+              'Positive confirmation of non-submission is required. Releasing this attempt may queue another submission. Continue?',
+            )
+          )
+            return
+          void action.submit(
+            'resolve_submission',
+            { job_id: jobId, outcome, evidence, previous_browser_stopped: true },
+            'Evidence recorded',
+          )
+        }}
+      >
+        <p>
+          Check the employer portal and your inbox. A missing receipt can’t establish that an application
+          failed.
+        </p>
+        <label>
+          Verified result
+          <select required value={outcome} onChange={(e) => setOutcome(e.target.value)}>
+            <option value="">Choose a result</option>
+            <option value="confirmed">Employer confirmed receipt</option>
+            {pending ? (
+              <option value="not_submitted">Employer confirmed no submission</option>
+            ) : (
+              <option value="uncertain">I tried to apply, awaiting proof</option>
+            )}
+          </select>
+        </label>
+        <label>
+          Evidence or receipt reference
+          <textarea
+            minLength={10}
+            maxLength={1500}
+            required
+            value={evidence}
+            onChange={(e) => setEvidence(e.target.value)}
+          />
+        </label>
+        <label className="check">
+          <input type="checkbox" required />
+          The earlier browser session has stopped
+        </label>
+        <Alert error={action.error} />
+        <button disabled={action.busy}>Record evidence</button>
+      </form>
+    </details>
+  )
+}
+
+function Submitted({ data }: { data: Detail }) {
+  const answers = data.attempts.find((t) => t.state !== 'disproved')?.answers || data.responses
+  return (
+    <div className="stack">
+      <h3>Documents</h3>
+      {data.documents.map((doc) => (
+        <FileLink key={doc.id} id={doc.id} name={doc.name} />
+      ))}
+      {!data.documents.length && <p>No document was used.</p>}
+      <h3>{data.attempts.length ? 'Answers at reservation' : 'Prepared answers'}</h3>
+      {answers.map((a) => (
+        <div className="inset" key={a.field}>
+          <strong>{a.prompt}</strong>
+          <p className="prose">{a.answer}</p>
+          <small>Source · {pretty(a.evidence.split(':')[0])}</small>
+        </div>
+      ))}
+      {!answers.length && <Empty title="No captured answers" icon={FileText} />}
+    </div>
+  )
+}
+
+function Timeline({ data }: { data: Detail }) {
+  return (
+    <div className="stack">
+      <h3>Submission evidence</h3>
+      {!data.proofs.length && <p>No confirmed receipt yet.</p>}
+      {data.proofs.map((proof) => (
+        <div className="inset" key={proof.kind + proof.ref}>
+          <div className="between">
+            <Badge value={proof.kind} />
+            <small>{dateLabel(proof.at)}</small>
+          </div>
+          {Object.entries(proof.detail).map(([key, value]) => (
+            <p key={key}>
+              {pretty(key)} · {typeof value === 'object' ? JSON.stringify(value) : String(value)}
+            </p>
+          ))}
+          <small>Reference · {proof.ref}</small>
+        </div>
+      ))}
+      {data.attempts.map((a) => (
+        <details key={a.id}>
+          <summary>
+            Attempt · {pretty(a.state)} · {dateLabel(a.dispatched || a.created)}
+          </summary>
+          <div className="stack">
+            {a.answers.map((answer) => (
+              <div key={answer.field}>
+                <strong>{answer.prompt}</strong>
+                <p>{answer.answer}</p>
+              </div>
+            ))}
+          </div>
+        </details>
+      ))}
+      {!!data.outcomes.length && (
+        <section>
+          <h3>Outcomes</h3>
+          {data.outcomes.map((entry, i) => (
+            <div key={i} className="between row">
+              <span>
+                {pretty(entry.interview_stage || entry.kind)}
+                {!entry.active && ' · Corrected'}
+              </span>
+              <time>{dateLabel(entry.interview_at || entry.at)}</time>
+            </div>
+          ))}
+        </section>
+      )}
+      {!!data.workflow.length && (
+        <section>
+          <h3>Workflow</h3>
+          {data.workflow
+            .slice()
+            .reverse()
+            .map((event, i) => (
+              <div className="line" key={i}>
+                <Clock3 size={15} />
+                <span>
+                  {pretty(event.state)}
+                  {event.reason && <small>{event.reason}</small>}
+                </span>
+                <time>{dateLabel(event.at)}</time>
+              </div>
+            ))}
+        </section>
+      )}
+      <section>
+        <h3>Activity</h3>
+        {data.events.map((event, i) => (
+          <div key={i} className="between row">
+            <span>{pretty(event.kind)}</span>
+            <time>{dateLabel(event.at)}</time>
+          </div>
+        ))}
+      </section>
+    </div>
+  )
+}

@@ -1,17 +1,35 @@
+import { z } from 'zod'
+
 export class ApiError extends Error {
-  constructor(public status: number, reason: string) { super(reason) }
+  constructor(
+    public status: number,
+    reason: string,
+  ) {
+    super(reason)
+  }
 }
 
-export async function call<T>(name: string, body: object = {}): Promise<T> {
+export async function call(name: string, body: object = {}): Promise<unknown> {
   const response = await fetch('/api/' + name, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Job-Bot': 'dashboard' },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(30000),
+    signal: AbortSignal.timeout(90000),
   })
-  const data = await response.json()
-  if (!response.ok) throw new ApiError(response.status, data.error || 'Could not load this view.')
+  const data: unknown = await response.json()
+  if (!response.ok) {
+    const result = z.object({ error: z.string() }).safeParse(data)
+    if (response.status === 401) window.dispatchEvent(new Event('jobbot-lock'))
+    throw new ApiError(response.status, result.success ? result.data.error : 'Could not load this view.')
+  }
   return data
+}
+
+export async function read<T>(name: string, schema: z.ZodType<T>, body: object = {}): Promise<T> {
+  const data = schema.safeParse(await call(name, body))
+  if (!data.success)
+    throw new Error('Unexpected response from ' + name.replaceAll('_', ' ') + '. Refresh Job Bot.')
+  return data.data
 }
 
 export async function login() {
@@ -21,11 +39,66 @@ export async function login() {
   await call('login', { token })
 }
 
-export type Status = {
-  worker: 'online' | 'offline'
-  paused: boolean
-  restored: boolean
-  heartbeat: number | null
-  permissions: Record<string, boolean>
-  connections: Record<string, boolean>
+export const statusSchema = z.object({
+  worker: z.enum(['online', 'offline']),
+  heartbeat: z.number().nullable(),
+  day: z.string(),
+  paused: z.boolean(),
+  restored: z.boolean(),
+  schema: z.number(),
+  permissions: z.object({
+    applications: z.boolean(),
+    outreach: z.boolean(),
+    models: z.boolean(),
+    channels: z.array(z.string()),
+  }),
+  connections: z.record(z.string(), z.boolean()),
+})
+export type Status = z.infer<typeof statusSchema>
+
+export function failure(error: unknown) {
+  if (error instanceof DOMException && error.name === 'TimeoutError')
+    return 'The request timed out. Check history before repeating an action.'
+  if (error instanceof TypeError) return 'The local worker is unreachable. Check Job Bot and refresh.'
+  return error instanceof Error ? error.message : 'Could not complete the request.'
 }
+
+export function safeLink(value?: string | null) {
+  if (!value) return
+  try {
+    const url = new URL(value)
+    if (url.protocol === 'https:' && !url.username && !url.password) return url.href
+  } catch {
+    return
+  }
+}
+
+export function pretty(value: string) {
+  return value.charAt(0).toUpperCase() + value.slice(1).replaceAll('_', ' ')
+}
+
+export function dateLabel(stamp?: number | string | null, clock = true) {
+  if (!stamp) return '—'
+  const date = new Date(typeof stamp === 'number' ? stamp * 1000 : stamp)
+  return date.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: date.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined,
+    hour: clock ? 'numeric' : undefined,
+    minute: clock ? '2-digit' : undefined,
+  })
+}
+
+export function pay(low?: number | null, high?: number | null) {
+  const money = (n: number) => '$' + n.toLocaleString('en-US')
+  if (low && high) return low === high ? money(low) : money(low) + ' – ' + money(high)
+  return low ? 'From ' + money(low) : high ? 'Up to ' + money(high) : ''
+}
+
+export const docSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  kind: z.string(),
+  approved: z.number(),
+})
+export type DocumentInfo = z.infer<typeof docSchema>

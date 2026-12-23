@@ -366,9 +366,10 @@ def get_search_results(store, run_id: str | None = None, limit: int = 40):
 
 
 @tool()
-def get_saic_review(store):
+def get_saic_review(store, limit: int = 5000):
+    require(0 <= limit <= 5000, "Limit manual results to 0–5000.")
     with store.tx(write=False) as db:
         latest = setting(db, "latest_saic")
         if not latest:
             return {"status": "not_started", "jobs": []}
-        return results(db, latest, 5000, manual_only=True)
+        return results(db, latest, limit, manual_only=True)

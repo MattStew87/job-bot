@@ -75,7 +75,8 @@ def app_for(store: Store, port: int, worker: Worker | None = None):
                 "X-Content-Type-Options": "nosniff",
                 "Referrer-Policy": "no-referrer",
                 "Content-Security-Policy": (
-                    "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; "
+                    "default-src 'self'; script-src 'self'; frame-ancestors 'none'; "
+                    "object-src 'none'; base-uri 'none'; "
                     "form-action 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'"
                 ),
             }

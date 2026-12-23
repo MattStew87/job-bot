@@ -4,7 +4,7 @@ import json
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from . import discovery, graph, jobs, scheduler
+from . import discovery, graph, jobs, outreach, scheduler
 from .commands import tool
 from .config import approved_resume
 from .db import one, require, rows, setting
@@ -282,3 +282,44 @@ def resume_research(store, node_id: str):
         require(node and node["state"] == "blocked", "Choose an active interrupted research task.")
         graph.resume(db, node_id, "blocked")
         return {"resumed": True}
+
+
+OUTREACH_VIEWS = {
+    "review": "d.state='review'",
+    "sent": "d.state='sent'",
+    "declined": "d.state='declined'",
+    "approved": "d.state='approved'",
+    "today": "d.created>=:begin AND d.created<:end",
+    "jobs": "n.job_id IS NOT NULL",
+    "followup": "d.action='followup'",
+    "replied": "d.action<>'followup' AND EXISTS(SELECT 1 FROM networking_replies m WHERE m.conversation_id=n.id)",
+    "uncertain": "EXISTS(SELECT 1 FROM outreach_attempts a WHERE a.draft_id=d.id AND a.state='uncertain')",
+}
+
+
+@tool(owner=True)
+def outreach_page(store, view: str = "review", search: str = "", offset: int = 0, limit: int = 20):
+    require(
+        view in OUTREACH_VIEWS and 0 <= offset <= 1_000_000 and 1 <= limit <= 50 and len(search) <= 300,
+        "Choose a valid message page.",
+    )
+    with store.tx(write=False) as db:
+        params = {**period(db), "q": search.strip(), "offset": offset, "limit": limit}
+        query = """ FROM outreach_drafts d JOIN networking_candidates c ON c.id=d.candidate_id
+            JOIN networking_conversations n ON n.id=d.conversation_id
+            WHERE (:q='' OR instr(lower(c.name||' '||c.company||' '||d.recipient),lower(:q)))
+            AND """ + OUTREACH_VIEWS[view]
+        total = one(db, "SELECT count(*)" + query, params)[0]
+        items = rows(
+            db,
+            "SELECT d.*"
+            + query
+            + " ORDER BY c.score DESC,d.updated DESC,d.id LIMIT :limit OFFSET :offset",
+            params,
+        )
+        return {
+            "total": total,
+            "items": [outreach._review(db, draft) for draft in items],
+            "documents": rows(db, "SELECT id,name FROM documents WHERE approved=1 ORDER BY name"),
+            "sender": setting(db, "delivery_status", {}).get("state"),
+        }

@@ -62,6 +62,7 @@ def dashboard(store):
             ),
         )
         page = context.new_page()
+        page.set_default_timeout(9000)
         errors = []
         page.on("pageerror", lambda error: errors.append(error.name))
         page.goto(origin + "/#login=" + launch_key(store))
@@ -78,3 +79,211 @@ def test_authenticated_dashboard_pause(dashboard, store):
     assert system_status(store)["paused"]
     dashboard.reload()
     expect(dashboard.get_by_role("button", name="Resume", exact=True)).to_be_visible()
+
+
+@pytest.fixture
+def realistic(store):
+    from demo import populate
+
+    return populate(store)
+
+
+def goto(page, name):
+    page.get_by_role("link", name=name, exact=True).click()
+    expect(page.get_by_role("heading", name=name, exact=True).first).to_be_visible()
+
+
+def fits(page):
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    expect(page.get_by_role("alert")).to_have_count(0)
+
+
+def test_review_matching_questions_and_hold_at_phone_width(realistic, dashboard, store):
+    from jobbot import applications, knowledge
+
+    p = dashboard
+    p.set_viewport_size({"width": 390, "height": 844})
+    expect(p.get_by_text("Needs you")).to_be_visible()
+    fits(p)
+    p.get_by_role("button", name="Application questions 1").click()
+    expect(p.get_by_text("2 matching openings")).to_be_visible()
+    p.get_by_role("button", name="Review supporting evidence").click()
+    expect(p.get_by_text("Confirmed skills include", exact=False)).to_be_visible()
+    p.get_by_label("Reuse for equivalent").check()
+    for box in p.get_by_role("checkbox", name="Use answer for").all():
+        box.check()
+    p.get_by_label("Your answer").fill("I built an inventory checker in Python.")
+    fits(p)
+    p.get_by_role("button", name="Save for 2 openings").click()
+    expect(p.get_by_text("No unanswered questions")).to_be_visible()
+    assert not knowledge.needs_answer(store)
+    assert all(
+        applications.inspect_application(store, x)["stage"] == "ready" for x in realistic["questions"]
+    )
+    goto(p, "Overview")
+    p.get_by_role("button", name="Networking holds 1").click()
+    p.get_by_role("button", name="North Loop Studio").click()
+    expect(p.get_by_text("Networking hold", exact=True)).to_be_visible()
+    fits(p)
+    p.get_by_role("button", name="Release hold").click()
+    expect(p.get_by_role("button", name="Release hold")).to_have_count(0)
+    p.keyboard.press("Escape")
+    expect(p.get_by_role("dialog")).to_have_count(0)
+
+
+def test_interview_messages_and_correspondence_correction(realistic, dashboard, store):
+    from jobbot import jobs
+
+    p = dashboard
+    goto(p, "Applications")
+    p.get_by_role("button", name="Interviews", exact=True).click()
+    p.get_by_role("button", name="Example Works").click()
+    stage = p.get_by_role("combobox", name="Interview stage", exact=True)
+    expect(stage).to_have_count(1)
+    stage.select_option("scheduled")
+    p.get_by_label("Local date and time").fill("2027-07-12T09:15")
+    p.get_by_role("button", name="Save interview").click()
+    expect(p.locator("dialog .badge.scheduled")).to_be_visible()
+    with store.tx(write=False) as db:
+        assert jobs.application(db, realistic["interview"])["interview_stage"] == "scheduled"
+    p.get_by_role("button", name="Messages (2)").click()
+    expect(stage).to_have_count(0)
+    expect(p.get_by_text("Please schedule an interview.")).to_be_visible()
+    p.get_by_role("button", name="Correct link").first.click()
+    p.get_by_role("combobox", name="Opening", exact=True).select_option(realistic["interview"])
+    p.get_by_role("combobox", name="Category", exact=True).select_option("recruiter")
+    p.get_by_role("button", name="Save link").click()
+    expect(p.get_by_role("button", name="Save link")).to_have_count(0)
+    fits(p)
+    p.get_by_role("button", name="History", exact=True).click()
+    expect(p.get_by_text("Reference · m0")).to_be_visible()
+    p.get_by_role("button", name="Close", exact=True).click()
+    p.get_by_role("button", name="Applications", exact=True).click()
+    p.get_by_role("searchbox").fill("Orchard")
+    expect(p.locator("button.jobrow")).to_have_count(1)
+    p.get_by_role("button", name="Bright Orchard").click()
+    expect(p.get_by_text("Original posting")).to_have_attribute(
+        "href", "https://boards.example/jobs/351"
+    )
+
+
+def test_review_exact_selected_drafts_and_edit_after_approval(realistic, dashboard, store):
+    from jobbot import outreach
+
+    p = dashboard
+    p.get_by_role("button", name="Messages to approve 2").click()
+    p.get_by_label("Select Contact 1").check()
+    review = p.get_by_role("button", name="Review selected")
+    review.click()
+    dialog = p.get_by_role("dialog")
+    expect(dialog.get_by_text("Contact 1", exact=True)).to_be_visible()
+    expect(dialog.get_by_text("Contact 0", exact=True)).to_have_count(0)
+    expect(dialog.get_by_text("No selected channel", exact=False)).to_be_visible()
+    dialog.get_by_role("button", name="Approve 1 selected").click()
+    expect(dialog).to_have_count(0)
+    expect(p.get_by_text("Contact 1", exact=True)).to_have_count(0)
+    assert [d["name"] for d in outreach.get_outreach_review(store, state="review")] == ["Contact 0"]
+    p.get_by_role("button", name="Approved", exact=True).click()
+    p.get_by_role("button", name="Edit", exact=True).click()
+    p.get_by_role("textbox", name="Message", exact=True).fill("What tools help with data quality?")
+    p.get_by_label("Resume.pdf").check()
+    p.get_by_role("button", name="Save draft").click()
+    expect(p.get_by_text("No matching messages")).to_be_visible()
+    p.get_by_role("button", name="Drafts", exact=True).click()
+    expect(p.get_by_text("What tools help with data quality?")).to_be_visible()
+    p.get_by_label("Select Contact 0").check()
+    p.get_by_label("Select Contact 1").check()
+    review.click()
+    expect(dialog.get_by_role("button", name="Resume.pdf")).to_be_visible()
+    expect(dialog.get_by_text("What tools help with data quality?")).to_be_visible()
+    dialog.get_by_role("button", name="Approve 2 selected").click()
+    expect(p.get_by_text("No matching messages")).to_be_visible()
+    with store.tx(write=False) as db:
+        assert (
+            db.execute("SELECT count(*) FROM outreach_drafts WHERE state='approved'").fetchone()[0] == 2
+        )
+        assert db.execute("SELECT count(*) FROM outreach_attempts").fetchone()[0] == 0
+    p.set_viewport_size({"width": 390, "height": 844})
+    p.get_by_role("button", name="Prospects", exact=True).click()
+    expect(p.get_by_text("Prospects found")).to_be_visible()
+    fits(p)
+
+
+def test_first_run_profile_documents_and_settings(dashboard, store):
+    import base64
+
+    from factory import pdf
+
+    from jobbot import config
+
+    p = dashboard
+    p.get_by_role("button", name="Add your profile").click()
+    p.get_by_label("Full name").fill("Test Candidate")
+    p.get_by_label("Email", exact=True).fill("user@example.test")
+    p.get_by_label("Confirmed skills").fill("SQL\nPython")
+    p.get_by_role("button", name="Save profile").click()
+    expect(p.get_by_text("Changes saved", exact=True)).to_be_visible()
+    assert config.candidate_settings(store)["profile"]["skills"] == ["SQL", "Python"]
+    p.get_by_role("button", name="Documents", exact=True).click()
+    p.get_by_label("PDF document").set_input_files(
+        {"name": "Profile.pdf", "mimeType": "application/pdf", "buffer": base64.b64decode(pdf())}
+    )
+    p.get_by_role("button", name="Upload PDF").click()
+    p.get_by_role("button", name="Use résumé").click()
+    expect(p.get_by_text("In use", exact=True)).to_be_visible()
+    assert config.candidate_settings(store)["resume"]
+    p.get_by_role("button", name="Job preferences", exact=True).click()
+    p.get_by_label("Target roles").fill("Systems Engineer")
+    p.get_by_label("Remote", exact=True).check()
+    p.get_by_role("button", name="Save preferences").click()
+    expect(p.get_by_text("Unsaved changes", exact=True)).to_have_count(0)
+    assert config.candidate_settings(store)["preferences"]["arrangements"] == ["remote"]
+    goto(p, "Overview")
+    expect(p.get_by_text("Needs you", exact=True)).to_be_visible()
+    expect(p.get_by_text("Finish setup", exact=True)).to_have_count(0)
+    p.set_viewport_size({"width": 390, "height": 844})
+    goto(p, "Settings")
+    for section in [
+        "answers",
+        "sources",
+        "networking",
+        "schedules",
+        "connections",
+        "models",
+        "usage",
+        "runs",
+        "permissions",
+    ]:
+        p.get_by_label("Settings section").select_option(section)
+        expect(p.locator(".settings section h2").first).to_have_text(
+            p.locator(".settings-select option:checked").inner_text()
+        )
+        expect(p.locator(".loading")).to_have_count(0)
+        fits(p)
+    expect(p.locator(".settings .badge.off")).to_have_count(4)
+    p.get_by_role("button", name="Lock dashboard").click()
+    expect(p.get_by_text("Dashboard locked")).to_be_visible()
+    p.reload()
+    expect(p.get_by_text("Dashboard locked")).to_be_visible()
+
+
+def test_dashboard_accessibility(realistic, dashboard):
+    from jobbot.db import ROOT
+
+    p = dashboard
+    p.add_init_script(path=ROOT / "node_modules" / "axe-core" / "axe.min.js")
+    p.reload()
+    issues = {}
+    for view in ["Overview", "Applications", "Networking", "Settings"]:
+        goto(p, view)
+        expect(p.locator(".loading")).to_have_count(0)
+        fits(p)
+        failures = p.evaluate("""async () => {
+          await document.fonts.ready
+          const tags = ['wcag2a','wcag2aa','wcag21a','wcag21aa']
+          const result = await axe.run(document, {runOnly:{type:'tag',values:tags}})
+          return result.violations.map(v => [v.id, v.nodes.slice(0,3).map(n => [n.target,n.failureSummary])])
+        }""")
+        if failures:
+            issues[view] = failures
+    assert not issues, str(issues)

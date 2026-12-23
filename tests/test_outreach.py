@@ -56,7 +56,36 @@ def permit(store, enabled=True):
 
 
 def approved(store, draft):
-    return outreach.approve_outreach(store, draft["id"], draft["digest"])
+    from jobbot.system import system_status
+
+    channel = "email" if draft["channel"] == "email" else "linkedin"
+    live = channel in system_status(store)["permissions"]["channels"]
+    return outreach.approve_outreach(store, draft["id"], draft["digest"], allow_delivery=live)
+
+
+def test_offline_approval_cannot_turn_into_live_delivery(store):
+    from jobbot import activation
+
+    first = drafts(store)[0]
+    draft = outreach.edit_outreach(
+        store,
+        first["id"],
+        first["digest"],
+        "A question",
+        subject="",
+        channel="linkedin_connection",
+        recipient=first["routes"][1]["recipient"],
+    )
+    activation.authorize(store, "linkedin", confirm=lambda phrase: phrase)
+    stale = {"draft_id": draft["id"], "digest": draft["digest"]}
+    with pytest.raises(Problem, match="permission changed"):
+        dispatch(store, "approve_outreach_batch", {"selections": [stale]}, owner=True)
+    assert outreach.get_outreach_review(store, draft["id"])[0]["state"] == "review"
+    approved(store, draft)
+    activation.disable_permission(store, "linkedin")
+    changed = outreach.get_outreach_review(store, draft["id"])[0]
+    with pytest.raises(Problem, match="permission changed"):
+        outreach.approve_outreach(store, changed["id"], changed["digest"], allow_delivery=True)
 
 
 def reserve(store, draft):
