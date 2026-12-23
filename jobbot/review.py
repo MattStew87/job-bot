@@ -207,10 +207,7 @@ def correct_posting(
                    VALUES(?,?,?,?,?)""",
             (job_id, dump(edited), dump(previous), fingerprint(jobs.terms(revised)), now()),
         )
-        db.execute(
-            """UPDATE requirement_evidence SET retired=? WHERE job_id=? AND retired IS NULL""",
-            (now(), job_id),
-        )
+        jobs.retire_posting_evidence(db, job_id)
         db.execute("UPDATE jobs SET data=?,updated=? WHERE id=?", (dump(revised), now(), job_id))
         db.execute(
             """INSERT INTO sightings VALUES(?,?,?,?,?) ON CONFLICT(job_id,source,url)

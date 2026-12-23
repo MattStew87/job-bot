@@ -77,8 +77,8 @@ def _daily(db):
     waiting = one(
         db,
         f"""SELECT
-        (SELECT count(*) FROM (SELECT q.topic,q.scope FROM questions q JOIN applications a ON q.job_id=a.job_id
-            WHERE q.answer_id IS NULL AND a.stage='needs_answer' AND a.stopped=0 GROUP BY q.topic,q.scope)) questions,
+        (SELECT count(*) FROM (SELECT q.topic,q.scope FROM pending_questions q JOIN applications a ON q.job_id=a.job_id
+            WHERE a.stage='needs_answer' AND a.stopped=0 GROUP BY q.topic,q.scope)) questions,
         (SELECT count(*) FROM outreach_drafts WHERE state='review') drafts,
         (SELECT count(*) FROM outreach_attempts WHERE state='uncertain') deliveries,
         (SELECT count(*) FROM applications WHERE stage='held' AND stopped=0) holds,

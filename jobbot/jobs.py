@@ -87,6 +87,17 @@ def evidence(db, job_id, scope):
     )
 
 
+def retire_posting_evidence(db, job_id):
+    db.execute(
+        "UPDATE requirement_evidence SET retired=? WHERE job_id=? AND retired IS NULL",
+        (now(), job_id),
+    )
+    db.execute(
+        "UPDATE questions SET suggestion=NULL,evidence=NULL WHERE job_id=? AND answer_id IS NULL",
+        (job_id,),
+    )
+
+
 def assess(db, job, confirmed):
     result = grade(job, setting(db, "profile", {}), preferences(db), confirmed=confirmed)
     if (job.get("expiry_unverified") or job.get("possible_repost")) and result["decision"] == "eligible":
@@ -292,10 +303,7 @@ def record_job(db, data, *, trusted=False, external_id=None, assessment=None, ve
                 if previous.get("possible_repost"):
                     job["possible_repost"] = True
                 if terms(job) != terms(previous):
-                    db.execute(
-                        "UPDATE requirement_evidence SET retired=? WHERE job_id=? AND retired IS NULL",
-                        (now(), job_id),
-                    )
+                    retire_posting_evidence(db, job_id)
                 db.execute(
                     "UPDATE jobs SET data=?,manual=? WHERE id=?",
                     (dump(job), bool(job.get("manual")), job_id),

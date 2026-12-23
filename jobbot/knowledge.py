@@ -158,12 +158,17 @@ def resolve(db, field, job_id, employer):
     value, source = retrieve(db, field, job_id, employer)
     field_id = field.field or topic
     if source:
-        if source.startswith("answer:"):
-            db.execute(
-                """UPDATE questions SET answer_id=? WHERE job_id=? AND topic=? AND scope=?
-                   AND answer_id IS NULL""",
-                (source[7:], job_id, topic, scope),
-            )
+        db.execute(
+            """UPDATE questions SET answer_id=?,profile_evidence=? WHERE job_id=? AND topic=? AND scope=?
+               AND answer_id IS NULL""",
+            (
+                source[7:] if source.startswith("answer:") else None,
+                source if source.startswith("profile:") else None,
+                job_id,
+                topic,
+                scope,
+            ),
+        )
         db.execute(
             """INSERT INTO responses VALUES(?,?,?,?,?,?) ON CONFLICT(job_id,field) DO UPDATE SET
                    prompt=excluded.prompt,answer=excluded.answer,evidence=excluded.evidence,at=excluded.at""",
@@ -178,7 +183,7 @@ def resolve(db, field, job_id, employer):
     db.execute(
         """INSERT INTO questions(id,job_id,topic,scope,prompt,details,created)
                VALUES(?,?,?,?,?,?,?) ON CONFLICT(job_id,topic,scope) DO UPDATE SET
-               answer_id=NULL, details=excluded.details""",
+               answer_id=NULL,profile_evidence=NULL,details=excluded.details""",
         (
             key(),
             job_id,
@@ -247,7 +252,49 @@ def revise(db, topic, scope, prompt, value, origin):
 
 
 def unanswered(db, job_id):
-    return one(db, "SELECT 1 FROM questions WHERE job_id=? AND answer_id IS NULL", (job_id,))
+    return one(db, "SELECT 1 FROM pending_questions WHERE job_id=?", (job_id,))
+
+
+def recheck_profile(db):
+    pending = rows(
+        db,
+        """SELECT q.id,q.job_id,q.details,q.profile_evidence,j.employer
+           FROM questions q JOIN applications a ON q.job_id=a.job_id JOIN jobs j ON j.id=a.job_id
+           WHERE q.answer_id IS NULL AND a.stopped=0 AND a.applied_at IS NULL""",
+    )
+    affected = set()
+    for q in pending:
+        job_id = q["job_id"]
+        field = Field.model_validate_json(q["details"])
+        _, source = retrieve(db, field, job_id, q["employer"])
+        current = source if source and source.startswith("profile:") else None
+        if current == q["profile_evidence"]:
+            continue
+        db.execute("UPDATE questions SET profile_evidence=? WHERE id=?", (current, q["id"]))
+        if current and q["profile_evidence"]:
+            continue
+        affected.add(job_id)
+        event(
+            db,
+            "question_supported_by_profile" if current else "profile_support_removed",
+            job_id,
+            question_id=q["id"],
+        )
+    for job_id in sorted(affected):
+        if not unanswered(db, job_id):
+            _resume(db, job_id)
+            continue
+        node = one(
+            db,
+            """SELECT n.id FROM applications a JOIN nodes n ON n.id=a.node_id
+               WHERE a.job_id=? AND a.stage IN ('ready','recovery') AND n.state IN ('ready','waiting_dot')""",
+            (job_id,),
+        )
+        if node:
+            graph.transition(db, node["id"], "waiting_person")
+            db.execute(
+                "UPDATE applications SET stage='needs_answer',updated=? WHERE job_id=?", (now(), job_id)
+            )
 
 
 @tool(owner=True)
@@ -255,9 +302,9 @@ def needs_answer(store):
     with store.tx(write=False) as db:
         unresolved = rows(
             db,
-            """SELECT q.*,j.title,c.name AS company FROM questions q JOIN jobs j ON j.id=q.job_id
+            """SELECT q.*,j.title,c.name AS company FROM pending_questions q JOIN jobs j ON j.id=q.job_id
                     JOIN companies c ON c.id=j.employer JOIN applications a ON a.job_id=q.job_id
-                    WHERE q.answer_id IS NULL AND a.stage='needs_answer' AND a.stopped=0 ORDER BY q.created,q.rowid""",
+                    WHERE a.stage='needs_answer' AND a.stopped=0 ORDER BY q.created,q.position""",
         )
         groups = {}
         for q in unresolved:
@@ -315,7 +362,7 @@ def answer_question(
     store, question_id: str, answer: Text, reuse: bool = False, question_ids: list[str] | None = None
 ):
     with store.tx() as db:
-        first = one(db, "SELECT * FROM questions WHERE id=? AND answer_id IS NULL", (question_id,))
+        first = one(db, "SELECT * FROM pending_questions WHERE id=?", (question_id,))
         require(first, "Question already resolved or changed.")
         ids = set(question_ids or [question_id])
         require(
@@ -324,8 +371,8 @@ def answer_question(
         )
         peers = rows(
             db,
-            """SELECT q.* FROM questions q JOIN applications a ON a.job_id=q.job_id
-                   WHERE q.topic=? AND q.scope=? AND q.answer_id IS NULL AND a.stage='needs_answer' AND a.stopped=0""",
+            """SELECT q.* FROM pending_questions q JOIN applications a ON a.job_id=q.job_id
+                   WHERE q.topic=? AND q.scope=? AND a.stage='needs_answer' AND a.stopped=0""",
             (first["topic"], first["scope"]),
         )
         chosen = [r for r in peers if r["id"] in ids]

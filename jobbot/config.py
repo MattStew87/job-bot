@@ -124,6 +124,7 @@ def save_profile(store, profile: Profile):
             save_setting(db, "profile", value)
             knowledge.retire_imported_answers(db, value)
             revoke_applications(db)
+            knowledge.recheck_profile(db)
             event(db, "profile_updated")
     return {"saved": True}
 

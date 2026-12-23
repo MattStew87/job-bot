@@ -80,8 +80,8 @@ def excerpts(db, job_id, prompt):
 def review(db, question_id):
     q = one(
         db,
-        """SELECT q.* FROM questions q JOIN applications a ON a.job_id=q.job_id
-        WHERE q.id=? AND q.answer_id IS NULL AND a.stage='needs_answer' AND a.stopped=0""",
+        """SELECT q.* FROM pending_questions q JOIN applications a ON a.job_id=q.job_id
+        WHERE q.id=? AND a.stage='needs_answer' AND a.stopped=0""",
         (question_id,),
     )
     require(q, "This question has changed.")

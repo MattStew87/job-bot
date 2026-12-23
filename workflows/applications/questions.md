@@ -12,6 +12,8 @@ Check for either an explicit evidence reference per answer or a saved Needs answ
 
 For longer answers, the owner can [select evidence for a draft](../../docs/models.md#review-a-specific-item). In a group, select the opening first. Each opening has its own suggestion and citations. If reusing an answer, check that it fits every selected role.
 
+Saving the profile rechecks open questions against exact fields and the approved work-status preference. Removing a supporting value can reopen a question. Specific conditions and mismatched choices stay for review. Changes to the profile disable live application permission. Review the queue before enabling it again.
+
 ```mermaid
 flowchart LR
   Observe --> Retrieve --> Fill --> More{New fields?}

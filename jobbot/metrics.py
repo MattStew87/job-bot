@@ -68,6 +68,7 @@ def applications(db, window):
             FROM events e JOIN completed c ON c.job_id=e.subject
             WHERE e.at<=:end AND (
                 e.kind IN ('hold_released','question_answered','opening_trusted',
+                           'question_supported_by_profile','profile_support_removed',
                            'requirement_confirmed','requirement_withdrawn','posting_corrected',
                            'application_retry_authorized','submission_disproved','manual_attempt',
                            'message_unlinked','outcome_corrected')
