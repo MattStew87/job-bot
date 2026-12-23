@@ -986,6 +986,16 @@ def _experience_fit(
             requirements.append(Experience(years, "general", (tool,)))
     general = professional if professional is not None else coding
 
+    def meets_tool_minimum(tool: str, years: float, *, professional_only: bool) -> bool | None:
+        total = tools.get(tool)
+        paid = professional_tools.get(tool)
+        if tool in gaps or (total is not None and total < years):
+            return False
+        if total is None and paid is None:
+            return True if any(entry.establishes(tool, years) for entry in history) else None
+        evidence = paid if professional_only or total is None else total
+        return None if evidence is None else evidence >= years
+
     def assess(requirement: Experience) -> tuple[str, bool | None]:
         years = requirement.years
         duration = f"{years:g} {'year' if years == 1 else 'years'}"
@@ -996,27 +1006,14 @@ def _experience_fit(
             label = (
                 f"{duration} of {'professional ' if scope == 'professional' else ''}{names} experience"
             )
-            values = []
-            for tool in requirement.tools:
-                total = tools.get(tool)
-                paid = professional_tools.get(tool)
-                if tool in gaps:
-                    values.append(0)
-                elif (
-                    total is None
-                    and paid is None
-                    and any(job.establishes(tool, years) for job in history)
-                ):
-                    values.append(years)
-                elif scope == "professional":
-                    # Total time bounds professional time but cannot establish it.
-                    values.append(total if total is not None and total < years else paid)
-                else:
-                    values.append(total if total is not None else paid)
+            statuses = [
+                meets_tool_minimum(tool, years, professional_only=scope == "professional")
+                for tool in requirement.tools
+            ]
         else:
             label = f"{duration} of {'' if scope == 'general' else scope + ' '}experience"
-            values = [{"general": general, "professional": professional, "coding": coding}[scope]]
-        statuses = [None if value is None else value >= years for value in values]
+            value = {"general": general, "professional": professional, "coding": coding}[scope]
+            statuses = [None if value is None else value >= years]
         if requirement.any_tool:
             supported = True if True in statuses else None if None in statuses else False
         else:
@@ -1161,6 +1158,7 @@ def _skill_fit(
         tools = mentioned_tools(clause.text, skills | gaps)
         previous_tools = named if clause.priority != "preferred" and set(tools) == named else set()
         mentioned.update(tools)
+        has_experience_minimum = bool(tenure_mentions(clause.text))
         if clause.priority == "required":
             if missing_qualification(clause):
                 continue
@@ -1170,7 +1168,7 @@ def _skill_fit(
                 clause.text,
                 re.I,
             )
-            if production and not tenure_mentions(clause.text):
+            if production and not has_experience_minimum:
                 name = tool_key(production[1])
                 if name not in gaps and not paid.get(name):
                     if any(entry.documents(production[1], production=True) for entry in history):
@@ -1185,7 +1183,7 @@ def _skill_fit(
             for standard in STANDARD.findall(clause.text):
                 if any(entry.documents(standard) for entry in history):
                     skills.add(tool_key(standard))
-            if PEOPLE_MANAGEMENT.search(clause.text) and not tenure_mentions(clause.text):
+            if PEOPLE_MANAGEMENT.search(clause.text) and not has_experience_minimum:
                 required.append(("people management",))
             if UNSPECIFIED_TOOL.search(clause.text) and not tools:
                 grade.ask(
@@ -1197,7 +1195,7 @@ def _skill_fit(
                 r"\b(?:degree|licen[cs]e[ds]?|licensure|certified|certifications?|credentials?)\b",
                 clause.text,
                 re.I,
-            ) and not (tenure_mentions(clause.text) and CREDENTIAL_ALTERNATIVE.search(clause.text)):
+            ) and not (has_experience_minimum and CREDENTIAL_ALTERNATIVE.search(clause.text)):
                 grade.ask(
                     "clarify",
                     "A required credential needs verification.",
@@ -1205,12 +1203,9 @@ def _skill_fit(
                 )
             else:
                 tools = tuple(dict.fromkeys((*tools, *listed_skills(clause))))
-                if not tenure_mentions(clause.text):
+                if not has_experience_minimum:
                     _check_subjects(grade, clause, tools, prior, skills, history, required)
-        if not tools:
-            continue
-        # Scoped durations are already checked, including their alternatives.
-        if tenure_mentions(clause.text):
+        if not tools or has_experience_minimum:
             continue
         if clause.priority == "required":
             groups = tool_groups(clause.text, tools)

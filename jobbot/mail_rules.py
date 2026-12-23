@@ -461,7 +461,6 @@ def verification_code(
     for index, line in enumerate(lines):
         if not (_VERIFICATION.search(line) or _CODE_CONTEXT.search(line)):
             continue
-        # A code may be placed on the next line of a multipart HTML template.
         found = _CODE.findall(line)
         if not found:
             following = next((item.strip() for item in lines[index + 1 : index + 4] if item.strip()), "")

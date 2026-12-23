@@ -56,7 +56,6 @@ class Clause:
 def _priority_groups(text: str) -> list[str]:
     if not REQUIRED.search(text) or not PREFERRED.search(text):
         return [text]
-    # Keep lists together until an explicit change of priority.
     groups = []
     start = 0
     priority = ""
@@ -401,7 +400,6 @@ def listed_skills(clause: Clause) -> tuple[str, ...]:
 
 
 def mentioned_tools(text: str, known_skills: set[str]) -> tuple[str, ...]:
-    # Technology names outside the dictionary still require evidence in explicit skill slots.
     slots = re.findall(
         r"(?i:\b(?:experience (?:with|in|using)|knowledge of|proficiency (?:with|in)|"
         r"familiarity with|expertise in|worked with|know|either|or|and))\s+([A-Z][a-zA-Z0-9+#.-]{1,32})\b",

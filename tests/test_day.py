@@ -144,7 +144,6 @@ def test_synthetic_day_from_shared_trigger_to_reconciled_recap(store, monkeypatc
     assert untrusted["added"] == 1 and inspect(untrusted["jobs"][0])["stage"] == "review"
     call("report_task", **work, outcome="complete", note="Checked two fixture postings.")
 
-    # Turn on policy only in this temporary store, with all provider I/O injected.
     enable(store, outreach=True, channels=["email"])
     initial_mail = Mailbox([([], "40")])
     assert inbox.due(store)
@@ -255,7 +254,6 @@ def test_synthetic_day_from_shared_trigger_to_reconciled_recap(store, monkeypatc
         [body],
     )
 
-    # The owner verifies independently that this receipt carries the wrong requisition.
     elapsed = 120
     false_receipt = letter(
         1,

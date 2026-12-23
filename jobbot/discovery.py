@@ -135,7 +135,6 @@ class Listing:
 
 
 def distinct_postings(pool: list[Listing], stats: Counter) -> list[Listing]:
-    # Resolve employer evidence first. An aggregator cannot join two verified listings.
     pool.sort(key=Listing.evidence_order)
     groups = {}
     owner = {}
@@ -305,7 +304,6 @@ def rank(store, lease):
             event(db, "search_superseded", run)
             return
         require(policy(db) == before, "Search policy changed while ranking.")
-        # Publish early supplements after the ranked batch, just as for late arrivals.
         supplements = rows(
             db,
             """SELECT job_id,source FROM search_hits WHERE run_id=?
