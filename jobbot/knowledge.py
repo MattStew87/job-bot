@@ -59,6 +59,7 @@ class Field(Input):
     description: str = ""
     options: list[Text] = []
     kind: str = "text"
+    input_type: str = ""
     scope: Literal["global", "employer", "job"] = "global"
     field: str = ""
     citation: str = ""
@@ -153,9 +154,11 @@ def retrieve(db, field, job_id, employer):
     return None, None
 
 
-def resolve(db, field, job_id, employer):
+def resolve(db, field, job_id, employer, *, generated=None):
     topic, scope = identity(field, job_id, employer)
     value, source = retrieve(db, field, job_id, employer)
+    if not source and generated:
+        value, source = generated
     field_id = field.field or topic
     if source:
         db.execute(
@@ -198,6 +201,10 @@ def resolve(db, field, job_id, employer):
 
 
 def evidence_current(db, job_id, source, value):
+    if source.startswith("guided:"):
+        from .form_decisions import evidence_current as generated_current
+
+        return generated_current(db, job_id, source, value)
     override = "job:" + job_id
     if source.startswith("answer:"):
         return bool(

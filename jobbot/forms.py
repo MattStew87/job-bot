@@ -4,9 +4,23 @@ from playwright.sync_api import Page
 
 from jobbot.observation import fresh_receipt, observe, wait_for_verification
 
-__all__ = ["fill", "fresh_receipt", "observe", "wait_for_verification"]
+__all__ = ["fill", "fresh_receipt", "observe", "script_driven", "wait_for_verification"]
 
 _TEXT_FIELDS = {"text", "email", "tel", "url", "number", "date", "textarea"}
+
+
+def script_driven(page: Page) -> bool:
+    """Identify pages whose executable behavior cannot be inspected in the native lane."""
+    return page.evaluate(r"""() => {
+        const executable = el => {
+            const type = el.type.trim().toLowerCase().split(';')[0].trim();
+            return !type || type === "module" || /(?:java|ecma)script/.test(type);
+        };
+        return [...document.scripts].some(executable) ||
+            [...document.querySelectorAll('*')].some(el =>
+                el.getAttributeNames().some(name => /^on[a-z]+$/i.test(name))
+            );
+    }""")
 
 
 def _choice(question: dict, answer: str) -> dict:

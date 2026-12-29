@@ -10,7 +10,7 @@ from playwright.sync_api import Error, sync_playwright
 from . import applications as apps
 from . import forms, jobs, knowledge
 from .config import fingerprint
-from .db import Problem, now, require
+from .db import Problem, now, require, setting
 
 
 def direct_request(route, **body):
@@ -46,7 +46,7 @@ class Endpoint:
         route.abort()
 
 
-def field(q):
+def field(q, *, guided=False):
     kind = q["kind"]
     return knowledge.Field(
         prompt=q["prompt"],
@@ -54,18 +54,37 @@ def field(q):
         options=[x["label"] for x in q["options"] if x.get("enabled", True) and x["label"]],
         field=fingerprint(q["key"]),
         kind="text" if kind in {"tel", "email", "url", "number", "textarea"} else kind,
+        input_type=kind if guided else "",
     )
 
 
-def populate(store, lease, page, state):
+def populate(store, lease, page, state, *, guided=False):
     job_id, token = lease["subject"], lease["token"]
     answers = {}
     unseen = set()
+    inspected = {}
     fields = []
     pdf = None
     upload = None
-    for _ in range(5):
+    for _ in range(151 if guided else 5):
         batch = [q for q in state["questions"] if q["enabled"] and q["key"] not in unseen]
+        if guided:
+            require(
+                state["status"] in {"form", "ready"} and state["verified"],
+                "The employer page changed. Inspect the form in a connected browser.",
+            )
+            active = {q["key"]: q for q in state["questions"] if q["enabled"]}
+            require(
+                all(
+                    key in active
+                    and {k: v for k, v in active[key].items() if k not in {"answered", "invalid"}}
+                    == prior
+                    for key, prior in inspected.items()
+                ),
+                "A previously inspected question changed. Recheck the form interactively.",
+            )
+            # Filling one visible control may reveal more fields. Inspect before approving the next.
+            batch = batch[:1]
         if not batch:
             break
         required = []
@@ -73,6 +92,8 @@ def populate(store, lease, page, state):
         for q in batch:
             require(q["prompt"] and q["key"] not in unseen, "Field missing a label or repeated.")
             unseen.add(q["key"])
+            if guided:
+                inspected[q["key"]] = {k: v for k, v in q.items() if k not in {"answered", "invalid"}}
             if q["kind"] == "file" and re.fullmatch(
                 r"(r[eé]sum[eé]|cv|curriculum vitae)( \(pdf\))?\s*\*?", q["prompt"], re.I
             ):
@@ -85,7 +106,7 @@ def populate(store, lease, page, state):
                     q["kind"] not in {"file", "password", "combobox", "select-multiple", "search"},
                     "A required control needs interactive review.",
                 )
-                definition = field(q)
+                definition = field(q, guided=guided)
                 required.append(definition)
                 keys[definition.field] = q["key"]
             else:
@@ -215,13 +236,20 @@ def run_page(store, lease, page, endpoint, wait_ms):
     )
     with store.tx(write=False) as db:
         posting = jobs.job_data(db, job_id)
+        guided = setting(db, "guided", False)
+    if guided and forms.script_driven(page):
+        return (
+            "technical",
+            "The employer page uses executable scripts. Inspect the actual, conditional controls "
+            "in a connected browser before filling or submitting this opening.",
+        )
     normalize = knowledge.normalize
     require(
         state["description"]
         and normalize(state["description"]) == normalize(posting.get("description", "")),
         "Verify the current requirements against the saved posting.",
     )
-    state, answers, upload, fields = populate(store, lease, page, state)
+    state, answers, upload, fields = populate(store, lease, page, state, guided=guided)
     with store.tx(write=False) as db:
         if knowledge.unanswered(db, job_id):
             return "questions", ""

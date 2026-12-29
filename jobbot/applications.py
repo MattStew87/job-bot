@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from . import graph, jobs, knowledge
 from .commands import tool
 from .config import Text, approved_resume, authorized, fingerprint, policy, preferences
-from .db import dump, event, key, now, one, private_path, require, rows
+from .db import dump, event, key, now, one, private_path, require, rows, setting
 from .knowledge import unanswered
 from .postings import canonical_url
 from .scheduler import period
@@ -34,9 +34,35 @@ def limits(db, job_id, prefs):
     require(history["employer_total"] < prefs["employer_total_limit"], "Employer limit reached.")
 
 
+def application_permission(db, job_id):
+    require(authorized(db), "Application permission is off or the reviewed policy changed.")
+    if setting(db, "guided", False):
+        from .shortlist import authorized as shortlisted
+
+        require(shortlisted(db, job_id), "The current shortlist has not authorized this opening.")
+
+
+def selected_resume(db, job_id):
+    if not setting(db, "guided", False):
+        return approved_resume(db)
+    rank = setting(db, "rank:" + job_id, {}) or {}
+    resume = one(
+        db,
+        "SELECT id,name,digest,content FROM documents WHERE id=? AND kind='resume' AND approved=1",
+        (rank.get("resume_id"),),
+    )
+    require(
+        resume
+        and resume["digest"] == rank.get("resume_digest")
+        and hashlib.sha256(resume["content"]).hexdigest() == resume["digest"],
+        "The shortlist résumé is no longer approved or its contents changed.",
+    )
+    return {k: resume[k] for k in ("id", "name", "digest")}
+
+
 def gate(db, job_id, reservation=None, *, preview=False):
     graph.active(db)
-    require(authorized(db), "Application permission is off or the reviewed policy changed.")
+    application_permission(db, job_id)
     app = jobs.application(db, job_id)
     require(
         not app["applied_at"] and not app["stopped"] and not app["hold"],
@@ -77,10 +103,10 @@ def gate(db, job_id, reservation=None, *, preview=False):
             "The source is disabled or requires review.",
         )
     require(urlsplit(target).hostname in prefs["approved_hosts"], "This destination needs approval.")
-    resume = approved_resume(db)
+    resume = selected_resume(db, job_id)
+    pinned = setting(db, "guided", False) or app["stage"] == "in_progress"
     require(
-        resume
-        and (not app["resume_id"] or app["stage"] != "in_progress" or resume["id"] == app["resume_id"]),
+        resume and (not app["resume_id"] or not pinned or resume["id"] == app["resume_id"]),
         "Check the approved résumé.",
     )
     require(not unanswered(db, job_id), "Answer all outstanding questions first.")
@@ -104,7 +130,12 @@ def lease_for(db, job_id, token):
         node["subject"] == job_id and node["step"] == "apply" and app["stage"] == "in_progress",
         "No active application.",
     )
-    require(authorized(db), "Application permission changed.")
+    application_permission(db, job_id)
+    if setting(db, "guided", False):
+        require(
+            selected_resume(db, job_id)["id"] == app["resume_id"],
+            "The pinned shortlist résumé changed.",
+        )
     return node
 
 
@@ -142,6 +173,12 @@ def claim_application(store, job_id: str, owner: Text):
 @tool()
 def get_candidate_context(store, job_id: str, token: str, fields: list[knowledge.Field]):
     require(0 < len(fields) <= 150, "Provide the visible application questions.")
+    with store.tx(write=False) as db:
+        guided = setting(db, "guided", False)
+    if guided:
+        from .form_decisions import resolve_fields
+
+        return resolve_fields(store, job_id, token, fields)
     with store.tx() as db:
         lease_for(db, job_id, token)
         require(not jobs.outstanding(db, job_id), "Reconcile the existing attempt.")
@@ -151,7 +188,7 @@ def get_candidate_context(store, job_id: str, token: str, fields: list[knowledge
 
 def resume_content(db, job_id, token):
     lease_for(db, job_id, token)
-    resume = approved_resume(db)
+    resume = selected_resume(db, job_id)
     require(resume and resume["id"] == jobs.application(db, job_id)["resume_id"], "Résumé changed.")
     data = one(db, "SELECT content FROM documents WHERE id=?", (resume["id"],))[0]
     require(hashlib.sha256(data).hexdigest() == resume["digest"], "Résumé integrity check failed.")
