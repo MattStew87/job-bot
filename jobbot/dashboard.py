@@ -2,7 +2,7 @@
 
 import json
 
-from . import applications, discovery, graph, jobs, network, outreach, review, scheduler
+from . import applications, discovery, graph, jobs, network, outreach, review, scheduler, shortlist
 from .commands import tool
 from .config import approved_resume
 from .db import Problem, dump, one, require, rows, setting
@@ -181,6 +181,7 @@ def overview(store):
         return {
             **summary,
             "setup": setup,
+            "shortlist": shortlist.snapshot(db),
             "activity": activity,
             "week": [counts(db, period(db, d)) for d in range(6, 0, -1)] + [summary["today"]],
         }

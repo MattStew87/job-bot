@@ -1514,3 +1514,39 @@ button.mobile-lock {
     transition: none !important;
   }
 }
+
+.shortlist-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0.8rem;
+  align-items: start;
+  padding: 1rem 1.25rem;
+  border-top: 1px solid var(--line);
+}
+.shortlist-row > input {
+  margin-top: 0.3rem;
+}
+.shortlist-info {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.shortlist-info > button {
+  text-align: left;
+}
+.shortlist-info p {
+  margin: 0.3rem 0;
+}
+.shortlist-info > small {
+  display: block;
+}
+.shortlist-score {
+  display: grid;
+  gap: 0.4rem;
+  text-align: right;
+}
+.shortlist-score > strong {
+  font-size: 1.4rem;
+}
+.shortlist-score small {
+  font-size: 0.8rem;
+}

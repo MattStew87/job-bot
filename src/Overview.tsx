@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import {
   ArrowRight,
   BadgeCheck,
@@ -22,7 +23,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { z } from 'zod'
-import { dateLabel, pretty } from './client'
+import { dateLabel, pretty, read } from './client'
 import { Alert, Empty, Loading, useAction, useApp, useQuery, type Page } from './ui'
 
 const num = z.number()
@@ -34,7 +35,41 @@ const counts = z.object({
   drafts: num,
   interviews: num,
 })
+const shortlistSchema = z.object({
+  enabled: z.boolean(),
+  jobs: z.array(
+    z.object({
+      job_id: z.string(),
+      company: z.string(),
+      title: z.string(),
+      location: z.string(),
+      score: num,
+      reason: z.string(),
+      gaps: z.array(z.string()),
+      resume_name: z.string(),
+      networking_score: num,
+      referral: z.string(),
+      stage: z.string(),
+      revision: z.string(),
+      approved: z.boolean(),
+      queue_issue: z.string().nullable(),
+    }),
+  ),
+  usage_pause: z
+    .object({
+      run_id: z.string(),
+      reason: z.string(),
+      resets_at: num.nullable(),
+      overridden: z.boolean(),
+    })
+    .nullable(),
+})
+const queueResult = z.object({
+  queued: z.record(z.string(), z.string()),
+  blocked: z.record(z.string(), z.string()),
+})
 const overview = z.object({
+  shortlist: shortlistSchema,
   today: counts,
   week: z.array(counts),
   setup: z.object({ profile: z.boolean(), resume: z.boolean(), preferences: z.boolean() }),
@@ -329,6 +364,176 @@ function Progress({ data }: { data: OverviewData }) {
   )
 }
 
+function Shortlist({ data }: { data: z.infer<typeof shortlistSchema> }) {
+  const { inspect } = useApp()
+  const action = useAction()
+  const [selected, select] = useState<Record<string, string>>({})
+  const [feedback, setFeedback] = useState('')
+  const pending = data.jobs.filter((job) => !job.approved)
+  const picked = pending.filter((job) => selected[job.job_id] === job.revision)
+  const ready = data.jobs.filter((job) => job.approved && job.stage === 'review' && !job.queue_issue)
+  async function approve() {
+    setFeedback('')
+    const selections = Object.fromEntries(picked.map((job) => [job.job_id, job.revision]))
+    const saved = await action.run(async () => {
+      const result = await read('approve_shortlist', queueResult, { selections })
+      const queued = Object.keys(result.queued).length
+      const blocked = Object.keys(result.blocked).length
+      setFeedback(
+        `${picked.length} approved · ${queued} queued${blocked ? ` · ${blocked} awaiting permission or review` : ''}`,
+      )
+    })
+    if (saved) select({})
+  }
+  async function queue() {
+    setFeedback('')
+    await action.run(async () => {
+      const result = await read('queue_approved_jobs', queueResult, {})
+      setFeedback(
+        `${Object.keys(result.queued).length} queued · ${Object.keys(result.blocked).length} awaiting permission or review`,
+      )
+    })
+  }
+  const pause = data.usage_pause
+  return (
+    <section className="panel shortlist">
+      <div className="panel-head">
+        <h2>Application shortlist</h2>
+        <small>{pending.length} for approval</small>
+      </div>
+      {pause && (
+        <div className="pad stack">
+          <div className="notice inline wrap">
+            <Clock3 size={17} />
+            <span>
+              {pause.overridden ? 'Usage limit override is active for this run.' : pause.reason}
+              {!pause.overridden && pause.resets_at ? ` · Resets ${dateLabel(pause.resets_at)}` : ''}
+            </span>
+            {!pause.overridden && (
+              <button
+                disabled={action.busy}
+                onClick={() =>
+                  void action.submit(
+                    'override_usage_pause',
+                    { run_id: pause.run_id },
+                    'This run can continue',
+                  )
+                }
+              >
+                Override for this run
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {data.jobs.length ? (
+        <>
+          <div className="pad between wrap">
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={pending.length > 0 && picked.length === pending.length}
+                disabled={!pending.length || action.busy}
+                onChange={(e) =>
+                  select(
+                    e.target.checked
+                      ? Object.fromEntries(pending.map((job) => [job.job_id, job.revision]))
+                      : {},
+                  )
+                }
+              />
+              Select all pending
+            </label>
+            <div className="inline wrap">
+              {ready.length > 0 && (
+                <button disabled={action.busy} onClick={() => void queue()}>
+                  Queue approved
+                </button>
+              )}
+              <button
+                className="primary"
+                disabled={!picked.length || action.busy}
+                onClick={() => void approve()}
+              >
+                Approve {picked.length || ''} selected
+              </button>
+            </div>
+          </div>
+          {data.jobs.map((job) => (
+            <article className="shortlist-row" key={job.job_id}>
+              {!job.approved && (
+                <input
+                  type="checkbox"
+                  aria-label={`Select ${job.title} at ${job.company}`}
+                  checked={selected[job.job_id] === job.revision}
+                  disabled={action.busy}
+                  onChange={(e) =>
+                    select((current) => ({ ...current, [job.job_id]: e.target.checked ? job.revision : '' }))
+                  }
+                />
+              )}
+              {job.approved && <CheckCircle2 size={18} className="success" aria-label="Approved" />}
+              <div className="shortlist-info">
+                <button className="text" onClick={() => inspect(job.job_id)}>
+                  {job.title} <ChevronRight size={14} />
+                </button>
+                <p>
+                  {job.company}
+                  {job.location && ` · ${job.location}`}
+                </p>
+                <p>{job.reason}</p>
+                {job.gaps.length > 0 && (
+                  <p>
+                    <strong>Gaps</strong> · {job.gaps.join(', ')}
+                  </p>
+                )}
+                <p>
+                  <strong>Recommended résumé</strong> · {job.resume_name || 'Requires an approved PDF'}
+                </p>
+                {!!job.referral && (
+                  <p>
+                    <strong>Networking {job.networking_score}/100</strong> · {job.referral}
+                  </p>
+                )}
+                {job.queue_issue && job.stage === 'review' && <small>{job.queue_issue}</small>}
+                {job.approved && (
+                  <small>{job.stage === 'review' ? 'Approval saved' : pretty(job.stage)}</small>
+                )}
+              </div>
+              <div className="shortlist-score">
+                <strong>
+                  {job.score}
+                  <small>/100</small>
+                </strong>
+                {job.approved && (
+                  <button
+                    className="text"
+                    disabled={action.busy}
+                    onClick={() =>
+                      void action.submit('revoke_shortlist', { job_ids: [job.job_id] }, 'Approval revoked')
+                    }
+                  >
+                    Revoke
+                  </button>
+                )}
+              </div>
+            </article>
+          ))}
+        </>
+      ) : (
+        <Empty title="No openings to review" icon={ListFilter}>
+          <p>Eligible ranked openings will appear here after the search.</p>
+        </Empty>
+      )}
+      {(action.error || feedback) && (
+        <div className="pad">
+          <Alert error={action.error} />
+          {feedback && <p role="status">{feedback}</p>}
+        </div>
+      )}
+    </section>
+  )
+}
 export function Overview() {
   const { inspect } = useApp()
   const { data, error } = useQuery('overview', overview)
@@ -336,6 +541,7 @@ export function Overview() {
   return (
     <div className="stack sections">
       <Cards data={data} />
+      {data.shortlist.enabled && <Shortlist data={data.shortlist} />}
       <div className="overview-grid">
         <Attention data={data} />
         <Progress data={data} />
