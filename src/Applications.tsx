@@ -32,24 +32,30 @@ import { Questions, Messages, Verification, ReviewAdvice } from './Review'
 import { CorrectPosting, Requirement, editablePosting, reviewSchema } from './PostingReview'
 
 const tabs = {
-  all: 'Applications',
+  pipeline: 'Applications',
   interview: 'Interviews',
   questions: 'Needs answer',
   inbox: 'Inbox',
   saic: 'SAIC',
 }
 const views: Record<string, string> = {
-  all: 'All statuses',
-  in_progress: 'In progress',
+  pipeline: 'Pipeline',
+  attention: 'Needs review',
+  working: 'In progress',
+  applied: 'Applied',
+  interview: 'Interview',
+  offer: 'Offer',
+  rejected: 'Rejected',
+  archive: 'Archived',
+}
+const shortcuts: Record<string, string> = {
+  all: 'All jobs',
+  in_progress: 'Active workflows',
   setup: 'Queue blockers',
   review: 'For review',
   held: 'Networking holds',
   needs_answer: 'Needs answer',
   awaiting_confirmation: 'Awaiting confirmation',
-  applied: 'Applied',
-  interview: 'Interview',
-  offer: 'Offer',
-  rejected: 'Rejected',
   closed: 'Closed or skipped',
   recovery: 'Recovery',
   clarify: 'Check fit',
@@ -76,7 +82,10 @@ const summary = z.object({
   ...summaryFields,
   job_id: text,
   stage: text,
+  display_stage: text,
   score: num,
+  imported: num.nullish(),
+  career_desk_score: num.nullish(),
   decision: text,
   applied_at: num.nullable(),
   updated: num,
@@ -162,10 +171,11 @@ function AddJob({ close }: { close: () => void }) {
 export function Applications({ section }: { section?: string }) {
   const { go } = useApp()
   const [add, setAdd] = useState(false)
-  const initial = section && Object.hasOwn(views, section) ? section : 'all'
+  const initial =
+    section && (Object.hasOwn(views, section) || Object.hasOwn(shortcuts, section)) ? section : 'pipeline'
   const [view, setView] = useState(initial)
   const current =
-    section === 'questions' || section === 'inbox' ? section : Object.hasOwn(tabs, view) ? view : 'all'
+    section === 'questions' || section === 'inbox' ? section : Object.hasOwn(tabs, view) ? view : 'pipeline'
   return (
     <div className="stack">
       <div className="between toolbar">
@@ -279,6 +289,7 @@ function History({ view, setView }: { view: string; setView: (choice: string) =>
             )
           }}
         >
+          {shortcuts[view] && <option value={view}>{shortcuts[view]}</option>}
           {Object.entries(views).map(([k, v]) => (
             <option key={k} value={k}>
               {v}
@@ -312,18 +323,6 @@ function History({ view, setView }: { view: string; setView: (choice: string) =>
         ) : (
           <>
             {data.items.map((job) => {
-              const state =
-                job.control === 'cancelled'
-                  ? 'skipped'
-                  : job.control === 'paused'
-                    ? 'paused'
-                    : job.queue_issue && job.stage === 'ready'
-                      ? 'blocked'
-                      : job.work === 'blocked'
-                        ? 'recovery'
-                        : job.stage === 'review' && job.decision === 'unsuitable'
-                          ? 'unsuitable'
-                          : job.stage
               const where = [
                 job.location,
                 job.arrangement && job.arrangement !== 'unknown' ? pretty(job.arrangement) : '',
@@ -342,13 +341,22 @@ function History({ view, setView }: { view: string; setView: (choice: string) =>
                       {where.length > 0 && <small>{where.join(' · ')}</small>}
                     </span>
                   </span>
-                  <span className={'score ' + job.decision}>
-                    {job.score}
-                    <small>/100</small>
-                  </span>
+                  {job.imported ? (
+                    <span className="score" title="Career Desk score">
+                      {job.career_desk_score ?? '—'}
+                    </span>
+                  ) : (
+                    <span className={'score ' + job.decision}>
+                      {job.score}
+                      <small>/100</small>
+                    </span>
+                  )}
                   <span className="badges">
-                    <Badge value={state === 'interview' ? job.interview_stage || 'interview' : state} />
-                    {job.manual === 1 && <small>Manual</small>}
+                    {interview ? (
+                      <Badge value={job.interview_stage || 'interview'} />
+                    ) : (
+                      <Badge value={job.display_stage}>{views[job.display_stage]}</Badge>
+                    )}
                   </span>
                   <span className="job-date">
                     {interview ? dateLabel(job.interview_at) : dateLabel(job.applied_at, false)}
@@ -402,6 +410,8 @@ const detail = z.object({
   }),
   grade: z.object({
     score: num,
+    imported: z.boolean().optional(),
+    career_desk_score: num.nullish(),
     decision: text,
     reasons: z.array(text),
     questions: z.array(text),
@@ -511,9 +521,17 @@ function MainDetail({ data }: { data: Detail }) {
         </div>
         <div>
           <small>Match</small>
-          <strong>
-            {grade.score}/100 · {pretty(grade.decision)}
-          </strong>
+          {grade.imported ? (
+            <strong>
+              {grade.career_desk_score == null
+                ? 'Not scored'
+                : grade.career_desk_score + '/100 · Career Desk'}
+            </strong>
+          ) : (
+            <strong>
+              {grade.score}/100 · {pretty(grade.decision)}
+            </strong>
+          )}
         </div>
       </div>
       {a.hold && a.stage === 'held' && (

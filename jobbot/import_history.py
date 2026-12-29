@@ -138,6 +138,7 @@ class History:
             job_id = key()
             db.execute("INSERT OR IGNORE INTO companies VALUES(?,?)", (employer, data["company"]))
             grade = {
+                "imported": True,
                 "decision": "insufficient",
                 "score": 0,
                 "reasons": ["Imported history. Reassess the current posting before use."],

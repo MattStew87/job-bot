@@ -130,25 +130,40 @@ def test_review_matching_questions_and_hold_at_phone_width(realistic, dashboard,
 def test_application_view_is_ready_for_input_on_the_next_keystroke(realistic, dashboard):
     p = dashboard
     goto(p, "Applications")
+    status = p.get_by_role("combobox", name="Status", exact=True)
+    expect(status).to_have_value("pipeline")
+    assert status.locator("option").all_text_contents() == [
+        "Pipeline",
+        "Needs review",
+        "In progress",
+        "Applied",
+        "Interview",
+        "Offer",
+        "Rejected",
+        "Archived",
+    ]
+    status.select_option("attention")
+    expect(p.locator("button.jobrow").first).to_be_visible()
+    expect(p.locator("button.jobrow .badge").first).to_have_text("Needs review")
+    status.select_option("pipeline")
     interviews = p.get_by_role("button", name="Interviews", exact=True)
     interviews.click()
     expect(interviews).to_have_attribute("aria-pressed", "true")
-    all_jobs = p.get_by_role("button", name="Applications", exact=True)
-    status = p.get_by_role("combobox", name="Status", exact=True)
+    pipeline = p.get_by_role("button", name="Applications", exact=True)
     assert (
-        all_jobs.evaluate("""async button => {
+        pipeline.evaluate("""async button => {
         button.click()
         await Promise.resolve()
         return document.querySelector('select[aria-label="Status"]').value
     }""")
-        == "all"
+        == "pipeline"
     )
     p.get_by_role("searchbox").fill("Orchard")
     expect(p.locator("button.jobrow")).to_have_count(1)
     p.go_back()
     expect(status).to_have_value("interview")
     p.go_forward()
-    expect(status).to_have_value("all")
+    expect(status).to_have_value("pipeline")
 
 
 def test_interview_messages_and_correspondence_correction(realistic, dashboard, store):
@@ -238,6 +253,8 @@ def test_first_run_profile_documents_and_settings(dashboard, store):
     from jobbot import config
 
     p = dashboard
+    expect(p.get_by_text("Contact research", exact=True)).to_have_count(0)
+    expect(p.get_by_text("0 active · 0 queued")).to_have_count(0)
     p.get_by_role("button", name="Add your profile").click()
     p.get_by_label("Full name").fill("Test Candidate")
     p.get_by_label("Email", exact=True).fill("user@example.test")
@@ -350,6 +367,7 @@ def test_review_private_history(imported, dashboard, store):
 
     p = dashboard
     goto(p, "Settings")
+    p.get_by_text("Advanced", exact=True).click()
     p.get_by_role("button", name="Imported history", exact=True).click()
     p.get_by_text("Import report", exact=False).first.click()
     expect(p.get_by_text("Backup before the last import", exact=False)).to_be_visible()

@@ -157,6 +157,33 @@ def test_repeated_legacy_ids_and_rejection_keep_only_proven_history(store, tmp_p
         assert not created and jobs.application(db, job_id)["stage"] == "rejected"
 
 
+def test_pipeline_keeps_outcomes_and_leaves_skipped_jobs_out_of_work(store, tmp_path):
+    data = write_export(
+        tmp_path / "history.json",
+        jobs=[old_posting(), old_posting("skip", closed=True, **posting(348))],
+        applications=[historical(status="rejected")],
+    )
+    migration.migrate(store, data, apply=True)
+    assert dashboard.list_applications(store)["total"] == 2
+    assert dashboard.list_applications(store, view="closed")["total"] == 1
+    assert dashboard.list_applications(store, view="archive")["total"] == 1
+    assert dashboard.list_applications(store, view="attention")["total"] == 0
+    (item,) = dashboard.list_applications(store, view="pipeline")["items"]
+    assert item["stage"] == "rejected" and item["imported"] and item["career_desk_score"] is None
+    with store.tx() as db:
+        db.execute(
+            "UPDATE jobs SET grade=json_set(grade,'$.career_desk_score',92) WHERE id=?",
+            (item["job_id"],),
+        )
+        skipped, created = jobs.record_job(db, posting(348), trusted=True)
+        assert not created and jobs.application(db, skipped)["stopped"]
+    (scored,) = dashboard.list_applications(store, view="pipeline")["items"]
+    assert scored["career_desk_score"] == 92 and scored["score"] == 0
+    grade = dashboard.application_detail(store, item["job_id"])["grade"]
+    assert grade["imported"] and grade["career_desk_score"] == 92
+    assert grade["decision"] == "insufficient"
+
+
 def test_no_receipt_or_inconsistent_markers_never_create_new_confirmation(store, tmp_path):
     jobs_list = [
         old_posting(str(i), url=f"https://boards.example/jobs/{i}", requisition=str(i)) for i in range(4)

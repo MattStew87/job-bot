@@ -35,34 +35,45 @@ import {
 import { ImportedHistory } from './ImportedHistory'
 import { Budget, Usage, Workflows } from './Operations'
 
-const pages: Record<string, [string, LucideIcon]> = {
+type Sections = Record<string, [string, LucideIcon]>
+const main: Sections = {
   profile: ['Personal profile', UserRound],
   documents: ['Documents', FileText],
   preferences: ['Job preferences', Filter],
   answers: ['Saved answers', BookOpen],
-  sources: ['Discovery sources', Globe2],
   networking: ['Networking', Users],
   schedules: ['Schedules', CalendarDays],
   connections: ['Connections', KeyRound],
   permissions: ['Permissions', LockKeyhole],
+}
+const advanced: Sections = {
+  sources: ['Discovery sources', Globe2],
   models: ['Models and costs', WalletCards],
   usage: ['Usage and backups', Archive],
   imports: ['Imported history', History],
   runs: ['Workflows', Clock3],
 }
+const pages = { ...main, ...advanced }
 
 export function Settings({ section }: { section?: string }) {
   const { go } = useApp()
   const choice = section && Object.hasOwn(pages, section) ? section : 'profile'
+  function buttons(sections: Sections) {
+    return Object.entries(sections).map(([key, [name, Icon]]) => (
+      <button key={key} aria-pressed={choice === key} onClick={() => go('Settings', key)}>
+        <Icon size={16} />
+        {name}
+      </button>
+    ))
+  }
   return (
     <div className="settings">
       <div className="settings-menu" role="group" aria-label="Settings">
-        {Object.entries(pages).map(([key, [name, Icon]]) => (
-          <button key={key} aria-pressed={choice === key} onClick={() => go('Settings', key)}>
-            <Icon size={16} />
-            {name}
-          </button>
-        ))}
+        {buttons(main)}
+        <details open={Object.hasOwn(advanced, choice)}>
+          <summary>Advanced</summary>
+          {buttons(advanced)}
+        </details>
       </div>
       <select
         className="settings-select"

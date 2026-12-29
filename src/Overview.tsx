@@ -281,13 +281,15 @@ function Progress({ data }: { data: OverviewData }) {
         </p>
         <Alert error={action.error} />
       </div>
-      <button className="line" onClick={() => go('Applications', 'in_progress')}>
-        <BriefcaseBusiness size={17} />
-        <span>Applications</span>
-        <small>
-          {work.applying} active · {Math.max(0, work.queued - work.setup)} queued
-        </small>
-      </button>
+      {work.applying + work.queued > 0 && (
+        <button className="line" onClick={() => go('Applications', 'in_progress')}>
+          <BriefcaseBusiness size={17} />
+          <span>Applications</span>
+          <small>
+            {work.applying} active · {Math.max(0, work.queued - work.setup)} queued
+          </small>
+        </button>
+      )}
       {work.setup > 0 && (
         <button className="line" onClick={() => go('Applications', 'setup')}>
           <Clock3 size={17} />
@@ -295,18 +297,20 @@ function Progress({ data }: { data: OverviewData }) {
           <small>{work.setup}</small>
         </button>
       )}
-      <button className="line" onClick={() => go('Networking', 'research')}>
-        <Users size={17} />
-        <span>
-          Contact research
-          {networking?.status === 'exhausted' && networking.shortfall > 0 && (
-            <small>Search ended {networking.shortfall} below target</small>
-          )}
-        </span>
-        <small>
-          {networking ? `${networking.ready} / ${networking.target} ready` : `${work.researching} active`}
-        </small>
-      </button>
+      {(networking || work.researching > 0) && (
+        <button className="line" onClick={() => go('Networking', 'research')}>
+          <Users size={17} />
+          <span>
+            Contact research
+            {networking?.status === 'exhausted' && networking.shortfall > 0 && (
+              <small>Search ended {networking.shortfall} below target</small>
+            )}
+          </span>
+          <small>
+            {networking ? `${networking.ready} / ${networking.target} ready` : `${work.researching} active`}
+          </small>
+        </button>
+      )}
       <button className="line" onClick={() => go('Settings', 'connections')}>
         <Mail size={17} />
         <span>Gmail monitor</span>
@@ -336,41 +340,37 @@ export function Overview() {
         <Attention data={data} />
         <Progress data={data} />
       </div>
-      <section className="panel">
-        <div className="panel-head">
-          <h2>Recent activity</h2>
-          <small>{data.today.attempted} dispatched today</small>
-        </div>
-        {data.activity.length === 0 && (
-          <p className="pad">Your first search, answers and application updates will appear here.</p>
-        )}
-        {data.activity.map((item) => {
-          const { job_id } = item
-          const contents = (
-            <>
-              <i />
-              <span>
-                {pretty(item.kind)}
-                {item.company && (
-                  <small>
-                    {item.company} · {item.title}
-                  </small>
-                )}
-              </span>
-              <time>{dateLabel(item.at)}</time>
-            </>
-          )
-          return job_id ? (
-            <button className="line activity" key={item.id} onClick={() => inspect(job_id)}>
-              {contents}
-            </button>
-          ) : (
-            <div className="line activity" key={item.id}>
-              {contents}
-            </div>
-          )
-        })}
-      </section>
+      {data.activity.length > 0 && (
+        <details className="panel">
+          <summary className="pad">Recent activity</summary>
+          {data.activity.map((item) => {
+            const { job_id } = item
+            const contents = (
+              <>
+                <i />
+                <span>
+                  {pretty(item.kind)}
+                  {item.company && (
+                    <small>
+                      {item.company} · {item.title}
+                    </small>
+                  )}
+                </span>
+                <time>{dateLabel(item.at)}</time>
+              </>
+            )
+            return job_id ? (
+              <button className="line activity" key={item.id} onClick={() => inspect(job_id)}>
+                {contents}
+              </button>
+            ) : (
+              <div className="line activity" key={item.id}>
+                {contents}
+              </div>
+            )
+          })}
+        </details>
+      )}
     </div>
   )
 }

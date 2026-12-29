@@ -18,8 +18,17 @@ UNCERTAIN = """a.job_id IN (SELECT job_id FROM attempts WHERE state IN ('uncerta
 RECOVERY = f"""a.stopped=0 AND a.applied_at IS NULL AND
     (a.stage IN ('verification','recovery') OR n.state IN ('blocked','failed'))
     AND NOT ({UNCERTAIN})"""
+DISPLAY_STAGE = """CASE
+    WHEN a.stage IN ('applied','interview','offer','rejected') THEN a.stage
+    WHEN a.stage IN ('closed','skipped') OR (a.stage='review' AND j.decision='unsuitable')
+        OR r.control='cancelled' THEN 'archive'
+    WHEN a.stage IN ('ready','in_progress') AND coalesce(n.state,'') NOT IN ('blocked','failed')
+        AND coalesce(r.control,'') <> 'paused' THEN 'working'
+    ELSE 'attention' END"""
 VIEWS = {
     "all": "1",
+    "pipeline": f"({DISPLAY_STAGE}) <> 'archive'",
+    **{stage: f"({DISPLAY_STAGE}) = '{stage}'" for stage in ("archive", "working", "attention")},
     "in_progress": """a.stage IN ('in_progress','recovery','verification','ready','held','needs_answer')
         AND a.stopped=0 AND r.control IN ('active','paused')""",
     "review": "a.stage='review' AND j.decision<>'unsuitable'",
@@ -45,7 +54,8 @@ VIEWS = {
 SORT = {
     "recent": "a.updated DESC,a.rowid DESC",
     "company": "c.name COLLATE NOCASE,j.title COLLATE NOCASE",
-    "score": "j.score DESC,a.updated DESC",
+    "score": """CASE WHEN json_extract(j.grade,'$.imported') THEN json_extract(j.grade,'$.career_desk_score')
+                    ELSE j.score END DESC,a.updated DESC""",
     "applied": "a.applied_at DESC",
     "interview": "a.interview_at IS NOT NULL,julianday(a.interview_at)",
 }
@@ -203,7 +213,10 @@ def list_applications(
             where += " AND j.id IN (SELECT value FROM json_each(:blocked))"
         items = rows(
             db,
-            """SELECT j.id job_id,c.name company,j.title,j.score,j.decision,j.manual,a.stage,a.applied_at,
+            f"""SELECT j.id job_id,c.name company,j.title,j.score,j.decision,j.manual,a.stage,a.applied_at,
+            {DISPLAY_STAGE} display_stage,
+            json_extract(j.grade,'$.imported') imported,
+            json_extract(j.grade,'$.career_desk_score') career_desk_score,
             a.updated,a.interview_stage,a.interview_at,a.hold,n.state work,r.control,
             json_extract(j.data,'$.location') location,json_extract(j.data,'$.arrangement') arrangement,
             json_extract(j.data,'$.salary_min') salary_min,json_extract(j.data,'$.salary_max') salary_max,
