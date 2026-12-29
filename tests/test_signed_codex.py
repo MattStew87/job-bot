@@ -92,6 +92,22 @@ def test_deny_handler_never_grants_access():
     assert sdk._deny_request("item/permissions/requestApproval", None)["permissions"] == {}
 
 
+def test_subscription_requests_never_select_the_api_endpoint(tmp_path):
+    config = sdk._new_client(str(tmp_path)).config
+    assert not config.env.get("OPENAI_BASE_URL")
+    assert not any(value.startswith("openai_base_url=") for value in config.config_overrides)
+    assert config.env["OPENAI_API_KEY"] == config.env["CODEX_API_KEY"] == ""
+
+
+def test_subscription_rejects_inherited_api_override(tmp_path, monkeypatch):
+    home = tmp_path / "sdk-home"
+    home.mkdir()
+    (home / "config.toml").write_text('openai_base_url="https://api.example.test/v1"\n')
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    with pytest.raises(Problem, match="signed-in"), sdk._isolated_client(str(tmp_path)):
+        pytest.fail("An API endpoint overrode subscription routing.")
+
+
 def test_sdk_thread_is_ephemeral_and_inherited_servers_are_disabled(tmp_path, monkeypatch):
     home = tmp_path / "sdk-home"
     home.mkdir()

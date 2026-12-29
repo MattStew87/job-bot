@@ -56,7 +56,6 @@ _OVERRIDES = (
     'forced_login_method="chatgpt"',
     'model_provider="openai"',
     'chatgpt_base_url="https://chatgpt.com/backend-api/"',
-    'openai_base_url="https://api.openai.com/v1"',
     'web_search="disabled"',
     'sandbox_mode="read-only"',
     'approval_policy="never"',
@@ -116,7 +115,7 @@ def _new_client(cwd: str, extra=()):
             f"log_dir={json.dumps(str(Path(cwd) / 'logs'))}",
             f"sqlite_home={json.dumps(str(Path(cwd) / 'state'))}",
         ),
-        env={"OPENAI_API_KEY": "", "CODEX_API_KEY": "", "OPENAI_BASE_URL": "https://api.openai.com/v1"},
+        env={"OPENAI_API_KEY": "", "CODEX_API_KEY": "", "OPENAI_BASE_URL": ""},
     )
     return _Client(config, approval_handler=_deny_request)
 
@@ -146,6 +145,7 @@ def _verify_config(config):
         raise Problem("Codex integrations could not be isolated safely.")
     if (
         config.model_provider != "openai"
+        or (config.model_extra or {}).get("openai_base_url")
         or config.forced_login_method is None
         or config.forced_login_method.value != "chatgpt"
         or config.web_search is None

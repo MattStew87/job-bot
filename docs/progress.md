@@ -26,4 +26,6 @@ Production schedules, real applications, paid model calls and outbound communica
 
 The release checks include independent quota pauses, recovery after a rejected model response, employer minimums, exact PDF uploads after restart, contact history and a phone-width approval and revocation test.
 
+The signed-in Windows rehearsal used four synthetic openings and one supported written answer. Both résumé choices matched the work, an excluded role stayed out and an unsupported mandatory skill required clarification. The SDK uses native subscription routing. A configured API endpoint stops the decision before the thread starts.
+
 See [the guided workflow](guided.md) for operating instructions. Account availability and real portal access are private installation checks.
