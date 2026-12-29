@@ -13,6 +13,10 @@ def drafts(store):
     candidates = [
         {
             "name": f"Contact {index}",
+            "message": {
+                "subject": "Data quality discussion",
+                "body": "I saw your data quality talk. Could we discuss the topic?",
+            },
             "profiles": [f"https://example.com/people/{index}"],
             "evidence": [
                 {
@@ -263,10 +267,21 @@ def test_pause_restored_one_use_frozen_send_and_positive_delivery(store):
         assert outreach.match_reply(db, inbound) == outreach.match_reply(db, inbound)
     conversation = outreach.get_networking_conversations(store, first["conversation_id"])[0]
     assert len(conversation["replies"]) == 1
-    followup = outreach.prepare_followup(store, first["conversation_id"])
+    text = "Thanks for your suggestion. Would Friday at noon work for a quick call?"
+    context = dispatch(store, "get_followup_context", {"conversation_id": first["conversation_id"]})
+    assert context["name"] == first["name"]
+    assert context["messages"][0]["excerpt"].endswith(first["body"])
+    assert not context["truncated"]
+    assert "provider-reply" not in str(context)
+    with pytest.raises(Problem, match="body"):
+        dispatch(store, "prepare_followup", {"conversation_id": first["conversation_id"]})
+    with pytest.raises(Problem, match="valid message"):
+        dispatch(store, "prepare_followup", {"conversation_id": first["conversation_id"], "body": " "})
+    followup = outreach.prepare_followup(store, first["conversation_id"], text)
+    assert followup["body"] == text
     assert followup["thread_id"] == "thread-1" and followup["action"] == "followup"
     assert followup["reply_to"] == receipt["internet_message_id"]
-    assert outreach.prepare_followup(store, first["conversation_id"])["id"] == followup["id"]
+    assert outreach.prepare_followup(store, first["conversation_id"], text)["id"] == followup["id"]
     with store.tx() as db:
         save_setting(db, "paused", False)
     with pytest.raises(Problem, match="Approve"):

@@ -70,7 +70,9 @@ def conversation_with_followup(store):
     }
     with store.tx() as db:
         assert inbox.ingest(db, first)
-    followup = approved(store, outreach.prepare_followup(store, draft["conversation_id"]))
+    followup = approved(
+        store, outreach.prepare_followup(store, draft["conversation_id"], "Would Friday at noon work?")
+    )
     assert delivery.pending_email(store) == followup["id"]
     return first, followup
 
@@ -94,11 +96,37 @@ def test_reply_to_earlier_inbound_message_blocks_pending_and_future_followup(sto
     with pytest.raises(Problem):
         approved(store, followup)
     with pytest.raises(Problem, match="no further outreach"):
-        outreach.prepare_followup(store, followup["conversation_id"])
+        outreach.prepare_followup(store, followup["conversation_id"], "Would Friday at noon work?")
     assert delivery.pending_email(store) is None
     (conversation,) = outreach.get_networking_conversations(store, followup["conversation_id"])
     assert len(conversation["replies"]) == 2
     assert conversation["opted_out"]
+    with pytest.raises(Problem, match="no further outreach"):
+        outreach.get_followup_context(store, followup["conversation_id"])
+
+
+def test_followup_context_exposes_bounded_redacted_reply_text(store):
+    first, followup = conversation_with_followup(store)
+    with store.tx() as db:
+        assert inbox.ingest(
+            db,
+            {
+                **first,
+                "id": "second-reply",
+                "body": "Email me at alternate@example.test or see https://example.test/details. "
+                + "Long note. " * 100,
+                "received_at": first["received_at"] + 1,
+                "internet_message_id": "<second-reply@example.test>",
+                "in_reply_to": first["internet_message_id"],
+            },
+        )
+    context = outreach.get_followup_context(store, followup["conversation_id"])
+    assert context["truncated"] and context["replies"][-1]["truncated"]
+    assert "Try Friday at noon." in context["replies"][0]["excerpt"]
+    assert all(len(reply["excerpt"]) <= 600 for reply in context["replies"])
+    assert "alternate@example.test" not in str(context)
+    assert "https://example.test/details" not in str(context)
+    assert "second-reply" not in str(context)
 
 
 def test_uncertain_delivery_does_not_reopen_after_a_separate_opt_out(store):
@@ -135,7 +163,9 @@ def test_ambiguous_reference_goes_to_review_and_only_direct_verified_opt_out_blo
         assert inbox.ingest(db, {**message, "body": "Friday works.\n> Do not contact me."})
     assert delivery.pending_email(store) is None
     assert inbox.list_mail(store, review=True)[0]["id"] == "second"
-    reviewed = outreach.prepare_followup(store, followup["conversation_id"])
+    reviewed = outreach.prepare_followup(
+        store, followup["conversation_id"], "Would Friday at noon work?"
+    )
     assert reviewed["state"] == "review"
     assert reviewed["digest"] != followup["digest"]
     assert approved(store, reviewed)["approval_valid"]

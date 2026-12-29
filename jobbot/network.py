@@ -15,7 +15,7 @@ from . import graph, mail_rules, scheduler
 from .commands import Input, tool
 from .contact_options import linkedin_profile, published_email
 from .db import dump, event, key, now, one, require, rows, save_setting, setting
-from .outreach import create_initial_draft
+from .outreach import OutreachMessage, create_initial_draft
 
 Terms = Annotated[
     list[Annotated[str, Field(min_length=1, max_length=120, pattern=r"\S")]], Field(max_length=30)
@@ -91,6 +91,7 @@ class ContactResearch(TypedDict):
     relationship: NotRequired[str]
     evidence: NotRequired[list[ResearchEvidence]]
     routes: NotRequired[list[ContactRoute]]
+    message: NotRequired[OutreachMessage]
 
 
 RELATIONSHIPS = {"hiring_manager": 50, "team_member": 35, "recruiter": 25, "alumni": 15, "referral": 15}
@@ -656,13 +657,13 @@ def _score(candidate, criteria, evidence):
             contextual = any(_mentions(item["excerpt"], "referral") for item in evidence)
         eligible = exact_opening or (known_company and contextual and relationship != "hiring_manager")
         if not eligible or relationship not in RELATIONSHIPS:
-            return 0, relationship, evidence
+            return 0, relationship
         score = 20 + RELATIONSHIPS[relationship]
     else:
         score = min(50, 20 + 10 * (len({item["kind"] for item in relevant}) - 1)) if relevant else 0
         if not all_terms and evidence:
             score = 20
-    return score + min(len({item["url"] for item in evidence}), 5), relationship, relevant or evidence
+    return score + min(len({item["url"] for item in evidence}), 5), relationship
 
 
 def _record_candidate(db, search, query_id, position, candidate):
@@ -686,7 +687,7 @@ def _record_candidate(db, search, query_id, position, candidate):
             for route in routes
         ),
     }
-    fit, relationship, grounding = _score(candidate, criteria, evidence)
+    fit, relationship = _score(candidate, criteria, evidence)
     score = fit + (routes[0]["rank"] if routes else 0)
     legacy_overlays = {
         f"web:{profile}/overlay/contact-info{suffix}"
@@ -748,16 +749,16 @@ def _record_candidate(db, search, query_id, position, candidate):
         ),
     )
     if status == "ready":
-        create_initial_draft(
-            db, candidate_id, contact_id, name, criteria["job"], relationship, grounding, routes[0]
-        )
+        message = candidate.get("message")
+        require(message is not None, "A ready candidate requires a Dot-written message.")
+        create_initial_draft(db, candidate_id, contact_id, criteria["job"], routes[0], message)
 
 
 @tool()
 def save_contact_research(
     store, search_id: str, query_id: str, candidates: list[ContactResearch], token: str
 ):
-    """Complete one planned query. Include unsuccessful candidates and evidence for any usable route."""
+    """Complete one planned query. Include unsuccessful candidates and draft a message for each usable contact."""
     require(len(candidates) <= 100, "Record at most 100 candidates per query.")
     for candidate in candidates:
         require(

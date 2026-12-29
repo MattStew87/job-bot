@@ -82,7 +82,7 @@ def test_sends_approved_revision_once_only_via_injected_transport_then_links_rep
             and not row["job_id"]
             and row["conversation_id"] == first["conversation_id"]
         )
-    followup = outreach.prepare_followup(store, first["conversation_id"])
+    followup = outreach.prepare_followup(store, first["conversation_id"], "Would Friday at noon work?")
     assert not delivery.pending_email(store)
     approved(store, followup)
     delivery.deliver_email(store, followup["id"], client=client)

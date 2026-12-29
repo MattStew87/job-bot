@@ -214,7 +214,9 @@ def test_edited_linkedin_followup_cannot_reuse_previous_delivery_proof(store):
     approved(store, initial)
     dispatch = delivery.begin_outreach(store, initial["id"], PROFILE, "initial")
     delivery.record_outreach_result(store, dispatch["attempt_id"], dispatch["token"], "message-01")
-    followup = approved(store, outreach.prepare_followup(store, initial["conversation_id"]))
+    followup = approved(
+        store, outreach.prepare_followup(store, initial["conversation_id"], "Would Friday at noon work?")
+    )
     edited = outreach.edit_outreach(store, followup["id"], followup["digest"], "Does Friday work?")
     with pytest.raises(Problem):
         delivery.begin_outreach(store, edited["id"], PROFILE, "followup")

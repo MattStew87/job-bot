@@ -11,6 +11,13 @@ def candidate(index, *, topic="Data reliability", routes=None, company="Example 
     return {
         "name": f"Example Contact {index}",
         "company": company,
+        "message": {
+            "body": f"Your {topic} talk caught my eye. Could we discuss your approach?",
+            "subject": f"Question about {topic}"
+            if routes is None
+            or any(route.get("channel") in {"email", "professional_email"} for route in routes)
+            else "",
+        },
         "profiles": [profile],
         "evidence": [
             {"kind": "professional", "topic": topic, "excerpt": f"Speaker on {topic}.", "url": profile}
@@ -40,6 +47,60 @@ def query(store, search, candidates):
     return network.save_contact_research(
         store, search["id"], search["next_queries"][0]["id"], candidates, research_token(store, search)
     )
+
+
+def test_dot_supplies_exact_initial_copy_and_missing_message_rolls_back_query(store):
+    search = network.start_networking_search(store, target=2, search_limit=1)
+    first, second = candidate(1), candidate(2)
+    message = {
+        "subject": "Reliable pipelines",
+        "body": "Your data reliability talk caught my eye. Could we discuss incident reviews?",
+    }
+    first["message"] = message
+    del second["message"]
+    with pytest.raises(Problem, match="Dot-written message"):
+        query(store, search, [first, second])
+    saved = network.get_networking_targets(store, search["id"])
+    assert saved["found"] == saved["queries_completed"] == 0
+    assert outreach.get_outreach_review(store) == []
+
+    second["message"] = {"subject": "", "body": "Hi there."}
+    with pytest.raises(Problem, match="subject"):
+        query(store, search, [first, second])
+    assert network.get_networking_targets(store, search["id"])["found"] == 0
+
+    second["message"] = message
+    result = query(store, search, [first, second])
+    assert result["ready"] == 2
+    draft = outreach.prepare_outreach(store, result["candidates"][0]["id"])
+    assert (draft["subject"], draft["body"], draft["state"]) == (
+        message["subject"],
+        message["body"],
+        "review",
+    )
+
+
+def test_connection_message_must_fit_the_verified_route(store):
+    from test_contact_options import PROFILE
+
+    search = network.start_networking_search(store, target=1, search_limit=1)
+    route = {
+        "channel": "linkedin_connection",
+        "recipient": PROFILE,
+        "evidence_url": PROFILE,
+        "observation": "Connect from More menu",
+        "verified": True,
+        "free": True,
+    }
+    person = candidate(1, routes=[route])
+    person["message"] = {"body": "a" * 191}
+    with pytest.raises(Problem, match="190 characters"):
+        query(store, search, [person])
+    person["message"]["body"] = "I'd enjoy discussing your data reliability work."
+    result = query(store, search, [person])
+    draft = outreach.prepare_outreach(store, result["candidates"][0]["id"])
+    assert draft["channel"] == "linkedin_connection" and draft["subject"] == ""
+    assert draft["body"] == person["message"]["body"]
 
 
 def test_dot_can_correct_evidence_kind_before_spending_a_query(store):
@@ -142,6 +203,10 @@ def test_job_specific_prioritizes_exact_manager_and_ignores_generic_contacts(sto
     contacts = [
         {
             **candidate(1),
+            "message": {
+                "subject": f"Question about the {job['title']} opening",
+                "body": "I saw your note about hiring for EX-10. What will your team focus on next?",
+            },
             "relationship": "hiring_manager",
             "evidence": [
                 {

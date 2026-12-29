@@ -360,7 +360,7 @@ function DraftCard({
   checked: boolean
   toggle: () => void
 }) {
-  const { inspect, go } = useApp()
+  const { inspect } = useApp()
   const [mode, setMode] = useState<'read' | 'edit' | 'conversation' | 'resolve'>('read')
   const action = useAction()
   const outstanding = item.delivery.find((d) => d.state === 'uncertain')
@@ -439,21 +439,7 @@ function DraftCard({
               </>
             )}
             {!item.opted_out && item.state === 'sent' && item.action !== 'connection_request' && (
-              <button
-                disabled={action.busy}
-                onClick={async () => {
-                  if (
-                    await action.submit(
-                      'prepare_followup',
-                      { conversation_id: item.conversation_id },
-                      'Follow-up ready for review',
-                    )
-                  )
-                    go('Networking', 'review')
-                }}
-              >
-                Draft follow-up
-              </button>
+              <span className="muted">Ask Dot to draft a follow-up.</span>
             )}
           </div>
         </div>

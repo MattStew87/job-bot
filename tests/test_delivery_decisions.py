@@ -42,7 +42,9 @@ def test_verified_late_receipt_inside_networking_reply_prevents_retry(store):
 
 def test_new_thread_from_contact_pauses_unanswered_reminder_for_review(store):
     draft = sent_contact(store)
-    reminder = approved(store, outreach.prepare_followup(store, draft["conversation_id"]))
+    reminder = approved(
+        store, outreach.prepare_followup(store, draft["conversation_id"], "Would Friday at noon work?")
+    )
     reply = letter(
         1,
         "Re: " + draft["subject"],

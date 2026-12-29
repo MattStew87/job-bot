@@ -34,6 +34,11 @@ class DeliveryReceipt(TypedDict):
     internet_message_id: NotRequired[str]
 
 
+class OutreachMessage(TypedDict):
+    subject: NotRequired[str]
+    body: str
+
+
 def email_address(value):
     if not isinstance(value, str) or len(value) > 254 or not EMAIL.fullmatch(value):
         return ""
@@ -52,45 +57,26 @@ def email_address(value):
     return value.casefold()
 
 
-def create_initial_draft(db, candidate_id, contact_id, name, job, relationship, evidence, route):
+def create_initial_draft(db, candidate_id, contact_id, job, route, message: OutreachMessage):
+    channel = route["channel"]
+    action = "connection_request" if channel == "linkedin_connection" else "initial"
+    subject, body = message.get("subject", ""), message["body"]
+    _validate_payload(
+        {
+            "channel": channel,
+            "recipient": route["recipient"],
+            "action": action,
+            "subject": subject,
+            "body": body,
+            "attachments": [],
+        }
+    )
     stamp = now()
     conversation_id = key()
     db.execute(
         "INSERT INTO networking_conversations VALUES(?,?,?,?)",
         (conversation_id, contact_id, job["id"] if job else None, stamp),
     )
-    subject = ""
-    first_name = name.split()[0][:40]
-    topic = evidence[0]["topic"].rstrip(".!?")
-    company = job.get("company", "") if job else ""
-    title = job.get("title", "") if job else ""
-    if company and title:
-        context = f"I'm looking into the {title} opening at {company}."
-        invitation = {
-            "hiring_manager": "Would you be open to a brief chat about what you need from someone in this role?",
-            "recruiter": "Would you be open to a brief chat about the role and hiring process?",
-            "team_member": "Would you be open to sharing what the team is working on?",
-        }.get(relationship, "Would you be open to a brief chat about the team?")
-    else:
-        context = f"I'm interested in {topic} and came across your profile."
-        invitation = "What do you wish you'd known when you started working in this area?"
-        if evidence[0]["kind"] in {"affiliations", "schools"}:
-            context = f"I found your profile while looking into the {topic} community."
-            invitation = "Is there a group or event you'd recommend for meeting people in the field?"
-    channel = route["channel"]
-    if channel == "email":
-        subject = (
-            f"Question about the {title} opening" if title and company else f"Question about {topic}"
-        )
-        body = f"Hi {first_name},\n\n{context} {invitation}\n\nThanks for your time."
-    elif channel == "linkedin_connection":
-        intent = f"the {title} opening at {company}" if title and company else topic
-        body = f"Hi {first_name}, I'd like to connect and hear your perspective on {intent}."
-        if len(body.encode("utf-16-le")) > 380:
-            body = f"Hi {first_name}, I'd be glad to connect and learn more about your team's work."
-    else:
-        body = f"Hi {first_name}, {context} {invitation}"
-    action = "connection_request" if channel == "linkedin_connection" else "initial"
     draft_id = key()
     db.execute(
         """INSERT INTO outreach_drafts(
@@ -632,11 +618,68 @@ def record_outreach_nondelivery(store, attempt_id: str, token: str, evidence: st
         return _review(db, _draft(db, attempt["draft_id"]))
 
 
+def _followup_prior(db, conversation_id):
+    require(not _opted_out(db, conversation_id), "This contact requested no further outreach.")
+    prior = one(
+        db,
+        """SELECT d.*,a.internet_message_id,a.thread_id AS provider_thread_id FROM outreach_drafts d
+        JOIN outreach_attempts a ON a.draft_id=d.id AND a.state='sent'
+        WHERE d.conversation_id=? ORDER BY a.resolved DESC,a.rowid DESC LIMIT 1""",
+        (conversation_id,),
+    )
+    require(
+        prior and prior["channel"] != "linkedin_connection",
+        "A confirmed email or direct message is required for a follow-up.",
+    )
+    return prior
+
+
 @tool()
-def prepare_followup(store, conversation_id: str):
-    """Prepare a follow-up to a confirmed message for a separate owner review."""
+def get_followup_context(store, conversation_id: str):
+    """Read bounded research and conversation excerpts for one confirmed contact."""
+    from .inbox import review_excerpt
+
+    with store.tx(write=False) as db:
+        prior = _followup_prior(db, conversation_id)
+        research = one(
+            db,
+            "SELECT name,company,relationship,evidence FROM networking_candidates WHERE id=?",
+            (prior["candidate_id"],),
+        )
+        messages = rows(
+            db,
+            """SELECT subject,body,created AS at FROM outreach_drafts
+            WHERE conversation_id=? AND state='sent' ORDER BY created DESC,rowid DESC LIMIT 11""",
+            (conversation_id,),
+        )
+        replies = rows(
+            db,
+            """SELECT r.subject,COALESCE(m.body,'') AS body,r.received AS at
+            FROM networking_replies r LEFT JOIN mail_messages m ON m.id=r.id
+            WHERE r.conversation_id=? ORDER BY r.received DESC,r.rowid DESC LIMIT 11""",
+            (conversation_id,),
+        )
+        sent = [{"at": row["at"], **review_excerpt(row)} for row in reversed(messages[:10])]
+        received = [{"at": row["at"], **review_excerpt(row)} for row in reversed(replies[:10])]
+        return {
+            "name": research["name"],
+            "company": research["company"],
+            "relationship": research["relationship"],
+            "evidence": json.loads(research["evidence"]),
+            "channel": prior["channel"],
+            "messages": sent,
+            "replies": received,
+            "truncated": len(messages) > 10
+            or len(replies) > 10
+            or any(row["truncated"] for row in sent + received),
+        }
+
+
+@tool()
+def prepare_followup(store, conversation_id: str, body: str):
+    """Save Dot's follow-up copy in the confirmed conversation for a separate owner review."""
     with store.tx() as db:
-        require(not _opted_out(db, conversation_id), "This contact requested no further outreach.")
+        prior = _followup_prior(db, conversation_id)
         active = one(
             db,
             "SELECT * FROM outreach_drafts WHERE conversation_id=? AND state IN ('review','approved')",
@@ -644,32 +687,19 @@ def prepare_followup(store, conversation_id: str):
         )
         if active and active["action"] == "followup":
             return _review(db, active)
-        prior = one(
-            db,
-            """SELECT d.*, a.internet_message_id,a.thread_id AS provider_thread_id FROM outreach_drafts d
-            JOIN outreach_attempts a ON a.draft_id=d.id AND a.state='sent'
-            WHERE d.conversation_id=? ORDER BY a.resolved DESC,a.rowid DESC LIMIT 1""",
-            (conversation_id,),
-        )
-        require(
-            prior and prior["channel"] != "linkedin_connection",
-            "A confirmed email or direct message is required for a follow-up.",
-        )
-        name = one(
-            db,
-            """SELECT c.name FROM networking_contacts c JOIN networking_conversations n ON n.contact_id=c.id
-            WHERE n.id=?""",
-            (conversation_id,),
-        )["name"].split()[0]
-        replied = one(db, "SELECT 1 FROM networking_replies WHERE conversation_id=?", (conversation_id,))
-        body = (
-            f"Hi {name},\n\nThanks for getting back to me."
-            if replied
-            else f"Hi {name},\n\nI wanted to check back on my earlier note. If you have time for a brief conversation, I'd still appreciate your perspective."
-        )
         subject = prior["subject"]
         if subject and not subject.casefold().startswith("re:"):
             subject = f"Re: {subject}"[:250]
+        _validate_payload(
+            {
+                "channel": prior["channel"],
+                "recipient": prior["recipient"],
+                "action": "followup",
+                "subject": subject,
+                "body": body,
+                "attachments": [],
+            }
+        )
         draft_id, stamp = key(), now()
         db.execute(
             """INSERT INTO outreach_drafts(id,conversation_id,candidate_id,action,channel,recipient,subject,body,
