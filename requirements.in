@@ -9,3 +9,5 @@ pywin32>=310; sys_platform == "win32"
 tzdata>=2025.2
 pytest>=8,<10
 ruff>=0.12,<1
+openai-codex==0.180.0
+jsonschema>=4.23,<5
