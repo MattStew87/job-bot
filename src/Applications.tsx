@@ -886,7 +886,7 @@ function Submitted({ data }: { data: Detail }) {
       {data.documents.map((doc) => (
         <FileLink key={doc.id} id={doc.id} name={doc.name} />
       ))}
-      {!data.documents.length && <p>No document was used.</p>}
+      {!data.documents.length && <p>No document linked in Job Bot.</p>}
       <h3>{data.attempts.length ? 'Answers at reservation' : 'Prepared answers'}</h3>
       {answers.map((a) => (
         <div className="inset" key={a.field}>
