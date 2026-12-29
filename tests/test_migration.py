@@ -157,6 +157,34 @@ def test_repeated_legacy_ids_and_rejection_keep_only_proven_history(store, tmp_p
         assert not created and jobs.application(db, job_id)["stage"] == "rejected"
 
 
+def test_first_sync_preserves_imported_receipt_and_reads_new_mail_in_same_thread(store, tmp_path):
+    from test_inbox import Mailbox, letter
+
+    from jobbot import inbox
+
+    path = write_export(
+        tmp_path / "mail.json",
+        jobs=[old_posting()],
+        correspondence=[
+            {
+                "id": "mail:m1",
+                "message_id": "m1",
+                "thread_id": "t1",
+                "job_id": "old",
+                "category": "receipt",
+            }
+        ],
+    )
+    migration.migrate(store, path, apply=True)
+    result = inbox.sync_once(store, client=Mailbox([([letter(1), letter(2)], "42")]))
+    assert result["state"] == "ok"
+    assert result["received"] == 1
+    with store.tx(write=False) as db:
+        assert one(db, "SELECT count(*) FROM mail_messages")[0] == 2
+        assert one(db, "SELECT linked_by FROM mail_messages WHERE linked_by='career_desk'")
+        assert one(db, "SELECT id FROM mail_messages WHERE id='m2'")
+
+
 def test_pipeline_keeps_outcomes_and_leaves_skipped_jobs_out_of_work(store, tmp_path):
     data = write_export(
         tmp_path / "history.json",

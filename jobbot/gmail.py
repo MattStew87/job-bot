@@ -228,6 +228,13 @@ def connect(
             ) from None
         except requests.RequestException:
             raise GmailError("Gmail is unavailable.", status=503, delivery_uncertain=sending) from None
+        if response.status_code == 403 and method == "GET":
+            try:
+                reason = response.json()["error"]["errors"][0]["reason"]
+            except (ValueError, KeyError, IndexError, TypeError):
+                reason = None
+            if reason in ("rateLimitExceeded", "userRateLimitExceeded"):
+                raise GmailError("Gmail read rate limited.", status=429)
         if not 200 <= response.status_code < 300:
             uncertain = sending and (
                 response.status_code in {408, 429}

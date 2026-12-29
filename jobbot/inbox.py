@@ -94,8 +94,9 @@ def ingest(db, message):
     mid, thread, at = message["id"], message["thread_id"], message["received_at"]
     if one(
         db,
-        "SELECT id FROM mail_messages WHERE id=? UNION ALL SELECT id FROM verification_mail WHERE id=?",
-        (mid, mid),
+        """SELECT id FROM mail_messages WHERE id IN (?,?)
+           UNION ALL SELECT id FROM verification_mail WHERE id=?""",
+        (mid, mail_rules.legacy_mail_id(mid), mid),
     ):
         return False
     kind = mail_rules.classify(message)

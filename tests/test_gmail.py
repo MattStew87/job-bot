@@ -316,6 +316,19 @@ def _credentials(scope):
     }
 
 
+@pytest.mark.parametrize(
+    ("reason", "status"),
+    [("rateLimitExceeded", 429), ("userRateLimitExceeded", 429), ("insufficientPermissions", 403)],
+)
+def test_read_quota_exhaustion_is_retryable_without_renewing_consent(monkeypatch, reason, status):
+    response = SimpleNamespace(status_code=403, json=lambda: {"error": {"errors": [{"reason": reason}]}})
+    monkeypatch.setattr(gmail.requests, "request", lambda *args, **kwargs: response)
+    client = gmail.connect(gmail.READ_SCOPE, lambda: _credentials(gmail.READ_SCOPE), lambda _: None)
+    with pytest.raises(gmail.GmailError) as error:
+        next(client.sync())
+    assert error.value.status == status
+
+
 def test_connected_send_timeout_cannot_retry_or_expose_transport_details(monkeypatch):
     calls = []
 

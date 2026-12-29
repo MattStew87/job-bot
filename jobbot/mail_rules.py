@@ -3,6 +3,13 @@ from email.utils import parseaddr
 from typing import NamedTuple
 from urllib.parse import parse_qs, urlsplit, urlunsplit
 
+from .config import fingerprint
+
+
+def legacy_mail_id(identifier: str) -> str:
+    return "career_desk:" + fingerprint(identifier)
+
+
 _ADDRESS = re.compile(
     r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+",
     re.ASCII | re.I,

@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 
 from . import config, jobs, network, outreach, postings, sources
 from .db import dump, key, now, one, require
+from .mail_rules import legacy_mail_id
 from .observation import receipt_text
 
 UNCERTAIN = "Career Desk history needs verification before any further application."
@@ -379,12 +380,12 @@ class History:
             return None, False
         db = self.db
         job_id = self.map["jobs"][old]
-        identifier = "career_desk:" + config.fingerprint(item["message_id"])
+        identifier = legacy_mail_id(item["message_id"])
         if prior := one(db, "SELECT job_id FROM mail_messages WHERE id=?", (identifier,)):
             require(prior[0] == job_id, "Correspondence conflicts with an existing mapping.")
             return job_id, True
         at = _date(item)
-        thread = "career_desk:" + config.fingerprint(item.get("thread_id", item["message_id"]))
+        thread = legacy_mail_id(item.get("thread_id", item["message_id"]))
         db.execute(
             """INSERT INTO mail_threads VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET
                     first_seen=min(first_seen,excluded.first_seen),latest=max(latest,excluded.latest)""",
