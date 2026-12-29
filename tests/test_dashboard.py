@@ -133,18 +133,15 @@ def test_application_view_is_ready_for_input_on_the_next_keystroke(realistic, da
     status = p.get_by_role("combobox", name="Status", exact=True)
     expect(status).to_have_value("pipeline")
     assert status.locator("option").all_text_contents() == [
-        "Pipeline",
-        "Needs review",
-        "In progress",
+        "All applications",
         "Applied",
         "Interview",
-        "Offer",
         "Rejected",
-        "Archived",
     ]
-    status.select_option("attention")
+    expect(p.locator("button.jobrow")).to_have_count(4)
+    status.select_option("rejected")
     expect(p.locator("button.jobrow").first).to_be_visible()
-    expect(p.locator("button.jobrow .badge").first).to_have_text("Needs review")
+    expect(p.locator("button.jobrow .badge").first).to_have_text("Rejected")
     status.select_option("pipeline")
     interviews = p.get_by_role("button", name="Interviews", exact=True)
     interviews.click()
@@ -186,6 +183,7 @@ def test_interview_messages_and_correspondence_correction(realistic, dashboard, 
     expect(p.get_by_text("This message confirms the linked application.")).to_be_visible()
     expect(p.get_by_text("Please schedule an interview.")).to_be_visible()
     p.get_by_role("button", name="Correct link").first.click()
+    expect(p.get_by_role("combobox", name="Opening", exact=True).locator("option")).to_have_count(5)
     p.get_by_role("combobox", name="Opening", exact=True).select_option(realistic["interview"])
     p.get_by_role("combobox", name="Category", exact=True).select_option("recruiter")
     p.get_by_role("button", name="Save link").click()
@@ -279,10 +277,18 @@ def test_first_run_profile_documents_and_settings(dashboard, store):
     assert config.candidate_settings(store)["resume"]
     p.get_by_role("button", name="Job preferences", exact=True).click()
     p.get_by_label("Target roles").fill("Systems Engineer")
+    p.get_by_text("Title exclusions and search notes").click()
+    p.get_by_label("Skip titles containing").fill("Senior\nTeam Lead")
+    p.get_by_label("Notes for Dot").fill("Prefer simulation tools.")
     p.get_by_label("Remote", exact=True).check()
     p.get_by_role("button", name="Save preferences").click()
     expect(p.get_by_text("Unsaved changes", exact=True)).to_have_count(0)
     assert config.candidate_settings(store)["preferences"]["arrangements"] == ["remote"]
+    assert config.candidate_settings(store)["preferences"]["excluded_title_terms"] == [
+        "Senior",
+        "Team Lead",
+    ]
+    assert config.candidate_settings(store)["preferences"]["search_notes"] == "Prefer simulation tools."
     goto(p, "Overview")
     expect(p.get_by_text("Needs you", exact=True)).to_be_visible()
     expect(p.get_by_text("Finish setup", exact=True)).to_have_count(0)
@@ -489,7 +495,7 @@ def test_repair_review_queue_and_withdrawal_in_dashboard(repair_job, dashboard, 
     from jobbot import dashboard as api
 
     p = dashboard
-    goto(p, "Applications")
+    p.get_by_role("button", name="Roles to assess 1").click()
     p.get_by_role("button", name="Example Works", exact=False).click()
     dialog = p.get_by_role("dialog")
     dialog.get_by_text("Correct posting details", exact=True).click()

@@ -153,7 +153,9 @@ def test_saic_atomic_publication_time_and_disabled_default(store):
 
 
 def test_supplement_is_optional_and_does_not_hold_local_join(store):
-    source_setup(store, "Science")
+    source_setup(
+        store, "Science", excluded_title_terms=["Senior"], search_notes="Prefer simulation tools."
+    )
     prefs = scheduler.Schedules(platforms=["linkedin", "indeed", "wellfound", "handshake"])
     scheduler.save_schedules(store, prefs)
     run = discovery.start_daily_search(store)["id"]
@@ -162,6 +164,8 @@ def test_supplement_is_optional_and_does_not_hold_local_join(store):
     work = [w for w in graph.get_work(store) if w["step"] == "supplement"]
     assert len(work) == 4
     task = graph.claim_task(store, work[0]["id"], "agent")
+    assert task["payload"]["search_notes"] == "Prefer simulation tools."
+    assert task["payload"]["excluded_title_terms"] == ["Senior"]
     found = discovery.add_supplement(store, task["id"], task["token"], [posting(349)])
     assert found["added"] == 1
     assert discovery.get_search_results(store, run)["qualified"] == 2

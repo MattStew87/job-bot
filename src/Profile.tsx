@@ -36,6 +36,8 @@ const profile = z.object({
 })
 const preferences = z.object({
   roles: tags,
+  excluded_title_terms: tags,
+  search_notes: str,
   locations: tags,
   arrangements: tags,
   min_salary: num.nullable(),
@@ -461,6 +463,8 @@ function Preferences({ item: p }: { item: z.infer<typeof preferences> }) {
         body: {
           preferences: {
             roles: multiple(f, 'roles'),
+            excluded_title_terms: multiple(f, 'excluded_title_terms'),
+            search_notes: field(f, 'search_notes'),
             locations: multiple(f, 'locations'),
             arrangements: f.getAll('arrangements'),
             min_salary: numberValue(f, 'min_salary'),
@@ -546,6 +550,19 @@ function Preferences({ item: p }: { item: z.infer<typeof preferences> }) {
         />
         <List title="Excluded companies" name="excluded_companies" values={p.excluded_companies} />
       </div>
+      <details>
+        <summary>Title exclusions and search notes</summary>
+        <List
+          title="Skip titles containing"
+          name="excluded_title_terms"
+          values={p.excluded_title_terms}
+          example="One word or phrase per line"
+        />
+        <label>
+          Notes for Dot’s career-site searches
+          <textarea name="search_notes" rows={5} maxLength={5000} defaultValue={p.search_notes} />
+        </label>
+      </details>
       <details>
         <summary>Networking holds</summary>
         <p>

@@ -212,6 +212,33 @@ def test_pipeline_keeps_outcomes_and_leaves_skipped_jobs_out_of_work(store, tmp_
     assert grade["decision"] == "insufficient"
 
 
+def test_application_list_preserves_source_status_without_inventing_confirmation(store, tmp_path):
+    data = write_export(
+        tmp_path / "history.json",
+        jobs=[
+            old_posting(),
+            old_posting("pending", **posting(348, company="Pending Company")),
+            old_posting("other", **posting(349, company="Other Company")),
+        ],
+        applications=[historical(state="manual"), historical("pending", "uncertain", "pending")],
+    )
+    migration.migrate(store, data, apply=True)
+    result = dashboard.list_applications(store, view="pipeline")
+    assert result["total"] == 1
+    assert len(result["employers"]) == 1
+    (item,) = result["items"]
+    assert item["stage"] == "awaiting_confirmation" and item["display_stage"] == "applied"
+    assert item["applied_at"] is None and item["legacy_applied_at"] == 1500000000
+    assert dashboard.list_applications(store, view="applied")["items"] == [item]
+    detail = dashboard.application_detail(store, item["job_id"])
+    assert detail["application"]["legacy_applied_at"] == 1500000000
+    assert detail["attempts"][0]["state"] == "uncertain" and not detail["proofs"]
+    assert dashboard.get_daily_summary(store)["waiting"]["uncertain"] == 0
+    assert dashboard.list_applications(store, view="awaiting_confirmation")["total"] == 2
+    with pytest.raises(Problem), store.tx() as db:
+        jobs.queue_application(db, item["job_id"])
+
+
 def test_no_receipt_or_inconsistent_markers_never_create_new_confirmation(store, tmp_path):
     jobs_list = [
         old_posting(str(i), url=f"https://boards.example/jobs/{i}", requisition=str(i)) for i in range(4)

@@ -91,7 +91,7 @@ const metrics: Record<'evaluated' | 'confirmed' | 'drafts' | 'interviews', Desti
 const tasks: Record<keyof OverviewData['waiting'], Destination> = {
   questions: ['Application questions', CircleHelp, 'Applications', 'questions'],
   drafts: ['Messages to approve', Send, 'Networking', 'review'],
-  uncertain: ['Submissions to verify', ShieldAlert, 'Applications', 'awaiting_confirmation'],
+  uncertain: ['Submissions to verify', ShieldAlert, 'Applications', 'verify'],
   deliveries: ['Deliveries to verify', Mail, 'Networking', 'uncertain'],
   recovery: ['Applications to recover', Clock3, 'Applications', 'recovery'],
   mail: ['Inbox matches to review', Inbox, 'Applications', 'inbox'],

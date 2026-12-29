@@ -13,6 +13,14 @@ def posting(description="", **values):
     }
 
 
+def test_excluded_title_terms_are_whole_phrases_and_override_target_matches():
+    prefs = {"roles": ["Data Engineer"], "excluded_title_terms": ["Senior", "team lead", "sr"]}
+    for title in ("Senior Data Engineer", "Sr. Data Engineer", "Data Engineer, Team-Lead"):
+        job = posting("Build data pipelines.", title=title)
+        assert grade(job, {}, prefs)["decision"] == "unsuitable"
+    assert grade(posting("Build pipelines with senior colleagues."), {}, prefs)["decision"] == "eligible"
+
+
 @pytest.mark.parametrize(
     "description,profile,expected",
     [

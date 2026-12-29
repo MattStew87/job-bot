@@ -115,6 +115,14 @@ def _company(text: str) -> str:
 
 
 def _role_fit(grade: Grade, title: str, posting: list[Clause], preferences: dict) -> None:
+    def words(value: str) -> str:
+        return normalized(re.sub(r"[^\w+#]+", " ", value))
+
+    heading = words(title)
+    for phrase in _strings(preferences, "excluded_title_terms"):
+        if (term := words(phrase)) and contains(heading, term):
+            grade.unsuitable.append(f"The title contains an excluded term ({term}).")
+            return
     roles = [role_name(role) for role in _strings(preferences, "roles")]
     title = role_name(title)
     if not roles or not title:

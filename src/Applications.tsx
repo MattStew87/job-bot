@@ -39,16 +39,17 @@ const tabs = {
   saic: 'SAIC',
 }
 const views: Record<string, string> = {
-  pipeline: 'Pipeline',
-  attention: 'Needs review',
-  working: 'In progress',
+  pipeline: 'All applications',
   applied: 'Applied',
   interview: 'Interview',
-  offer: 'Offer',
   rejected: 'Rejected',
-  archive: 'Archived',
 }
 const shortcuts: Record<string, string> = {
+  attention: 'Needs review',
+  working: 'In progress',
+  offer: 'Offer',
+  archive: 'Archived',
+  verify: 'Submissions to verify',
   all: 'All jobs',
   in_progress: 'Active workflows',
   setup: 'Queue blockers',
@@ -88,6 +89,7 @@ const summary = z.object({
   career_desk_score: num.nullish(),
   decision: text,
   applied_at: num.nullable(),
+  legacy_applied_at: num.nullish(),
   updated: num,
   interview_stage: maybe,
   interview_at: maybe,
@@ -355,11 +357,15 @@ function History({ view, setView }: { view: string; setView: (choice: string) =>
                     {interview ? (
                       <Badge value={job.interview_stage || 'interview'} />
                     ) : (
-                      <Badge value={job.display_stage}>{views[job.display_stage]}</Badge>
+                      <Badge value={job.display_stage}>
+                        {views[job.display_stage] || shortcuts[job.display_stage]}
+                      </Badge>
                     )}
                   </span>
                   <span className="job-date">
-                    {interview ? dateLabel(job.interview_at) : dateLabel(job.applied_at, false)}
+                    {interview
+                      ? dateLabel(job.interview_at)
+                      : dateLabel(job.applied_at ?? job.legacy_applied_at, false)}
                   </span>
                   <ChevronRight size={16} />
                 </button>
@@ -404,6 +410,7 @@ const detail = z.object({
     blocker: maybe,
     stopped: num,
     applied_at: num.nullable(),
+    legacy_applied_at: num.nullish(),
     attempted_at: num.nullable(),
     interview_stage: maybe,
     interview_at: maybe,
@@ -453,11 +460,17 @@ export function JobDrawer({ id, close }: { id: string; close: () => void }) {
               </div>
             </div>
             <div className="inline wrap">
-              <Badge
-                value={
-                  data.queue_issue && data.application.stage === 'ready' ? 'blocked' : data.application.stage
-                }
-              />
+              {data.application.legacy_applied_at ? (
+                <Badge value="applied">Applied · Career Desk</Badge>
+              ) : (
+                <Badge
+                  value={
+                    data.queue_issue && data.application.stage === 'ready'
+                      ? 'blocked'
+                      : data.application.stage
+                  }
+                />
+              )}
               {job.manual && <Badge value="manual">Manual only</Badge>}
               <small>
                 {job.location && (
@@ -512,8 +525,8 @@ function MainDetail({ data }: { data: Detail }) {
     <>
       <div className="facts">
         <div>
-          <small>Applied</small>
-          <strong>{dateLabel(a.applied_at)}</strong>
+          <small>{a.legacy_applied_at ? 'Applied per Career Desk' : 'Applied'}</small>
+          <strong>{dateLabel(a.applied_at ?? a.legacy_applied_at)}</strong>
         </div>
         <div>
           <small>Strategy</small>

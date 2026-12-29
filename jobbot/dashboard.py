@@ -15,11 +15,20 @@ EVALUATED = """SELECT subject id FROM events WHERE kind IN ('posting_reviewed','
 INTERVIEWS = """SELECT job_id FROM outcome_events WHERE kind='interview' AND active=1
                 GROUP BY job_id HAVING min(at)>=:begin AND min(at)<:end"""
 UNCERTAIN = """a.job_id IN (SELECT job_id FROM attempts WHERE state IN ('uncertain','reserved'))"""
+LIVE_UNCERTAIN = "state IN ('uncertain','reserved') AND stamp<>'career_desk'"
+LEGACY_APPLIED_AT = """CASE WHEN a.stage='awaiting_confirmation' AND a.stopped=1 THEN (
+    SELECT t.dispatched FROM attempts t JOIN legacy_records l ON l.entity_id=t.job_id
+    WHERE t.job_id=a.job_id AND t.stamp='career_desk' AND t.state='uncertain'
+      AND l.category='applications' AND json_extract(l.record,'$.status')='applied'
+      AND json_extract(l.record,'$.submission_state') IN ('confirmed','confirmed_manual','manual')
+      AND json_extract(l.record,'$.applied_at')=t.dispatched
+) END"""
 RECOVERY = f"""a.stopped=0 AND a.applied_at IS NULL AND
     (a.stage IN ('verification','recovery') OR n.state IN ('blocked','failed'))
     AND NOT ({UNCERTAIN})"""
-DISPLAY_STAGE = """CASE
+DISPLAY_STAGE = f"""CASE
     WHEN a.stage IN ('applied','interview','offer','rejected') THEN a.stage
+    WHEN ({LEGACY_APPLIED_AT}) IS NOT NULL THEN 'applied'
     WHEN a.stage IN ('closed','skipped') OR (a.stage='review' AND j.decision='unsuitable')
         OR r.control='cancelled' THEN 'archive'
     WHEN a.stage IN ('ready','in_progress') AND coalesce(n.state,'') NOT IN ('blocked','failed')
@@ -27,7 +36,7 @@ DISPLAY_STAGE = """CASE
     ELSE 'attention' END"""
 VIEWS = {
     "all": "1",
-    "pipeline": f"({DISPLAY_STAGE}) <> 'archive'",
+    "pipeline": f"({DISPLAY_STAGE}) IN ('applied','interview','rejected')",
     **{stage: f"({DISPLAY_STAGE}) = '{stage}'" for stage in ("archive", "working", "attention")},
     "in_progress": """a.stage IN ('in_progress','recovery','verification','ready','held','needs_answer')
         AND a.stopped=0 AND r.control IN ('active','paused')""",
@@ -39,7 +48,8 @@ VIEWS = {
     "held": "a.stage='held' AND a.stopped=0",
     "needs_answer": "a.stage='needs_answer' AND a.stopped=0",
     "awaiting_confirmation": UNCERTAIN,
-    "applied": "a.stage='applied'",
+    "verify": f"a.job_id IN (SELECT job_id FROM attempts WHERE {LIVE_UNCERTAIN})",
+    "applied": f"({DISPLAY_STAGE})='applied'",
     "interview": "a.stage='interview'",
     "offer": "a.stage='offer'",
     "rejected": "a.stage='rejected'",
@@ -56,7 +66,7 @@ SORT = {
     "company": "c.name COLLATE NOCASE,j.title COLLATE NOCASE",
     "score": """CASE WHEN json_extract(j.grade,'$.imported') THEN json_extract(j.grade,'$.career_desk_score')
                     ELSE j.score END DESC,a.updated DESC""",
-    "applied": "a.applied_at DESC",
+    "applied": f"coalesce(a.applied_at, {LEGACY_APPLIED_AT}) DESC",
     "interview": "a.interview_at IS NOT NULL,julianday(a.interview_at)",
 }
 
@@ -92,7 +102,7 @@ def _daily(db):
         (SELECT count(*) FROM outreach_drafts WHERE state='review') drafts,
         (SELECT count(*) FROM outreach_attempts WHERE state='uncertain') deliveries,
         (SELECT count(*) FROM applications WHERE stage='held' AND stopped=0) holds,
-        (SELECT count(*) FROM attempts WHERE state IN ('uncertain','reserved')) uncertain,
+        (SELECT count(*) FROM attempts WHERE {LIVE_UNCERTAIN}) uncertain,
         (SELECT count(*) {HISTORY} WHERE {RECOVERY}) recovery,
         (SELECT count(*) FROM mail_messages WHERE review=1) mail,
         (SELECT count(*) FROM jobs j JOIN applications a ON a.job_id=j.id WHERE {VIEWS["clarify"]}) clarify""",
@@ -215,6 +225,7 @@ def list_applications(
             db,
             f"""SELECT j.id job_id,c.name company,j.title,j.score,j.decision,j.manual,a.stage,a.applied_at,
             {DISPLAY_STAGE} display_stage,
+            {LEGACY_APPLIED_AT} legacy_applied_at,
             json_extract(j.grade,'$.imported') imported,
             json_extract(j.grade,'$.career_desk_score') career_desk_score,
             a.updated,a.interview_stage,a.interview_at,a.hold,n.state work,r.control,
@@ -238,7 +249,11 @@ def list_applications(
         return {
             "items": items,
             "total": one(db, "SELECT count(*)" + where, params)[0],
-            "employers": rows(db, "SELECT id,name FROM companies ORDER BY name COLLATE NOCASE"),
+            "employers": rows(
+                db,
+                f"SELECT DISTINCT c.id,c.name {HISTORY} WHERE {VIEWS[view]} ORDER BY c.name COLLATE NOCASE",
+                params,
+            ),
         }
 
 
@@ -246,6 +261,9 @@ def list_applications(
 def application_detail(store, job_id: str):
     with store.tx(write=False) as db:
         app = dict(jobs.application(db, job_id))
+        app["legacy_applied_at"] = one(
+            db, f"SELECT {LEGACY_APPLIED_AT} FROM applications a WHERE a.job_id=?", (job_id,)
+        )[0]
         job = one(db, "SELECT data, grade FROM jobs WHERE id=?", (job_id,))
         attempts = rows(
             db,

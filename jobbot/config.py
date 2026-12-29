@@ -43,6 +43,8 @@ class Profile(Input):
 
 class Preferences(Input):
     roles: list[Text] = []
+    excluded_title_terms: list[Text] = []
+    search_notes: str = Field("", max_length=5000)
     locations: list[Text] = []
     arrangements: list[Literal["remote", "hybrid", "onsite"]] = []
     min_salary: int | None = Field(None, ge=0)

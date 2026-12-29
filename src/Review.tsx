@@ -496,10 +496,11 @@ function CorrectLink({ item, close }: { item: z.infer<typeof messages>[number]; 
   const [category, setCategory] = useState(item.category)
   const [job, choose] = useState(item.review && item.job_id ? item.job_id : '')
   const action = useAction()
+  const search = useDeferredValue(query)
   const { data, error } = useQuery(
     'list_applications',
     matches,
-    { search: useDeferredValue(query), limit: 20 },
+    { search, view: search.trim() ? 'all' : 'pipeline', limit: 20 },
     false,
   )
   return (

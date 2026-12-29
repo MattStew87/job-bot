@@ -65,6 +65,8 @@ def start_search(db, kind, date):
                         "search": run,
                         "platform": site,
                         "roles": prefs["roles"],
+                        "excluded_title_terms": prefs["excluded_title_terms"],
+                        "search_notes": prefs["search_notes"],
                         "locations": prefs["locations"],
                     },
                 )
