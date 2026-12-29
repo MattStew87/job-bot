@@ -13,6 +13,8 @@ Use a connected Windows task in this checkout. Leave work queued if the computer
 .\.venv\Scripts\python.exe -m jobbot tool get_daily_summary
 ```
 
+If a read returns OperationalError while the worker is online, request sandbox approval for that specific Job Bot CLI command. The private Windows database lives outside the checkout. Use the same approval flow for required Job Bot tools. If approval is unavailable, stop and report the blocker. Never open the database directly or retry an uncertain submission or send.
+
 For a recap, stop after these reads and report the saved totals. Leave the queue untouched. Only when asked to work, call `get_work` to check availability. It can expire stale claims and start recovery.
 
 Request schemas with `tools` followed by the names needed for this step. Pass a JSON object on standard input with `tool NAME --stdin`. Keep claim tokens local to this task. Never copy personal details, mail, codes or sensitive links into reports.

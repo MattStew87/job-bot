@@ -17,6 +17,8 @@ For a [daily briefing](../workflows/reporting/README.md), ask for the saved reca
 
 The CLI accepts tool input as a JSON object over standard input. Pass `--stdin` after the tool name. Use the returned tool schemas to validate field names. The dashboard and CLI share the same transactions. Browser work needs an application claim and an explicit handoff.
 
+If a connected task reports `OperationalError` while the dashboard is online, request normal sandbox approval for the specific Job Bot tool and retry the read. Windows keeps the shared database outside the project. Keep that location private. If approval is unavailable, leave work queued.
+
 For a first check, use a request such as “Use Job Bot on the connected Windows computer. Report only worker status, the pause flag and today's saved totals. Do not start searches, claim jobs, read messages or send anything.” A recap needs only `system_status` and `get_daily_summary`. The separate `get_work` command checks availability and can mark expired claims for recovery.
 
 If the skill is absent, confirm the local task opened this repository, the [skill file](../.agents/skills/job-bot/SKILL.md) is present, and the desktop app can access the project. Start a fresh local task. If the task cannot reach the private Windows installation, leave browser work queued. A development checkout in Codex Cloud uses its own synthetic store.

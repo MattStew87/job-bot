@@ -11,6 +11,7 @@ from playwright.sync_api import Locator
 from typing_extensions import TypedDict
 
 from .commands import tool
+from .db import Problem
 
 
 class ContactObservation(TypedDict):
@@ -317,7 +318,9 @@ def inspect_contact_options(
     profile = linkedin_profile(source_url)
     expected_profile = linkedin_profile(profile_url)
     if profile_url and not expected_profile:
-        raise ValueError("Provide a LinkedIn person profile URL.")
+        raise Problem(
+            "For a public bio use source_url and omit profile_url. Only LinkedIn profiles belong in profile_url."
+        )
     if name.casefold() != observed_name.casefold() or (
         profile and expected_profile and profile != expected_profile
     ):

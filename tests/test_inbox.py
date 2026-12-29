@@ -52,6 +52,25 @@ class Mailbox:
             )
 
 
+@pytest.mark.usefixtures("linkedin_domain")
+def test_generic_platform_digests_do_not_queue_review(store):
+    configured(store)
+    digest = letter(
+        1,
+        "Engineer: employers hired near you",
+        "Engineer job trends from the past week. Explore job opportunities.",
+        sender="news@linkedin.test",
+    )
+    promo = letter(
+        2,
+        "Access more perks included with your Premium subscription",
+        "Complete your application faster with Premium.",
+        sender="news@em.linkedin.test",
+    )
+    assert inbox.sync_once(store, client=Mailbox([([digest, promo], "15")]))["received"] == 0
+    assert not inbox.list_mail(store, review=True)
+
+
 def uncertain(store, number=347):
     job = queued(store, number, employer_domain="example.test")
     applications.resolve_submission(
@@ -287,6 +306,30 @@ def test_gmail_labels_are_opt_in_separate_and_retry_without_losing_mail(store, m
     assert len(writes) == 2
 
 
+@pytest.mark.parametrize("listed", [True, False])
+def test_label_creation_rechecks_incomplete_response_before_use(listed):
+    writes = []
+
+    def request(method, path, **kwargs):
+        if method == "GET":
+            assert path.endswith("/labels")
+            labels = [{"id": "Label_3", "name": "Offers", "type": "user"}]
+            return {"labels": labels if listed else []}
+        if path.endswith("/labels"):
+            return {"id": "Label_3", "name": "Offers"}
+        writes.append(kwargs["json"])
+        return {"id": "m1"}
+
+    client = gmail.GmailClient(request, ACCOUNT, scope=gmail.LABEL_SCOPE)
+    if listed:
+        client.add_label("m1", "Offers", {}, lambda: None)
+        assert writes == [{"addLabelIds": ["Label_3"]}]
+    else:
+        with pytest.raises(gmail.GmailError):
+            client.add_label("m1", "Offers", {}, lambda: None)
+        assert not writes
+
+
 def test_label_client_only_adds_known_labels_and_never_sends():
     from jobbot import mail_labels
 
@@ -294,6 +337,7 @@ def test_label_client_only_adds_known_labels_and_never_sends():
         "Confirmation codes",
         "Applications",
         "Follow-ups",
+        "Recruiter opportunities",
         "Rejections",
         "Job alerts",
         "Offers",
@@ -325,6 +369,56 @@ def test_label_client_only_adds_known_labels_and_never_sends():
     with pytest.raises(gmail.GmailError):
         client.send(recipient=ACCOUNT, subject="Test", body="Unsent")
     assert len(calls) == 2
+
+
+@pytest.mark.usefixtures("linkedin_domain")
+def test_inbox_discards_promotions_and_labels_new_recruiter_opportunities(store, monkeypatch):
+    configured(store)
+    uncertain(store)
+    with store.tx() as db:
+        save_setting(db, "permissions", {"labels": True})
+    letters = [
+        letter(1, "Welcome to our career site", "Complete your profile and explore job opportunities."),
+        letter(
+            2,
+            "Your weekly hiring trends",
+            "Meet a recruiter and find job opportunities.",
+            sender="news@linkedin.test",
+        ),
+        letter(
+            3, "Your LinkedIn Premium perks", "Connect with a recruiter.", sender="premium@linkedin.test"
+        ),
+        letter(
+            4,
+            "A possible role",
+            "Your background caught my attention. Are you open to a new role?",
+            thread_id="new",
+        ),
+        letter(5, "Recruiter follow-up", "Recruiter following up on requisition 347."),
+        letter(6, "A possible role", "Are you open to a new role?", sender_verified=False),
+    ]
+    writes = []
+
+    def request(method, path, **kwargs):
+        if method == "GET":
+            return {"labels": [{"id": "Label_1", "name": "Follow-ups", "type": "user"}]}
+        payload = kwargs["json"]
+        writes.append((path, payload))
+        if path.endswith("/labels"):
+            return {**payload, "id": "Label_2", "type": "user"}
+        return {"id": path.split("/")[-2]}
+
+    monkeypatch.setattr(
+        inbox, "connect", lambda store, scope: gmail.GmailClient(request, ACCOUNT, scope=scope)
+    )
+    assert inbox.sync_once(store, client=Mailbox([(letters, "6")]))["state"] == "ok"
+    assert {m["id"] for m in inbox.list_mail(store, review=True)} == {"m4", "m6"}
+    assert {m["id"] for m in inbox.list_mail(store)} == {"m4", "m5", "m6"}
+    assert writes == [
+        (gmail._ME + "/labels", {"name": "Recruiter opportunities"}),
+        (gmail._ME + "/messages/m4/modify", {"addLabelIds": ["Label_2"]}),
+        (gmail._ME + "/messages/m5/modify", {"addLabelIds": ["Label_1"]}),
+    ]
 
 
 def test_verification_labels_need_a_recent_verified_issuer_and_expire(store):

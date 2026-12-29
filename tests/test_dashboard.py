@@ -206,6 +206,10 @@ def test_review_exact_selected_drafts_and_edit_after_approval(realistic, dashboa
 
     p = dashboard
     p.get_by_role("button", name="Messages to approve 2").click()
+    tabs = p.get_by_role("group", name="Networking views")
+    expect(tabs.get_by_role("button")).to_have_text(["Prospects", "Drafts", "Contacted", "Replied"])
+    expect(p.get_by_label("Message filter")).to_have_count(0)
+    expect(p.get_by_role("button", name="Approved messages", exact=False)).to_have_count(0)
     p.get_by_label("Select Contact 1").check()
     review = p.get_by_role("button", name="Review selected")
     review.click()
@@ -217,13 +221,14 @@ def test_review_exact_selected_drafts_and_edit_after_approval(realistic, dashboa
     expect(dialog).to_have_count(0)
     expect(p.get_by_text("Contact 1", exact=True)).to_have_count(0)
     assert [d["name"] for d in outreach.get_outreach_review(store, state="review")] == ["Contact 0"]
-    p.get_by_role("button", name="Approved", exact=True).click()
+    p.get_by_role("button", name="Approved messages · 1", exact=True).click()
+    expect(tabs.get_by_role("button", name="Drafts")).to_have_attribute("aria-pressed", "true")
     p.get_by_role("button", name="Edit", exact=True).click()
     p.get_by_role("textbox", name="Message", exact=True).fill("What tools help with data quality?")
     p.get_by_label("Resume.pdf").check()
     p.get_by_role("button", name="Save draft").click()
     expect(p.get_by_text("No matching messages")).to_be_visible()
-    p.get_by_role("button", name="Drafts", exact=True).click()
+    p.get_by_role("button", name="Back to drafts", exact=True).click()
     expect(p.get_by_text("What tools help with data quality?")).to_be_visible()
     p.get_by_label("Select Contact 0").check()
     p.get_by_label("Select Contact 1").check()
@@ -241,6 +246,55 @@ def test_review_exact_selected_drafts_and_edit_after_approval(realistic, dashboa
     p.get_by_role("button", name="Prospects", exact=True).click()
     expect(p.get_by_text("Prospects found")).to_be_visible()
     fits(p)
+
+
+def test_networking_research_controls_open_the_queued_session(dashboard, store):
+    from jobbot import network
+
+    p = dashboard
+    goto(p, "Networking")
+    p.get_by_role("button", name="Prospects", exact=True).click()
+    expect(p.get_by_text("No research sessions")).to_be_visible()
+    p.get_by_role("button", name="Daily research").click()
+    expect(p.get_by_text("Research is queued for Dot", exact=False)).to_be_visible()
+    daily = network.start_daily_networking(store)["id"]
+    expect(p.get_by_label("Research session")).to_have_value(daily)
+    p.get_by_role("button", name="Extra session").click()
+    expect(p.get_by_label("Research session")).not_to_have_value(daily)
+    assert len(network.get_networking_targets(store)) == 2
+    p.get_by_role("button", name="Daily research").click()
+    expect(p.get_by_label("Research session")).to_have_value(daily)
+    assert len(network.get_networking_targets(store)) == 2
+    with store.tx() as db:
+        db.execute("UPDATE networking_searches SET deadline=0 WHERE id=?", (daily,))
+    p.reload()
+    p.get_by_label("Research session").select_option(daily)
+    expect(p.get_by_text("Timed out", exact=True)).to_be_visible()
+    expect(
+        p.get_by_text("No queries were completed before the time limit.", exact=False)
+    ).to_be_visible()
+
+
+@pytest.fixture
+def pending_delivery(store):
+    from test_outreach import approved, consume, drafts, permit, reserve
+
+    draft = approved(store, drafts(store)[0])
+    permit(store)
+    consume(store, reserve(store, draft))
+    return draft
+
+
+def test_networking_delivery_verification_remains_accessible(pending_delivery, dashboard):
+    p = dashboard
+    p.get_by_role("button", name="Deliveries to verify 1").click()
+    expect(p.get_by_role("heading", name="Verify delivery · 1")).to_be_visible()
+    expect(p.get_by_text(pending_delivery["name"], exact=True)).to_be_visible()
+    p.get_by_role("button", name="Verify delivery", exact=True).click()
+    expect(p.get_by_role("dialog", name="Reconcile delivery")).to_be_visible()
+    p.keyboard.press("Escape")
+    p.get_by_role("button", name="Back to drafts").click()
+    expect(p.get_by_role("heading", name="Drafts · 1")).to_be_visible()
 
 
 def test_first_run_profile_documents_and_settings(dashboard, store):

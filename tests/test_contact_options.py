@@ -32,6 +32,13 @@ def channels(result):
     return [route["channel"] for route in result["routes"]]
 
 
+def test_public_bio_uses_source_url_without_a_linkedin_profile():
+    email = item("Email: " + ADDRESS, "text")
+    with pytest.raises(Problem, match="omit profile_url"):
+        inspect(email, source_url=BIO, profile_url=BIO, public=True)
+    assert channels(inspect(email, source_url=BIO, public=True)) == ["email"]
+
+
 def test_dot_tool_returns_usable_routes_in_preference_order():
     result = dispatch(
         None,

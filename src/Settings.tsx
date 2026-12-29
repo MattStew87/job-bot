@@ -275,7 +275,7 @@ function Permissions() {
       'labels',
       'Gmail labels',
       p.labels,
-      'Add Applications, Follow-ups, Rejections, Confirmation codes, Job alerts, Offers and Networking to matching messages. Existing labels stay in place.',
+      'Label matching messages in Gmail, including recruiter opportunities. Existing labels and Inbox placement stay in place.',
     ],
     ['models', 'Paid API calls', p.models, 'Use selected evidence within the configured daily budgets.'],
   ]

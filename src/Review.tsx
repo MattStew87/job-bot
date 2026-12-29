@@ -408,7 +408,9 @@ function Message({ item: m, inJob }: { item: z.infer<typeof messages>[number]; i
             {m.sender} · {dateLabel(m.received_at)}
           </small>
         </span>
-        <Badge value={m.category} />
+        <Badge value={m.category}>
+          {m.category === 'recruiter' && !selected ? 'Recruiter opportunity' : undefined}
+        </Badge>
         <ChevronDown size={15} />
       </button>
       {expanded && (

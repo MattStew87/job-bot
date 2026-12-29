@@ -15,7 +15,8 @@ _ADDRESS = re.compile(
     re.ASCII | re.I,
 )
 _ATS_DOMAINS = ("greenhouse-mail.io", "ashbyhq.com", "lever.co", "myworkday.com", "smartrecruiters.com")
-_BOARD_DOMAINS = ("wellfound.com", "joinhandshake.com", "linkedin.com", "indeed.com")
+_LINKEDIN_DOMAIN = "linkedin.com"
+_BOARD_DOMAINS = ("wellfound.com", "joinhandshake.com", _LINKEDIN_DOMAIN, "indeed.com")
 _PERSONAL_MAIL = {
     "gmail.com",
     "googlemail.com",
@@ -126,12 +127,29 @@ _ALERT = re.compile(
     r"\b(?:job alerts?|recommended jobs|new jobs|jobs (?:for you|matching|that match)|jobs digest)\b",
     re.I,
 )
+_DIRECT_RECRUITER = re.compile(
+    r"\b(?:"
+    r"your (?:background|experience) caught my (?:eye|attention)|"
+    r"speak with you about|"
+    r"interested in (?:the )?[^.\n]{2,90} (?:role|position|opening)|"
+    r"(?:interested in|open to) (?:a |an )?(?:new )?(?:role|position|opportunity)|"
+    r"I (?:came across|reviewed|found) your (?:profile|resume)|"
+    r"I(?: am|'m) (?:a |the )?recruiter|"
+    r"(?:sent you|received) (?:a |an |new )?InMail)\b",
+    re.I,
+)
 _RECRUITER = re.compile(
     r"\b(?:recruiter|recruiting|talent acquisition|job opportunit(?:y|ies)|"
-    r"your (?:background|experience) caught my (?:eye|attention)|"
-    r"(?:another|new) opening|(?:opportunity|opening): |speak with you about|"
-    r"interested in (?:the )?[^.\n]{2,90} (?:role|position|opening)|"
-    r"(?:interested in|open to) (?:a |an )?(?:new )?(?:role|position|opportunity))\b",
+    r"(?:another|new) opening|(?:opportunity|opening): )\b",
+    re.I,
+)
+_CAREER_WELCOME = re.compile(
+    r"\b(?:careers|(?:career|candidate) (?:site|portal|account|profile)|talent community)\b",
+    re.I,
+)
+_LINKEDIN_PROMOTION = re.compile(
+    r"\b(?:(?:weekly|this week(?:['’]s)?) (?:hiring|job market|job) trends|"
+    r"Premium [^\n]{0,35}(?:perks|benefits)|(?:perks|benefits) [^\n]{0,35}Premium)\b",
     re.I,
 )
 _REQ = re.compile(
@@ -212,10 +230,20 @@ def opts_out(message: dict) -> bool:
     )
 
 
+def _linkedin_digest(message, subject, body):
+    return _within(_domain(message.get("sender", "")), _LINKEDIN_DOMAIN) and (
+        _LINKEDIN_PROMOTION.search(subject)
+        or re.search(r"\bhired near you\b", subject, re.I)
+        and re.search(r"\bjob trends from the past week\b", body, re.I)
+    )
+
+
 def possible_update(message: dict) -> bool:
     subject, body = _text(message)
     text = subject + "\n" + body
-    return bool(_DENIED.search(text) or any(pattern.search(text) for _, pattern in _OUTCOMES))
+    return any(pattern.search(text) for _, pattern in _OUTCOMES) or bool(
+        _DENIED.search(text) and not _linkedin_digest(message, subject, body)
+    )
 
 
 def classify(message: dict) -> str:
@@ -238,6 +266,14 @@ def classify(message: dict) -> str:
     if outcomes:
         return outcomes[0]
     text = subject + "\n" + body
+    if _DIRECT_RECRUITER.search(text):
+        return "recruiter"
+    if (
+        re.search(r"\bwelcome\b", subject, re.I)
+        and _CAREER_WELCOME.search(text)
+        or _linkedin_digest(message, subject, body)
+    ):
+        return "other"
     if _RECRUITER.search(text):
         return "recruiter"
     return "other"

@@ -59,6 +59,73 @@ def test_classifies_job_mail(subject, body, kind):
     assert classify({"subject": subject, "body": body}) == kind
 
 
+@pytest.mark.parametrize(
+    ("sender", "subject", "body", "kind"),
+    [
+        (
+            "jobs@example.test",
+            "Welcome to our career site!",
+            "Complete your profile and explore job opportunities.",
+            "other",
+        ),
+        (
+            "jobs@example.test",
+            "Welcome to Example Careers",
+            "Your onboarding checklist: upload a resume, find new job opportunities and meet our recruiting team.",
+            "other",
+        ),
+        (
+            "news@linkedin.test",
+            "Your weekly hiring trends",
+            "Discover which companies are hiring and explore job opportunities.",
+            "other",
+        ),
+        (
+            "premium@linkedin.test",
+            "Get more from your LinkedIn Premium perks",
+            "Connect with a recruiter and discover job opportunities.",
+            "other",
+        ),
+        (
+            "premium@linkedin.test",
+            "Get more from your LinkedIn Premium perks",
+            "Discover a new opening that matches your profile.",
+            "other",
+        ),
+        (
+            "jobs@example.test",
+            "Welcome to Example Careers",
+            "We received your application for the Analyst role.",
+            "receipt",
+        ),
+        ("jobs@example.test", "Welcome to Example Careers", "Are you open to a new role?", "recruiter"),
+        (
+            "messages@linkedin.test",
+            "New InMail from a recruiter",
+            "Are you open to a new role?",
+            "recruiter",
+        ),
+        (
+            "news@linkedin.test",
+            "Your weekly hiring trends",
+            "We invite you to interview for the Analyst role.",
+            "interview",
+        ),
+        (
+            "jobs@example.test",
+            "Welcome to Example Careers",
+            "We regret to inform you that we will not move forward with your application.",
+            "rejection",
+        ),
+        ("jobs@example.test", "Welcome to Example Careers", "Your application is incomplete.", "other"),
+        ("jobs@example.test", "Recruiter", "Explore another opening.", "recruiter"),
+    ],
+)
+@pytest.mark.usefixtures("linkedin_domain")
+def test_promotional_subjects_only_suppress_generic_recruiting_content(sender, subject, body, kind):
+    assert classify({"sender": sender, "subject": subject, "body": body}) == kind
+
+
 def test_matches_unique_role_with_employer_and_application_evidence(msg, job):
     assert classify(msg) == "receipt"
     assert match(msg, [job]) == "job1"

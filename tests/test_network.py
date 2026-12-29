@@ -42,6 +42,25 @@ def query(store, search, candidates):
     )
 
 
+def test_dot_can_correct_evidence_kind_before_spending_a_query(store):
+    search = network.start_networking_search(store, target=1, search_limit=1)
+    person = candidate(0)
+    payload = {
+        "search_id": search["id"],
+        "query_id": search["next_queries"][0]["id"],
+        "candidates": [person],
+        "token": research_token(store, search),
+    }
+    person["evidence"][0]["kind"] = "technical_field"
+    with pytest.raises(Problem, match="evidence.0.kind"):
+        dispatch(store, "save_contact_research", payload)
+    schema = schemas()["save_contact_research"]["$defs"]["ResearchEvidence"]
+    assert set(schema["properties"]["kind"]["enum"]) == network.EVIDENCE_KINDS
+    person["evidence"][0]["kind"] = "technical_fields"
+    result = dispatch(store, "save_contact_research", payload)
+    assert result["queries_completed"] == result["ready"] == 1
+
+
 def test_diverse_search_keeps_replenishing_without_credits_and_reports_losses(store):
     with store.tx() as db:
         save_setting(

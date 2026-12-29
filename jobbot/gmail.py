@@ -523,9 +523,12 @@ class GmailClient:
         if key not in known:
             check()
             created = self._request("POST", _ME + "/labels", json={"name": name})
-            if created.get("name") != name or created.get("type") != "user":
+            label_id = _opaque_id(created.get("id"))
+            if created.get("name") != name or created.get("type") not in (None, "user"):
                 raise GmailError("Unexpected Gmail label.")
-            known[key] = _opaque_id(created["id"])
+            if created.get("type") is None and self.label_ids().get(key) != label_id:
+                raise GmailError("Gmail label not verified.")
+            known[key] = label_id
         check()
         result = self._request(
             "POST", _ME + "/messages/" + mid + "/modify", json={"addLabelIds": [known[key]]}

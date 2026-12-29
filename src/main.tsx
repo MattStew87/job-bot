@@ -159,8 +159,13 @@ function Dashboard() {
 
   const offline = !!error || status.worker === 'offline'
   const running = !status.paused && !offline
-  const { applications, outreach, models } = status.permissions
-  const production = applications || outreach || models || status.permissions.labels
+  const { applications, outreach, models, labels } = status.permissions
+  const permissionLabel =
+    applications || outreach || models
+      ? 'Permissions active'
+      : labels
+        ? 'Gmail labels only'
+        : 'Live actions off'
   return (
     <Workspace.Provider value={{ status, go, inspect: setJob, tick, revision, changed }}>
       <div className="workspace">
@@ -181,7 +186,7 @@ function Dashboard() {
             <button className="shield" onClick={() => go('Settings', 'permissions')}>
               <LockKeyhole size={16} />
               <span>
-                {production ? 'Permissions active' : 'Live actions off'}
+                {permissionLabel}
                 <small>Manage permissions</small>
               </span>
             </button>

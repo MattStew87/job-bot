@@ -15,6 +15,11 @@ def pytest_configure(config):
         config.option.basetemp = str(Path(workspace.name) / "cases")
 
 
+@pytest.fixture
+def linkedin_domain(monkeypatch):
+    monkeypatch.setattr("jobbot.mail_rules._LINKEDIN_DOMAIN", "linkedin.test")
+
+
 @pytest.fixture(autouse=True)
 def offline(monkeypatch, tmp_path):
     monkeypatch.setenv("JOB_BOT_HOME", str(tmp_path / "test-store"))

@@ -28,7 +28,8 @@ The worker reuses existing labels by name and creates missing ones on first use.
 | Gmail label | Message |
 | --- | --- |
 | Applications | Application receipt |
-| Follow-ups | Interview, assessment or recruiter message |
+| Follow-ups | Interview, assessment or linked recruiter message |
+| Recruiter opportunities | Recruiter outreach without a matched job |
 | Rejections | Rejection |
 | Confirmation codes | Recent verification from an approved issuer |
 | Job alerts | Job alert |
@@ -49,6 +50,8 @@ To stop new writes, use **Settings → Permissions → Disable Gmail labels** or
 4. Verify the claim has ended. Check for a separate application proof before counting a submission. A corrected receipt can restore uncertainty. Never retry from a mail review.
 
 The owner can request [an optional interpretation](../../docs/models.md#review-a-specific-item) for a message awaiting review. The owner chooses the excerpts and checks them against the original. Advice cannot establish a receipt or update a link.
+
+Unlinked recruiter outreach appears as **Recruiter opportunity** for owner review. Career-site welcomes, LinkedIn weekly hiring trends and Premium promotions containing general recruiting language are ignored.
 
 **Start** — A local worker checks Gmail independently of Dot. Read from the last saved mailbox position.
 

@@ -9,6 +9,7 @@ NAMES = {
     "interview": "Follow-ups",
     "assessment": "Follow-ups",
     "recruiter": "Follow-ups",
+    "recruiter_opportunity": "Recruiter opportunities",
     "rejection": "Rejections",
     "alert": "Job alerts",
     "offer": "Offers",

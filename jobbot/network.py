@@ -5,7 +5,7 @@ import json
 import re
 import sqlite3
 from itertools import cycle, islice
-from typing import Annotated, NotRequired
+from typing import Annotated, Literal, NotRequired, get_args
 from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import Field
@@ -53,8 +53,22 @@ def save_networking(store, networking: Networking):
     return networking.model_dump()
 
 
+Preference = Literal[
+    "schools",
+    "affiliations",
+    "technical_fields",
+    "job_families",
+    "company_priorities",
+    "hiring_managers",
+    "professional_interests",
+]
+EvidenceKind = Literal["professional", "company", "opening", Preference]
+PREFERENCES = get_args(Preference)
+EVIDENCE_KINDS = set(get_args(EvidenceKind))
+
+
 class ResearchEvidence(TypedDict):
-    kind: str
+    kind: EvidenceKind
     topic: str
     excerpt: str
     url: str
@@ -79,16 +93,6 @@ class ContactResearch(TypedDict):
     routes: NotRequired[list[ContactRoute]]
 
 
-PREFERENCES = (
-    "schools",
-    "affiliations",
-    "technical_fields",
-    "job_families",
-    "company_priorities",
-    "hiring_managers",
-    "professional_interests",
-)
-EVIDENCE_KINDS = {"professional", "company", "opening", *PREFERENCES}
 RELATIONSHIPS = {"hiring_manager": 50, "team_member": 35, "recruiter": 25, "alumni": 15, "referral": 15}
 ROUTES = {
     "email": ("email", 3),

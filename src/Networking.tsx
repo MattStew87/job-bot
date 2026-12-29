@@ -1,7 +1,7 @@
 import { useDeferredValue, useState } from 'react'
 import { Check, FileSearch, MessagesSquare, PencilLine, Plus, Users } from 'lucide-react'
 import { z } from 'zod'
-import { dateLabel, pretty } from './client'
+import { dateLabel, pretty, read } from './client'
 import {
   Alert,
   Avatar,
@@ -102,14 +102,14 @@ const candidates = session.extend({
 type Draft = z.infer<typeof draft>
 type Documents = z.infer<typeof pageSchema>['documents']
 const tabs = {
-  review: 'Drafts',
   research: 'Prospects',
-  approved: 'Approved',
+  review: 'Drafts',
   sent: 'Contacted',
   replied: 'Replied',
 }
 const filters: Record<string, string> = {
   ...tabs,
+  approved: 'Approved messages',
   declined: 'Declined',
   uncertain: 'Verify delivery',
   jobs: 'Job-specific',
@@ -119,29 +119,27 @@ const filters: Record<string, string> = {
 const pageSize = 15
 
 export function Networking({ section }: { section?: string }) {
-  const { go, status } = useApp()
-  const action = useAction()
+  const { go } = useApp()
   const view = section && Object.hasOwn(filters, section) ? section : 'review'
   return (
     <div className="stack">
-      <div className="between toolbar">
-        <Tabs items={tabs} current={view} label="Networking views" choose={(key) => go('Networking', key)} />
-        <button
-          className="primary"
-          disabled={action.busy || status.paused}
-          onClick={async () => {
-            if (await action.submit('start_daily_networking', {}, 'Today’s session is available'))
-              go('Networking', 'research')
-          }}
-        >
-          <Plus size={16} />
-          Daily research
-        </button>
-      </div>
-      <Alert error={action.error} />
+      <Tabs
+        items={tabs}
+        current={Object.hasOwn(tabs, view) ? view : 'review'}
+        label="Networking views"
+        choose={(key) => go('Networking', key)}
+      />
       {view === 'research' ? <Research /> : <ReviewQueue view={view} />}
     </div>
   )
+}
+
+function ApprovedLink() {
+  const { go } = useApp()
+  const { data } = useQuery('outreach_page', pageSchema, { view: 'approved', limit: 1 })
+  return data && data.total > 0 ? (
+    <button onClick={() => go('Networking', 'approved')}>Approved messages · {data.total}</button>
+  ) : null
 }
 
 function ReviewQueue({ view }: { view: string }) {
@@ -191,13 +189,10 @@ function ReviewQueue({ view }: { view: string }) {
             clear()
           }}
         />
-        <select aria-label="Message filter" value={view} onChange={(e) => go('Networking', e.target.value)}>
-          {Object.entries(filters).map(([value, name]) => (
-            <option key={value} value={value}>
-              {name}
-            </option>
-          ))}
-        </select>
+        {view === 'review' && <ApprovedLink />}
+        {!Object.hasOwn(tabs, view) && (
+          <button onClick={() => go('Networking', 'review')}>Back to drafts</button>
+        )}
         <button onClick={() => go('Applications', 'held')}>View holds</button>
       </div>
       {data?.sender && ['authorization_required', 'check_approval', 'interrupted'].includes(data.sender) && (
@@ -667,6 +662,12 @@ function Resolve({ item, attemptId, close }: { item: Draft; attemptId: string; c
   )
 }
 
+const started = z.object({ id: text })
+
+function researchStatus(s: z.infer<typeof session>) {
+  return s.status === 'exhausted' && s.limit_reasons.includes('time_limit') ? 'Timed out' : pretty(s.status)
+}
+
 function Research() {
   const [selected, select] = useState('')
   const { data, error } = useQuery('get_networking_targets', sessions)
@@ -677,7 +678,37 @@ function Research() {
   return (
     <>
       <div className="inline wrap">
-        {!!data.length && (
+        <button
+          className="primary"
+          disabled={status.paused || action.busy}
+          onClick={() =>
+            void action.run(async () => {
+              select((await read('start_daily_networking', started)).id)
+            }, 'Today’s research session opened')
+          }
+        >
+          <Plus size={16} />
+          Daily research
+        </button>
+        <button
+          disabled={status.paused || action.busy}
+          onClick={() =>
+            void action.run(async () => {
+              select((await read('start_networking_search', started, { trigger: crypto.randomUUID() })).id)
+            }, 'Extra research session queued for Dot')
+          }
+        >
+          <Plus size={16} />
+          Extra session
+        </button>
+        <button onClick={() => go('Applications', 'held')}>View holds</button>
+        <button onClick={() => go('Settings', 'networking')}>Criteria</button>
+      </div>
+      <small>
+        Daily research opens today’s session. Extra session queues another. Dot runs the searches.
+      </small>
+      {!!data.length && (
+        <div className="inline wrap">
           <select
             className="stretch"
             aria-label="Research session"
@@ -687,30 +718,12 @@ function Research() {
             {data.map((x) => (
               <option value={x.id} key={x.id}>
                 {x.job_id ? 'Opening' : 'Proactive'} · {dateLabel(x.created)} · {x.ready}/{x.target} ·{' '}
-                {pretty(x.status)}
+                {researchStatus(x)}
               </option>
             ))}
           </select>
-        )}
-        <button onClick={() => go('Applications', 'held')}>View holds</button>
-        <button onClick={() => go('Settings', 'networking')}>Criteria</button>
-        <button
-          disabled={status.paused || action.busy}
-          onClick={async () => {
-            if (
-              await action.submit(
-                'start_networking_search',
-                { trigger: crypto.randomUUID() },
-                'Additional research session queued',
-              )
-            )
-              select('')
-          }}
-        >
-          <Plus size={16} />
-          Extra session
-        </button>
-      </div>
+        </div>
+      )}
       <Alert error={action.error} />
       {id ? (
         <Prospects key={id} id={id} />
@@ -742,7 +755,7 @@ function Prospects({ id }: { id: string }) {
       <section className="panel pad stack">
         <div className="between wrap">
           <h2>{job ? job.title + ' · ' + job.company : 'Proactive networking'}</h2>
-          <Badge value={s.status} />
+          <Badge value={s.status}>{researchStatus(s)}</Badge>
         </div>
         <div className="facts">
           <div>
@@ -767,10 +780,13 @@ function Prospects({ id }: { id: string }) {
             Open application
           </button>
         )}
-        {s.status === 'searching' && <p>Dot can claim remaining queries until {dateLabel(s.deadline)}.</p>}
+        {s.status === 'searching' && <p>Research is queued for Dot until {dateLabel(s.deadline)}.</p>}
         {!!s.limit_reasons.length && s.shortfall > 0 && (
           <p className="notice">
-            {s.shortfall} short of target · {s.limit_reasons.map(pretty).join(', ')}
+            {s.shortfall} short of target ·{' '}
+            {s.limit_reasons.includes('time_limit') && s.queries_completed === 0
+              ? 'No queries were completed before the time limit.'
+              : s.limit_reasons.map(pretty).join(', ')}
           </p>
         )}
         {!!losses.length && (

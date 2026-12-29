@@ -184,7 +184,8 @@ def ingest(db, message):
     if job_id:
         outcomes.attach(db, job_id, mid, kind, "rules", review=review)
     if trusted and (addressed or conversation):
-        mail_labels.enqueue(db, mid, kind)
+        label_kind = "recruiter_opportunity" if kind == "recruiter" and not job_id else kind
+        mail_labels.enqueue(db, mid, label_kind)
     event(db, "mail_received", mid, category=kind, review=review)
     return True
 
