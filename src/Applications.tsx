@@ -630,7 +630,9 @@ function MainDetail({ data }: { data: Detail }) {
               onClick={() => {
                 if (
                   window.confirm(
-                    'Trust this opening and queue it? ' +
+                    (status.guided
+                      ? 'Trust this opening for shortlist review? '
+                      : 'Trust this opening and queue it? ') +
                       (status.permissions.applications
                         ? 'Live applications are enabled.'
                         : 'Live applications are off.'),
@@ -643,7 +645,7 @@ function MainDetail({ data }: { data: Detail }) {
                   )
               }}
             >
-              Trust and queue
+              {status.guided ? 'Trust opening' : 'Trust and queue'}
             </button>
           )}
           <button

@@ -54,6 +54,10 @@ def _selection(db, job_id):
     if not saved:
         return None
     job = jobs.normalize_job(jobs.job_data(db, job_id))
+    from .intelligence import stamp
+
+    if rank.get("stamp") != stamp(db, job):
+        return None
     if job.get("manual") or job.get("closed") or job.get("possible_repost"):
         return None
     grade = jobs.preview_grade(db, job, job_id)
@@ -81,8 +85,12 @@ def authorized(db, job_id):
 def _queue_issue(db, app, job, rank):
     if app["review_required"] or not job.get("trusted_source"):
         return "Review and trust this opening before queueing."
-    if job.get("registration") and not one(
-        db, "SELECT 1 FROM sources WHERE id=? AND trusted=1 AND enabled=1", (job["registration"],)
+    if (
+        job.get("registration")
+        and not job.get("owner_reviewed")
+        and not one(
+            db, "SELECT 1 FROM sources WHERE id=? AND trusted=1 AND enabled=1", (job["registration"],)
+        )
     ):
         return "Review or enable the source before queueing."
     if (
@@ -91,7 +99,7 @@ def _queue_issue(db, app, job, rank):
     ):
         return "This application destination needs approval."
     if not _resume(db, rank):
-        return "Approve the recommended rÃ©sumÃ© before queueing."
+        return "Approve the recommended résumé before queueing."
     try:
         graph.active(db)
     except Problem as exc:
@@ -125,6 +133,12 @@ def _items(db, run_id=None):
         if run_id is not None and rank["run_id"] != run_id:
             continue
         approved = setting(db, "shortlist_approval:" + job_id) == revision
+        if not approved and one(
+            db,
+            "SELECT 1 FROM search_hits WHERE run_id=? AND job_id=? AND route='outside_target'",
+            (rank["run_id"], job_id),
+        ):
+            continue
         result.append(
             {
                 "job_id": job_id,
@@ -132,6 +146,7 @@ def _items(db, run_id=None):
                 "company": job["company"],
                 "title": job["title"],
                 "location": job.get("location", ""),
+                "posted_at": job.get("posted_at") or "",
                 "score": rank["score"],
                 "reason": rank["reason"],
                 "gaps": rank["gaps"],
@@ -145,7 +160,8 @@ def _items(db, run_id=None):
                 "queue_issue": _queue_issue(db, app, job, rank),
             }
         )
-    return sorted(result, key=lambda item: (-item["score"], item["company"], item["job_id"]))
+    result.sort(key=lambda item: item["posted_at"], reverse=True)
+    return sorted(result, key=lambda item: -item["score"])
 
 
 def _usage_pause(db):
@@ -159,7 +175,9 @@ def _usage_pause(db):
         "run_id": run,
         "reason": pause.get("reason", "Usage limit reached"),
         "resets_at": pause.get("resets_at"),
-        "overridden": setting(db, "usage_override:" + run, False) is True,
+        "overridable": pause.get("overridable") is True,
+        "overridden": pause.get("overridable") is True
+        and setting(db, "usage_override:" + run, False) is True,
     }
 
 
@@ -256,9 +274,11 @@ def override_usage_pause(store, run_id: str):
         require(
             guided(db) and pause and pause["run_id"] == run_id, "No active usage pause for this run."
         )
+        require(pause["overridable"], "This account limit cannot be overridden.")
         save_setting(db, "usage_override:" + run_id, True)
         db.execute(
-            "UPDATE nodes SET due=0 WHERE run_id=? AND step='rank_search' AND state='retry'", (run_id,)
+            "UPDATE nodes SET due=0 WHERE run_id=? AND ((step IN ('rank_search','rank_opening') AND state='retry') OR (step='apply' AND state IN ('ready','waiting_dot')))",
+            (run_id,),
         )
         event(db, "usage_override", run_id)
         return {"overridden": True, "run_id": run_id}

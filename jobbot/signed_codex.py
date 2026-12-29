@@ -75,9 +75,10 @@ _INSTRUCTIONS = (
 class UsagePause(Problem):
     """Quota cannot safely support another ordinary subscription decision."""
 
-    def __init__(self, message: str, resets_at: int | None = None):
+    def __init__(self, message: str, resets_at: int | None = None, *, overridable=False):
         super().__init__(message)
         self.resets_at = resets_at
+        self.overridable = overridable
 
 
 def _deny_request(method, _params):
@@ -89,6 +90,19 @@ def _deny_request(method, _params):
     if method == "mcpServer/elicitation/request":
         return {"action": "decline"}
     return {"decision": "decline"}
+
+
+class _Client(CodexClient):
+    def close(self):
+        # The pinned SDK joins its readers but leaves both output pipes open.
+        proc = self._proc
+        try:
+            super().close()
+        finally:
+            if proc is not None:
+                for stream in (proc.stdout, proc.stderr):
+                    if stream:
+                        stream.close()
 
 
 def _new_client(cwd: str, extra=()):
@@ -104,7 +118,7 @@ def _new_client(cwd: str, extra=()):
         ),
         env={"OPENAI_API_KEY": "", "CODEX_API_KEY": "", "OPENAI_BASE_URL": "https://api.openai.com/v1"},
     )
-    return CodexClient(config, approval_handler=_deny_request)
+    return _Client(config, approval_handler=_deny_request)
 
 
 def _read_config(client, cwd):
@@ -208,7 +222,9 @@ def _check_usage(data, *, override):
         raise UsagePause("Codex ordinary subscription use is unavailable.")
     blocked = [reset for remaining, reset in pairs if remaining <= BUFFER_PERCENT]
     if blocked and not override:
-        raise UsagePause("Codex's subscription usage buffer has been reached.", _reset(blocked))
+        raise UsagePause(
+            "Codex's subscription usage buffer has been reached.", _reset(blocked), overridable=True
+        )
 
 
 def _reset(resets):

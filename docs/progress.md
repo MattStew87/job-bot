@@ -14,3 +14,14 @@ The [assignment](../IMPLEMENTATION_PLAN.md) defines the acceptance criteria. Che
 - [x] 9. [Isolated daily run](evaluation.md#isolated-daily-run), [20 critical scenarios](features.md#critical-scenarios), privacy checks, synchronized commits and [activation guide](activation.md).
 
 Production schedules, real applications, paid model calls and outbound communications stay off during development. The [readiness guide](features.md#what-runs-where) separates the completed implementation from real account, sign-in and owner approval checks.
+
+## Guided revision
+
+- [x] 1. Restrict the local Codex SDK to signed-in text decisions. Check both quota windows, malformed output and tool refusal. Run the synthetic sign-in check separately on the installed PC.
+- [x] 2. Reconcile archived answers, local exceptions, company preferences, referral rules and approved résumé tracks. Test an offline restore.
+- [x] 3. Rank plausible openings against evidence. Preserve exclusions, deduplication, the fit floor and per-job PDF selection.
+- [x] 4. Expose a single owner shortlist and independent, repeatable research handoffs for Dot.
+- [x] 5. Bind claim, reservation and dispatch to the reviewed job and evidence. Recheck interrupted work and file bytes.
+- [x] 6. Rehearse the day in a temporary store with synthetic mail, two uploads, a late receipt and unsent drafts.
+
+See [the guided workflow](guided.md) for operating instructions. Account availability and real portal access are private installation checks.

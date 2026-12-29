@@ -61,6 +61,7 @@ const shortlistSchema = z.object({
       reason: z.string(),
       resets_at: num.nullable(),
       overridden: z.boolean(),
+      overridable: z.boolean(),
     })
     .nullable(),
 })
@@ -278,7 +279,7 @@ function Progress({ data }: { data: OverviewData }) {
       <div className="panel-head">
         <h2>In progress</h2>
         <button className="text" onClick={() => go('Settings', 'runs')}>
-          Workflows <ArrowRight size={14} />
+          Background tasks <ArrowRight size={14} />
         </button>
       </div>
       <div className="search-state">
@@ -409,7 +410,7 @@ function Shortlist({ data }: { data: z.infer<typeof shortlistSchema> }) {
               {pause.overridden ? 'Usage limit override is active for this run.' : pause.reason}
               {!pause.overridden && pause.resets_at ? ` · Resets ${dateLabel(pause.resets_at)}` : ''}
             </span>
-            {!pause.overridden && (
+            {pause.overridable && !pause.overridden && (
               <button
                 disabled={action.busy}
                 onClick={() =>

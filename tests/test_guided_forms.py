@@ -1,15 +1,23 @@
 import base64
 import io
-import sys
-from types import ModuleType
 
 import pytest
-from factory import configured, enable, queued
+from factory import configured, enable, posting
 from pypdf import PdfWriter
 
 from jobbot import applications as apps
-from jobbot import browser, config, jobs, knowledge
+from jobbot import browser, config, intelligence, jobs, knowledge, shortlist
 from jobbot.db import Problem, one, save_setting, setting
+
+
+def queued(store, number=347):
+    """Simulate a job already in the queue at the time of the upgrade."""
+    with store.tx() as db:
+        save_setting(db, "guided", False)
+        jid, _ = jobs.record_job(db, posting(number), trusted=True)
+        jobs.queue_application(db, jid)
+        save_setting(db, "guided", True)
+        return jid
 
 
 @pytest.fixture
@@ -33,11 +41,10 @@ def guided(store, monkeypatch):
     with store.tx() as db:
         save_setting(db, "guided", True)
 
-    shortlist = ModuleType("jobbot.shortlist")
-    shortlist.authorized = lambda db, job_id: job_id in setting(db, "test-selected", [])
-    monkeypatch.setitem(sys.modules, "jobbot.shortlist", shortlist)
+    monkeypatch.setattr(
+        shortlist, "authorized", lambda db, job_id: job_id in setting(db, "test-selected", [])
+    )
     calls = []
-    intelligence = ModuleType("jobbot.intelligence")
 
     def decide(store, run_id, prompt, schema):
         # We can acquire a write lock while deciding, and the provider has synthetic context.
@@ -53,8 +60,7 @@ def guided(store, monkeypatch):
             "citations": ["projects:0"],
         }
 
-    intelligence.decide = decide
-    monkeypatch.setitem(sys.modules, "jobbot.intelligence", intelligence)
+    monkeypatch.setattr(intelligence, "decide", decide)
 
     def rank(job_id, *, allow=True):
         with store.tx() as db:

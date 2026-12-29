@@ -212,7 +212,7 @@ def valid_result(result, prepared):
 
 
 def compose(store, prepared):
-    from .intelligence import decide
+    from .intelligence import Deferred, decide
 
     prompt = (
         "Interpret one employer's written application field. Write the candidate's own concise, truthful "
@@ -228,6 +228,8 @@ def compose(store, prepared):
     )
     try:
         return decide(store, prepared["run_id"], prompt, SCHEMA)
+    except Deferred:
+        raise
     except Problem:
         return None
 
@@ -275,7 +277,7 @@ def evidence_current(db, job_id, source, value):
 
 def resolve_fields(store, job_id, token, fields):
     with store.tx(write=False) as db:
-        apps.lease_for(db, job_id, token)
+        node = apps.lease_for(db, job_id, token)
         require(not jobs.outstanding(db, job_id), "Reconcile the existing attempt.")
         employer = one(db, "SELECT employer FROM jobs WHERE id=?", (job_id,))[0]
         prepared = {}
@@ -284,7 +286,7 @@ def resolve_fields(store, job_id, token, fields):
                 if not current_record(db, job_id, field, employer):
                     preview = prepare(db, job_id, field, employer)
                     if preview:
-                        prepared[field_key(field)] = preview
+                        prepared[field_key(field)] = {**preview, "run_id": node["run_id"]}
 
     # The model call can be slow and must never run while a write lock is held.
     results = {key: compose(store, preview) for key, preview in prepared.items()}

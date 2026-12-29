@@ -22,3 +22,7 @@ flowchart TD
   Evidence -->|New item within limits| Work
   Evidence -->|Blocked or finished| Report[Recap confirmed results and waits]
 ```
+
+## Guided search
+
+Read `get_shortlist` for ranked openings. Keep each worker on one claim at a time. Delegate independent employer groups in parallel where available. Give one recap with recommended résumés, reasons for waiting, exceptions and the next owner decision. Report a usage pause and leave it in place.

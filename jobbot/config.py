@@ -75,7 +75,12 @@ def fingerprint(value):
 
 
 def policy(db):
-    return fingerprint([setting(db, "profile", {}), preferences(db), setting(db, "resume")])
+    resume = (
+        setting(db, "resume_tracks", setting(db, "resume"))
+        if setting(db, "guided", False)
+        else setting(db, "resume")
+    )
+    return fingerprint([setting(db, "profile", {}), preferences(db), resume])
 
 
 def authorized(db):
@@ -90,6 +95,7 @@ def active_channels(permissions):
 
 
 def revoke_applications(db):
+    save_setting(db, "automatic_applications", False)
     db.execute(
         "UPDATE questions SET suggestion=NULL,evidence=NULL WHERE answer_id IS NULL AND suggestion IS NOT NULL"
     )
@@ -233,6 +239,9 @@ def approve_document(store, document_id: str, approved: bool):
             revoke_pending(db, document_id=document_id)
         if doc["kind"] == "resume" and (approved or setting(db, "resume") == document_id):
             save_setting(db, "resume", document_id if approved else None)
+            if not setting(db, "guided", False):
+                revoke_applications(db)
+        if not approved and document_id in setting(db, "resume_tracks", {}).values():
             revoke_applications(db)
         event(db, "document_approved" if approved else "document_withdrawn", document_id)
         return {"approved": approved}

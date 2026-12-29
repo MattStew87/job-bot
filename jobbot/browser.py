@@ -11,6 +11,7 @@ from . import applications as apps
 from . import forms, jobs, knowledge
 from .config import fingerprint
 from .db import Problem, now, require, setting
+from .intelligence import Deferred
 
 
 def direct_request(route, **body):
@@ -293,6 +294,23 @@ def execute(store, lease, browser, *, transport=direct_request, wait_ms=15000):
         ) as context:
             context.route("**/*", endpoint.handle)
             result = run_page(store, lease, context.new_page(), endpoint, wait_ms)
+    except Deferred:
+        with store.tx() as db:
+            current = apps.lease_for(db, job_id, token)
+            require(not jobs.outstanding(db, job_id), "Reconcile the existing attempt.")
+            reset = setting(db, "usage_pause", {}).get("resets_at")
+            from . import graph
+
+            graph.transition(
+                db,
+                current["id"],
+                "ready",
+                reason="Waiting for Codex usage.",
+                due=max(now() + 60, reset or now() + 600),
+            )
+            db.execute("UPDATE applications SET stage='ready' WHERE job_id=?", (job_id,))
+            db.execute("UPDATE runs SET used=used-1 WHERE id=?", (current["run_id"],))
+        return apps.inspect_application(store, job_id)
     except (Error, ValueError) as exc:
         result = (
             "technical",

@@ -33,3 +33,7 @@ flowchart TD
 **Recovery** — Stop repeated attempts that make no progress. Save the failed step and resume only after something changes. Reconcile an uncertain submission before any retry.
 
 **Done** — Record the employer receipt or matching confirmation email with the job. A click alone leaves it unconfirmed.
+
+## Guided mode
+
+Read `get_shortlist`. The owner reviews jobs in the local dashboard. Use `queue_approved_jobs` only on a request to proceed. The worker checks trust, destination, limits, current approval and the exact PDF again before any submission. It uses saved facts first and can compose supported written answers. Bring unknown facts and sensitive choices to the owner. Use the [interactive handoff](interactive.md) only after the worker closes its browser.

@@ -5,7 +5,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 
-from . import graph, jobs, readers, scheduler, sources
+from . import graph, intelligence, jobs, readers, scheduler, sources
 from .commands import tool
 from .config import policy, preferences
 from .db import Problem, dump, event, now, one, require, rows, save_setting, setting
@@ -91,7 +91,7 @@ def start_saic_review(store):
 
 def claim_search(store, owner):
     with store.tx() as db:
-        return graph.claim(db, owner, steps=["fetch_source", "rank_search"], ttl=900)
+        return graph.claim(db, owner, steps=["fetch_source", "rank_search", "rank_opening"], ttl=900)
 
 
 def fetch_batch(store, lease, fetch):
@@ -130,6 +130,7 @@ class Listing:
     priority: float = 0
     aliases: set[str] = field(default_factory=set)
     grade: dict | None = None
+    rank: dict | None = None
 
     def evidence_order(self):
         closed = self.trusted and self.job.get("closed", False)
@@ -233,6 +234,13 @@ def route(db, job_id, kind, params, already, trusted=True):
         return "closed"
     if app["stage"] != "review" or app["applied_at"] or jobs.outstanding(db, job_id) or app["stopped"]:
         return "history"
+    if (
+        kind == "daily"
+        and setting(db, "guided", False)
+        and row["decision"] == "eligible"
+        and setting(db, "rank:" + job_id, {}).get("stamp") != intelligence.stamp(db, job)
+    ):
+        return "pending"
     if row["decision"] != "eligible":
         return row["decision"]
     if row["score"] < params["threshold"]:
@@ -241,6 +249,8 @@ def route(db, job_id, kind, params, already, trusted=True):
         return "manual"
     if already >= params["target"]:
         return "outside_target"
+    if setting(db, "guided", False):
+        return "review"
     if app["review_required"] or not trusted or not job.get("trusted_source") or job.get("manual"):
         return "review"
     return jobs.queue_application(db, job_id)
@@ -254,6 +264,11 @@ def record_hit(db, run, kind, params, listing, already):
         assessment=listing.grade,
         verified_aliases=listing.aliases,
     )
+    if listing.rank and jobs.application(db, job_id)["stage"] == "review":
+        saved = jobs.job_data(db, job_id)
+        if intelligence.stamp(db, saved) == listing.rank["stamp"]:
+            save_setting(db, "rank:" + job_id, listing.rank)
+            jobs.refresh_grade(db, job_id)
     source = listing.job.get("source", "direct")
     outcome = publish_hit(db, run, kind, params, job_id, source, listing.trusted, already)
     return job_id, outcome
@@ -292,6 +307,9 @@ def rank(store, lease):
             db, "SELECT count(*) FROM nodes WHERE run_id=? AND state='failed'", (run,)
         )[0]
         ranked = candidates(db, run, kind, params, stats)
+        guided = kind == "daily" and setting(db, "guided", False)
+    if guided:
+        intelligence.rerank(store, lease, ranked)
     with store.tx() as db:
         graph.owned(db, lease["id"], lease["token"])
         if kind == "saic" and one(
@@ -305,7 +323,10 @@ def rank(store, lease):
             graph.advance(db, lease["id"], lease["token"], checkpoint=dict(stats))
             event(db, "search_superseded", run)
             return
-        require(policy(db) == before, "Search policy changed while ranking.")
+        require(
+            policy(db) == before and guided == (kind == "daily" and setting(db, "guided", False)),
+            "Search policy changed while ranking.",
+        )
         supplements = rows(
             db,
             """SELECT job_id,source FROM search_hits WHERE run_id=?
@@ -352,10 +373,74 @@ def rank(store, lease):
         event(db, "results_published" if ok else "search_failed", run, qualified=qualified)
 
 
+def schedule_opening(db, job_id, search=None):
+    if not setting(db, "guided", False):
+        return
+    job = jobs.job_data(db, job_id)
+    app = jobs.application(db, job_id)
+    if (
+        app["stage"] != "review"
+        or app["stopped"]
+        or app["applied_at"]
+        or jobs.outstanding(db, job_id)
+        or job.get("manual")
+        or job.get("possible_repost")
+    ):
+        return
+    mark = intelligence.stamp(db, job)
+    if setting(db, "rank:" + job_id, {}).get("stamp") == mark:
+        return
+    run, fresh = graph.start(db, "assessment", job_id + ":" + mark, {"search": search})
+    if fresh:
+        graph.add(db, run, "rank_opening", job_id, resource="ranking", payload={"search": search})
+
+
+def rank_opening(store, lease):
+    job_id = lease["subject"]
+    with store.tx(write=False) as db:
+        graph.owned(db, lease["id"], lease["token"])
+        job = jobs.normalize_job(jobs.job_data(db, job_id))
+        listing = Listing(
+            job, False, aliases=set(jobs.aliases(job)), grade=jobs.evaluate_job(db, job, job_id)
+        )
+    intelligence.rerank(store, lease, [listing])
+    with store.tx() as db:
+        graph.owned(db, lease["id"], lease["token"])
+        app = jobs.application(db, job_id)
+        search = lease["payload"].get("search")
+        if (
+            listing.rank
+            and app["stage"] == "review"
+            and not app["stopped"]
+            and not jobs.outstanding(db, job_id)
+            and intelligence.stamp(db, jobs.job_data(db, job_id)) == listing.rank["stamp"]
+        ):
+            if search:
+                listing.rank["run_id"] = search
+            save_setting(db, "rank:" + job_id, listing.rank)
+            jobs.refresh_grade(db, job_id)
+            if search:
+                params = json.loads(one(db, "SELECT params FROM runs WHERE id=?", (search,))[0])
+                db.execute("DELETE FROM search_hits WHERE run_id=? AND job_id=?", (search, job_id))
+                publish_hit(
+                    db,
+                    search,
+                    "daily",
+                    params,
+                    job_id,
+                    job.get("source", "direct"),
+                    False,
+                    count_hits(db, search)[1],
+                )
+        graph.advance(db, lease["id"], lease["token"])
+
+
 def process(store, lease, *, fetch=None):
     try:
         if lease["step"] == "fetch_source":
             fetch_batch(store, lease, fetch or readers.fetch_source)
+        elif lease["step"] == "rank_opening":
+            rank_opening(store, lease)
         else:
             rank(store, lease)
     except (ValueError, OSError, TimeoutError) as exc:
@@ -377,6 +462,13 @@ def process(store, lease, *, fetch=None):
                 return
             if node["control"] != "active" or setting(db, "paused"):
                 graph.transition(db, node["id"], "ready", reason="Paused during read.")
+                return
+            if isinstance(exc, intelligence.Deferred):
+                reset = setting(db, "usage_pause", {}).get("resets_at")
+                graph.transition(
+                    db, node["id"], "retry", reason=reason, due=max(now() + 60, reset or now() + 600)
+                )
+                db.execute("UPDATE runs SET used=used-1 WHERE id=?", (lease["run_id"],))
                 return
             if node["step"] == "fetch_source":
                 db.execute("UPDATE sources SET failure=? WHERE id=?", (reason, node["subject"]))
@@ -401,6 +493,7 @@ def add_supplement(store, node_id: str, token: str, postings: list[dict]):
             job = jobs.normalize_job({**data, "source": node["subject"]})
             job_id, outcome = record_hit(db, run, "daily", params, Listing(job, False), qualified)
             if outcome:
+                schedule_opening(db, job_id, run)
                 added.append(job_id)
                 if outcome in QUALIFIED:
                     qualified += 1

@@ -51,6 +51,8 @@ export async function login() {
 }
 
 export const statusSchema = z.object({
+  guided: z.boolean().default(false),
+  automatic: z.boolean().default(false),
   worker: z.enum(['online', 'offline']),
   heartbeat: z.number().nullable(),
   day: z.string(),

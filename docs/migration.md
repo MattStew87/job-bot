@@ -16,3 +16,7 @@ Compared with [the pinned source](https://github.com/MattStew87/career-desk/tree
 | Remove | Linux locks, displays and services, automatic board expansion, unrestricted readers, legacy notification and account tooling | No SSH, production store, session transfer, company expansion or live credentials. Use reviewed public parsers and explicit private imports. |
 
 Private registrations and live histories require a separate export. Public source counts say nothing about current provider availability.
+
+## Guided enrollment
+
+Compare original records by stable ID and answer digest before adding missing history. Keep employer-specific and unsupported records inactive until reviewed. Test against a private copy with outbound permissions off and verify a restore before changing the installed store. Bind approved documents by verified digest and preserve prior skips, uncertain submissions, existing schedules and mailbox permissions. See [guided enrollment](guided.md).

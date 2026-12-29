@@ -1,7 +1,7 @@
 import pytest
 from factory import configured, enable, posting
 
-from jobbot import graph, jobs, shortlist
+from jobbot import activation, graph, intelligence, jobs, shortlist
 from jobbot.commands import dispatch, schemas
 from jobbot.db import Problem, dump, one, save_setting, setting
 
@@ -18,6 +18,8 @@ def ranked(store, *, active=False, **extra):
             {
                 "run_id": run_id,
                 "score": 91,
+                "essential_gap": False,
+                "stamp": intelligence.stamp(db, jobs.job_data(db, job_id)),
                 "reason": "Relevant systems work",
                 "gaps": ["Rust"],
                 "resume_id": resume_id,
@@ -57,6 +59,11 @@ def test_exact_approval_rejects_changes_and_revocation(store):
         db.execute("UPDATE jobs SET data=? WHERE id=?", (dump(data), job))
     with pytest.raises(Problem, match="changed"):
         shortlist.approve_shortlist(store, {job: item["revision"]})
+    assert not shortlist.get_shortlist(store)["jobs"]
+    with store.tx() as db:
+        rank = setting(db, "rank:" + job)
+        rank["stamp"] = intelligence.stamp(db, data)
+        save_setting(db, "rank:" + job, rank)
     (item,) = shortlist.get_shortlist(store)["jobs"]
     shortlist.approve_shortlist(store, {job: item["revision"]})
     with store.tx(write=False) as db:
@@ -83,9 +90,14 @@ def test_excludes_archived_manual_repost_and_unranked_jobs(store):
 def test_automatic_application_opt_in_and_pause_override_are_scoped(store):
     job, run = ranked(store, active=True)
     with store.tx() as db:
-        save_setting(db, "usage_pause", {"run_id": run, "reason": "20% used", "resets_at": None})
+        save_setting(
+            db,
+            "usage_pause",
+            {"run_id": run, "reason": "20% left", "overridable": True, "resets_at": None},
+        )
         assert not shortlist.authorized(db, job)
-        save_setting(db, "automatic_applications", True)
+    activation.authorize(store, "automatic", confirm=lambda phrase: phrase)
+    with store.tx() as db:
         assert shortlist.authorized(db, job)
     shortlist.revoke_shortlist(store, [job])
     with store.tx(write=False) as db:

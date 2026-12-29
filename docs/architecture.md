@@ -23,3 +23,7 @@ The owner dashboard signs in with a one-use launch link, an HTTP-only cookie and
 [OpenAI's Dot guide](https://help.openai.com/en/articles/20001530-getting-started-with-your-dot) describes optional connected computer access. A local skill can pull work in a Windows task. The worker does not depend on a cloud browser reaching loopback, a private Dot API or a transferred browser profile. [Local skill discovery](https://learn.chatgpt.com/docs/build-skills) and [authentication](https://learn.chatgpt.com/docs/auth) are separate from API billing.
 
 The source checkout contained documentation only. The Windows capability check found Python 3.12 with SQLite, Node 22, PowerShell, Task Scheduler and installed Chromium browsers. Local file access and a signed-in GitHub connector do not establish Dot access, employer sign-in, scheduled execution after shutdown or Gmail consent.
+
+## Guided decisions
+
+The [guided workflow](guided.md) adds an isolated Codex App Server client to the Windows worker. SQLite owns jobs, evidence, queue leases, approvals and effects. The SDK receives one bounded question or batch at a time. It never owns the browser. Dot coordinates requests and exceptions through the same commands as the dashboard. An independent mail worker can continue while ranking waits for usage to reset.

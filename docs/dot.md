@@ -28,3 +28,9 @@ If the skill is absent, confirm the local task opened this repository, the [skil
 Codex on Windows discovered the repository skill through [skills/list](https://learn.chatgpt.com/docs/app-server). Isolated CLI tests coordinated a daily search, claimed supplemental research, saved a contact, replayed the result and verified one unsent draft across separate processes. The worker and mail checkpoint do not depend on Dot availability.
 
 A specific Dot connection, employer logins and access after power loss require checks on the installed computer. A local CLI test cannot establish a cloud browser connection. Leave a task queued when the computer or browser is unavailable. Never forward the local server to the internet.
+
+## Request a guided day
+
+“Use Job Bot on my Windows PC. Start or resume today's search. Research promising employers in parallel, draft personal introductions and show me one shortlist. Leave sending and applying off.”
+
+The [connected skill](../.agents/skills/job-bot/SKILL.md) assigns one research claim per agent. A repeat uses saved results. If one employer takes longer, finish the others. The [guided workflow](guided.md) explains approval and handoff boundaries.

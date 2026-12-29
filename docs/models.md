@@ -1,4 +1,8 @@
-# Advisory model decisions
+# Model decisions
+
+For signed-in ranking and supported answers, see [guided mode](guided.md). The optional paid provider below is disabled during guided operation.
+
+## Legacy advisory mode
 
 Use local rules first. A caller can request an optional draft when those rules leave an application answer, qualification question or inbox match unresolved. Select relevant, current excerpts and omit credentials, verification codes and unrelated records.
 

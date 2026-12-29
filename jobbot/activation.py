@@ -10,8 +10,9 @@ from . import config, graph, outreach, vault
 from .commands import tool
 from .db import event, one, require, rows, save_setting, setting
 
-Permission = Literal["applications", "email", "linkedin", "models", "labels"]
+Permission = Literal["automatic", "applications", "email", "linkedin", "models", "labels"]
 DESCRIPTIONS = {
+    "automatic": "Allow eligible guided jobs without individual shortlist approval. Revocations still apply.",
     "labels": "Add Gmail labels to verified mail processed during inbox checks, including initial catch-up.",
     "applications": "Allow live applications, including queued jobs, on the reviewed domains.",
     "email": "Allow Gmail to send each newly approved message and attachment.",
@@ -27,6 +28,12 @@ def terminal(phrase):
 
 def _review(store, db, permission):
     require(permission in DESCRIPTIONS and not setting(db, "restored"), "Review restored data first.")
+    if permission == "automatic":
+        require(
+            setting(db, "guided", False) and config.authorized(db),
+            "Enable reviewed guided applications first.",
+        )
+        return config.policy(db)
     if permission == "applications":
         prefs = config.preferences(db)
         require(
@@ -35,6 +42,7 @@ def _review(store, db, permission):
         )
         return config.policy(db)
     if permission == "models":
+        require(not setting(db, "guided", False), "Guided decisions require signed-in Codex.")
         require(
             setting(db, "model_settings") and vault.get(store.root, "openai"),
             "Save a provider key and budgets first.",
@@ -80,7 +88,9 @@ def authorize(store, permission, confirm=terminal):
     with store.tx() as db:
         require(_review(store, db, permission) == reviewed, "Settings changed. Review again.")
         permissions = setting(db, "permissions", {})
-        if permission in {"email", "linkedin"}:
+        if permission == "automatic":
+            save_setting(db, "automatic_applications", True)
+        elif permission in {"email", "linkedin"}:
             outreach.revoke_pending(db)
             permissions["channels"] = sorted(set(config.active_channels(permissions)) | {permission})
             permissions["outreach"] = True
@@ -91,6 +101,7 @@ def authorize(store, permission, confirm=terminal):
                 save_setting(db, "label_state", "idle")
             if permission == "applications":
                 permissions["policy"] = reviewed
+                save_setting(db, "automatic_applications", False)
         save_setting(db, "permissions", permissions)
         event(db, "permission_enabled", permission)
     return {"enabled": permission}
@@ -106,6 +117,8 @@ def disable_permission(store, permission: Permission):
             outreach.revoke_pending(db)
         else:
             permissions.pop(permission, None)
+            if permission in {"automatic", "applications"}:
+                save_setting(db, "automatic_applications", False)
             if permission == "labels":
                 db.execute("DELETE FROM pending_labels")
             if permission == "applications":
@@ -125,6 +138,8 @@ def save_provider_key(store):
 
 
 def quarantine(db):
+    save_setting(db, "automatic_applications", False)
+    db.execute("DELETE FROM settings WHERE name LIKE 'usage_override:%' OR name='usage_pause'")
     save_setting(db, "worker", {})
     save_setting(db, "shutdown", None)
     save_setting(db, "mail_requested", False)

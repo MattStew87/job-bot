@@ -51,20 +51,23 @@ const advanced: Sections = {
   models: ['Models and costs', WalletCards],
   usage: ['Usage and backups', Archive],
   imports: ['Imported history', History],
-  runs: ['Workflows', Clock3],
+  runs: ['Background tasks', Clock3],
 }
 const pages = { ...main, ...advanced }
 
 export function Settings({ section }: { section?: string }) {
-  const { go } = useApp()
-  const choice = section && Object.hasOwn(pages, section) ? section : 'profile'
+  const { go, status } = useApp()
+  const visible = (key: string) => !status.guided || key !== 'models'
+  const choice = section && visible(section) && Object.hasOwn(pages, section) ? section : 'profile'
   function buttons(sections: Sections) {
-    return Object.entries(sections).map(([key, [name, Icon]]) => (
-      <button key={key} aria-pressed={choice === key} onClick={() => go('Settings', key)}>
-        <Icon size={16} />
-        {name}
-      </button>
-    ))
+    return Object.entries(sections)
+      .filter(([key]) => visible(key))
+      .map(([key, [name, Icon]]) => (
+        <button key={key} aria-pressed={choice === key} onClick={() => go('Settings', key)}>
+          <Icon size={16} />
+          {name}
+        </button>
+      ))
   }
   return (
     <div className="settings">
@@ -81,11 +84,13 @@ export function Settings({ section }: { section?: string }) {
         value={choice}
         onChange={(e) => go('Settings', e.target.value)}
       >
-        {Object.entries(pages).map(([key, [name]]) => (
-          <option key={key} value={key}>
-            {name}
-          </option>
-        ))}
+        {Object.entries(pages)
+          .filter(([key]) => visible(key))
+          .map(([key, [name]]) => (
+            <option key={key} value={key}>
+              {name}
+            </option>
+          ))}
       </select>
       <section key={choice} className="panel pad stack">
         <h2>{pages[choice][0]}</h2>
@@ -279,34 +284,46 @@ function Permissions() {
     ],
     ['models', 'Paid API calls', p.models, 'Use selected evidence within the configured daily budgets.'],
   ]
+  if (status.guided && p.applications) {
+    entries.splice(1, 0, [
+      'automatic',
+      'Skip shortlist approval',
+      status.automatic,
+      'Only eligible openings can proceed. Revoked jobs remain blocked.',
+    ])
+  }
   return (
     <>
       <p>
         Enable each capability yourself from an interactive terminal in the project directory. Any change to
         outreach permissions clears unsent approvals.
       </p>
-      {entries.map(([key, name, on, description]) => (
-        <div className="stack tight row" key={key}>
-          <div className="between">
-            <strong>{name}</strong>
-            <Badge value={on ? 'eligible' : 'off'}>{on ? 'Enabled' : 'Off'}</Badge>
+      {entries
+        .filter(([key]) => !status.guided || key !== 'models')
+        .map(([key, name, on, description]) => (
+          <div className="stack tight row" key={key}>
+            <div className="between">
+              <strong>{name}</strong>
+              <Badge value={on ? 'eligible' : 'off'}>{on ? 'Enabled' : 'Off'}</Badge>
+            </div>
+            <p>{description}</p>
+            {on ? (
+              <button
+                disabled={action.busy}
+                onClick={() =>
+                  action.submit('disable_permission', { permission: key }, 'Permission disabled')
+                }
+              >
+                Disable {name.toLowerCase()}
+              </button>
+            ) : (
+              <details>
+                <summary>Activation command</summary>
+                <code>.\.venv\Scripts\python.exe -m jobbot authorize {key}</code>
+              </details>
+            )}
           </div>
-          <p>{description}</p>
-          {on ? (
-            <button
-              disabled={action.busy}
-              onClick={() => action.submit('disable_permission', { permission: key }, 'Permission disabled')}
-            >
-              Disable {name.toLowerCase()}
-            </button>
-          ) : (
-            <details>
-              <summary>Activation command</summary>
-              <code>.\.venv\Scripts\python.exe -m jobbot authorize {key}</code>
-            </details>
-          )}
-        </div>
-      ))}
+        ))}
       <Alert error={action.error} />
       <button className="text" onClick={() => go('Settings', 'schedules')}>
         Review schedules
@@ -346,12 +363,17 @@ function Connections() {
         Credentials stay in your Windows account. A saved credential may need reconnection if its
         authorization expires.
       </p>
-      {Object.entries(status.connections).map(([k, on]) => (
-        <div className="between row" key={k}>
-          <strong>{connectionNames[k] ?? k}</strong>
-          <Badge value={on ? 'applied' : 'off'}>{on ? 'Saved' : 'Not connected'}</Badge>
-        </div>
-      ))}
+      {status.guided && (
+        <p>Job fit and written answers use your Codex sign-in. Job Bot pauses at 20% remaining.</p>
+      )}
+      {Object.entries(status.connections)
+        .filter(([key]) => !status.guided || key !== 'openai')
+        .map(([k, on]) => (
+          <div className="between row" key={k}>
+            <strong>{connectionNames[k] ?? k}</strong>
+            <Badge value={on ? 'applied' : 'off'}>{on ? 'Saved' : 'Not connected'}</Badge>
+          </div>
+        ))}
       <details>
         <summary>How to connect</summary>
         <div className="stack">
@@ -366,11 +388,15 @@ function Connections() {
           </p>
           <code>.\.venv\Scripts\python.exe -m jobbot connect-gmail labels $client</code>
           <code>.\.venv\Scripts\python.exe -m jobbot connect-gmail send $client</code>
-          <p>
-            To store an optional API key at a hidden prompt, use the following command. Paid calls and sending
-            require separate activation.
-          </p>
-          <code>.\.venv\Scripts\python.exe -m jobbot provider-key</code>
+          {!status.guided && (
+            <>
+              <p>
+                To store an optional API key at a hidden prompt, use the following command. Paid calls and
+                sending require separate activation.
+              </p>
+              <code>.\.venv\Scripts\python.exe -m jobbot provider-key</code>
+            </>
+          )}
           <p>
             To connect Dot, check Computers in your Dot profile. Ask for a read-only Job Bot health check in
             this Windows checkout.

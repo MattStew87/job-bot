@@ -78,3 +78,7 @@ flowchart TD
 **Recovery** — Save each result or pending review before advancing the mailbox position. Replay safely after downtime using message IDs. Keep verification codes out of logs and saved answers.
 
 **Done** — Link each update to its source message locally and preserve earlier outcomes. A late receipt must stop any pending retry.
+
+## Guided exceptions
+
+Routine checks and labels use no model. For a requested exception, use `review_ambiguous_mail` with the active review claim. This returns a suggestion from a shortened excerpt. Never use a suggestion as proof. Leave uncertain outcomes for review.

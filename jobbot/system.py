@@ -13,6 +13,8 @@ def system_status(store):
             "worker": "online" if heartbeat.get("at", 0) > now() - 30 else "offline",
             "heartbeat": heartbeat.get("at"),
             "day": local_time(schedule(db), "daily").date().isoformat(),
+            "guided": setting(db, "guided", False),
+            "automatic": authorized(db) and setting(db, "automatic_applications", False),
             "paused": setting(db, "paused", False),
             "restored": setting(db, "restored", False),
             "schema": one(db, "PRAGMA user_version")[0],

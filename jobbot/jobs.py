@@ -99,7 +99,19 @@ def retire_posting_evidence(db, job_id):
 
 
 def assess(db, job, confirmed):
-    result = grade(job, setting(db, "profile", {}), preferences(db), confirmed=confirmed)
+    prefs = preferences(db)
+    if setting(db, "guided", False) and not job.get("manual"):
+        # Codex compares duties with target roles. Keep explicit title exclusions.
+        prefs["roles"] = []
+        office = re.sub(r"\b(hybrid|on[- ]?site)\b", "", job.get("location", ""), flags=re.I)
+        office = re.sub(r"[^a-z0-9]", "", office.casefold())
+        if office and any(
+            office == re.sub(r"[^a-z0-9]", "", place.casefold())
+            for place in setting(db, "local_exceptions", [])
+            if place in prefs["locations"]
+        ):
+            prefs["arrangements"] = list(dict.fromkeys([*prefs["arrangements"], "onsite", "hybrid"]))
+    result = grade(job, setting(db, "profile", {}), prefs, confirmed=confirmed)
     if (job.get("expiry_unverified") or job.get("possible_repost")) and result["decision"] == "eligible":
         result.update(decision="insufficient", score=0)
         result["reasons"].append("Verify posting history or expiration before applying.")
@@ -108,7 +120,14 @@ def assess(db, job, confirmed):
 
 def evaluate_job(db, job, job_id=None):
     facts = evidence(db, job_id, evidence_scope(db, job_id, job)) if job_id else {}
-    return assess(db, job, frozenset(facts))
+    base = assess(db, job, frozenset(facts))
+    if job_id and setting(db, "guided", False):
+        from .intelligence import combine, stamp
+
+        rank = setting(db, "rank:" + job_id)
+        if rank and rank.get("stamp") == stamp(db, job):
+            return combine(base, rank)
+    return base
 
 
 def grade_inputs(db, job_id, job):
@@ -118,6 +137,8 @@ def grade_inputs(db, job_id, job):
 
 
 def preview_grade(db, job, job_id):
+    if setting(db, "guided", False):
+        return evaluate_job(db, job, job_id)
     grade_key, confirmed = grade_inputs(db, job_id, job)
     saved = one(db, "SELECT grade FROM jobs WHERE id=? AND grade_key=?", (job_id, grade_key))
     return json.loads(saved[0]) if saved else assess(db, job, confirmed)
@@ -368,7 +389,7 @@ def close_posting(db, job_id):
 def refresh_grade(db, job_id):
     job = normalize_job(job_data(db, job_id))
     grade_key, confirmed = grade_inputs(db, job_id, job)
-    score = assess(db, job, confirmed)
+    score = evaluate_job(db, job, job_id) if setting(db, "guided", False) else assess(db, job, confirmed)
     db.execute(
         "UPDATE jobs SET decision=?,score=?,grade=?,grade_key=?,updated=? WHERE id=?",
         (score["decision"], score["score"], dump(score), grade_key, now(), job_id),
@@ -397,6 +418,8 @@ def import_url(store, url: str, company: str = ""):
 
 
 def hold_reason(job, result, prefs):
+    if result.get("guided"):
+        return (result.get("referral") or None) if result["score"] >= 80 else None
     name = employer_id(job["company"])
     if name in {employer_id(x) for x in prefs["referral_companies"]}:
         return "A referral opportunity is recorded for this employer."
@@ -408,6 +431,13 @@ def hold_reason(job, result, prefs):
 
 
 def queue_application(db, job_id):
+    if setting(db, "guided", False):
+        from .config import authorized as live
+        from .shortlist import authorized
+
+        require(
+            live(db) and authorized(db, job_id), "Approve this opening and enable applications first."
+        )
     a = application(db, job_id)
     job = job_data(db, job_id)
     require(not a["review_required"], "An owner must review the updated opening.")
@@ -455,7 +485,7 @@ def queue_application(db, job_id):
         target = "dot" if route == "dot" else "local"
         db.execute("UPDATE nodes SET route=? WHERE id=?", (target, node))
         graph.transition(db, node, wait or graph.READY[target], checkpoint={})
-    if hold:
+    if hold and not result.get("guided"):
         from .network import begin_search
 
         begin_search(db, job_id=job_id, job=job, trigger="job:" + job_id)
@@ -471,6 +501,9 @@ def queue_application(db, job_id):
 def import_job(store, job: dict):
     with store.tx() as db:
         job_id, created = record_job(db, job)
+        from .discovery import schedule_opening
+
+        schedule_opening(db, job_id)
         row = one(db, "SELECT decision,score FROM jobs WHERE id=?", (job_id,))
         return {"job_id": job_id, "created": created, **dict(row)}
 
@@ -493,6 +526,8 @@ def prepare_application(store, job_id: str, revision: str | None = None):
         db.execute("UPDATE jobs SET data=? WHERE id=?", (dump(data), job_id))
         db.execute("UPDATE applications SET review_required=0 WHERE job_id=?", (job_id,))
         event(db, "opening_trusted", job_id)
+        if setting(db, "guided", False):
+            return {"stage": "review"}
         return {"stage": queue_application(db, job_id)}
 
 
