@@ -4,7 +4,7 @@ import json
 import re
 from itertools import islice
 
-from . import gmail, graph, jobs, mail_rules, outcomes, outreach, scheduler, vault
+from . import gmail, graph, jobs, mail_labels, mail_rules, outcomes, outreach, scheduler, vault
 from .commands import tool
 from .config import active_channels
 from .db import Problem, dump, event, key, now, one, require, rows, save_setting, setting
@@ -13,7 +13,7 @@ DAY = 86400
 
 
 def connect(store, scope=gmail.READ_SCOPE):
-    name = "gmail-read" if scope == gmail.READ_SCOPE else "gmail-send"
+    name = gmail.GRANTS[scope]
     with store.tx(write=False) as db:
         account = setting(db, "mailbox")
     return gmail.connect(
@@ -25,7 +25,7 @@ def connect(store, scope=gmail.READ_SCOPE):
 
 
 def authorize(store, client, scope):
-    name = "gmail-read" if scope == gmail.READ_SCOPE else "gmail-send"
+    name = gmail.GRANTS[scope]
     with store.tx(write=False) as db:
         expected = setting(db, "mailbox")
     grant = {}
@@ -36,6 +36,11 @@ def authorize(store, client, scope):
         save_setting(db, "mailbox", account)
         if scope == gmail.READ_SCOPE:
             save_setting(db, "mail_due", 0)
+        elif scope == gmail.LABEL_SCOPE:
+            permissions = setting(db, "permissions", {})
+            permissions.pop("labels", None)
+            save_setting(db, "permissions", permissions)
+            db.execute("DELETE FROM pending_labels")
         else:
             permissions = setting(db, "permissions", {})
             permissions["channels"] = [c for c in active_channels(permissions) if c != "email"]
@@ -104,6 +109,10 @@ def ingest(db, message):
     elif kind == "verification":
         if message.get("sender_verified") is True and at >= now() - 900:
             db.execute("INSERT INTO verification_mail VALUES(?,?,?,NULL)", (mid, message["sender"], at))
+            if recipient_matches(message, setting(db, "mailbox")) and mail_labels.approved_issuer(
+                db, message["sender"]
+            ):
+                mail_labels.enqueue(db, mid, kind, at + 900)
         return False
     trusted = message.get("sender_verified") is True
     mailbox = setting(db, "mailbox")
@@ -173,6 +182,8 @@ def ingest(db, message):
     )
     if job_id:
         outcomes.attach(db, job_id, mid, kind, "rules", review=review)
+    if trusted and (addressed or conversation):
+        mail_labels.enqueue(db, mid, kind)
     event(db, "mail_received", mid, category=kind, review=review)
     return True
 
@@ -208,6 +219,8 @@ def inbox_status(store):
             "scheduled": scheduler.schedule(db).inbox,
             "last_success": setting(db, "mail_success"),
             "next_check": setting(db, "mail_due"),
+            "label_state": setting(db, "label_state", "idle") if mail_labels.enabled(db) else "off",
+            "label_pending": one(db, "SELECT count(*) FROM pending_labels")[0],
             "pending": one(db, "SELECT count(*) FROM mail_messages WHERE review=1")[0],
         }
 
@@ -259,6 +272,8 @@ def sync_once(store, *, client=None, scheduled=False):
         state = "auth_required" if exc.status in {401, 403} else "retry"
     except (KeyError, TypeError, ValueError, OSError):
         state = "retry"
+    if state in {"ok", "catching_up"}:
+        mail_labels.flush(store, lease, scheduled, connect)
     with store.tx() as db:
         try:
             graph.owned(db, lease["id"], lease["token"], check_active=False)

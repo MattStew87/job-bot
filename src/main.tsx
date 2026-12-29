@@ -160,7 +160,7 @@ function Dashboard() {
   const offline = !!error || status.worker === 'offline'
   const running = !status.paused && !offline
   const { applications, outreach, models } = status.permissions
-  const production = applications || outreach || models
+  const production = applications || outreach || models || status.permissions.labels
   return (
     <Workspace.Provider value={{ status, go, inspect: setJob, tick, revision, changed }}>
       <div className="workspace">

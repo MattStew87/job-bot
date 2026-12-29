@@ -115,6 +115,8 @@ const mail = z.object({
   state: text,
   scheduled: flag,
   pending: num,
+  label_state: text,
+  label_pending: num,
   last_success: num.nullable(),
   next_check: num.nullable(),
 })
@@ -258,6 +260,12 @@ function Permissions() {
       p.channels.includes('linkedin'),
       'Allow one approved message or connection request per handoff.',
     ],
+    [
+      'labels',
+      'Gmail labels',
+      p.labels,
+      'Add Applications, Follow-ups, Rejections, Confirmation codes, Job alerts, Offers and Networking to matching messages. Existing labels stay in place.',
+    ],
     ['models', 'Paid API calls', p.models, 'Use selected evidence within the configured daily budgets.'],
   ]
   return (
@@ -309,6 +317,13 @@ function Permissions() {
   )
 }
 
+const connectionNames: Record<string, string> = {
+  'gmail-read': 'Gmail read',
+  'gmail-send': 'Gmail send',
+  'gmail-labels': 'Gmail labels',
+  openai: 'OpenAI API',
+}
+
 function Connections() {
   const { status } = useApp()
   const action = useAction()
@@ -322,7 +337,7 @@ function Connections() {
       </p>
       {Object.entries(status.connections).map(([k, on]) => (
         <div className="between row" key={k}>
-          <strong>{k === 'openai' ? 'OpenAI API' : k === 'gmail-send' ? 'Gmail send' : 'Gmail read'}</strong>
+          <strong>{connectionNames[k] ?? k}</strong>
           <Badge value={on ? 'applied' : 'off'}>{on ? 'Saved' : 'Not connected'}</Badge>
         </div>
       ))}
@@ -331,9 +346,14 @@ function Connections() {
         <div className="stack">
           <p>
             Set $client to the full path of a private desktop OAuth JSON outside Git. Run only the commands
-            for the permissions you want. Use the same mailbox for both grants.
+            for the permissions you want. Use the same mailbox for all grants.
           </p>
           <code>.\.venv\Scripts\python.exe -m jobbot connect-gmail read $client</code>
+          <p>
+            Optional labels require Google’s broad Gmail modify permission. Job Bot uses this connection only
+            to add labels. Enable Gmail labels in Permissions after connecting.
+          </p>
+          <code>.\.venv\Scripts\python.exe -m jobbot connect-gmail labels $client</code>
           <code>.\.venv\Scripts\python.exe -m jobbot connect-gmail send $client</code>
           <p>
             To store an optional API key at a hidden prompt, use the following command. Paid calls and sending
@@ -352,6 +372,9 @@ function Connections() {
           <p>
             {pretty(data.state)} · {data.pending} awaiting review
           </p>
+          <small>
+            Gmail labels · {pretty(data.label_state)} · {data.label_pending} pending
+          </small>
           <small>Last successful check · {dateLabel(data.last_success)}</small>
           <small>{data.scheduled ? 'Next check · ' + dateLabel(data.next_check) : 'Polling is off'}</small>
         </div>

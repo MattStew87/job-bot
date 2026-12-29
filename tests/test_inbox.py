@@ -244,3 +244,146 @@ def test_investigation_exposes_only_a_claimed_excerpt_and_cannot_change_status(s
     with pytest.raises(Problem):
         inbox.review_mail_context(store, task["id"], task["token"])
     assert applications.inspect_application(store, job)["stage"] == "awaiting_confirmation"
+
+
+def test_gmail_labels_are_opt_in_separate_and_retry_without_losing_mail(store, monkeypatch):
+    from jobbot import activation
+
+    configured(store)
+    uncertain(store)
+    writes = []
+
+    def request(method, path, **kwargs):
+        if method == "GET":
+            assert path.endswith("/labels")
+            return {"labels": [{"id": "Label_1", "name": "Applications", "type": "user"}]}
+        writes.append((path, kwargs["json"]))
+        if len(writes) == 1:
+            raise gmail.GmailError("offline", status=503)
+        return {"id": "m2"}
+
+    def read(i):
+        return inbox.sync_once(store, client=Mailbox([([letter(i)], str(i))]))
+
+    monkeypatch.setattr(
+        inbox, "connect", lambda store, scope: gmail.GmailClient(request, ACCOUNT, scope=scope)
+    )
+    read(1)
+    assert not writes
+    monkeypatch.setattr(
+        activation.vault,
+        "get",
+        lambda root, name: {"mailbox": ACCOUNT} if name in ("gmail-labels", "gmail-read") else None,
+    )
+    activation.authorize(store, "labels", confirm=lambda phrase: phrase)
+    assert read(2)["state"] == "ok"
+    assert inbox.inbox_status(store)["label_state"] == "retry"
+    read(2)
+    read(2)
+    assert writes == [(gmail._ME + "/messages/m2/modify", {"addLabelIds": ["Label_1"]})] * 2
+    assert not system.system_status(store)["permissions"]["outreach"]
+    activation.disable_permission(store, "labels")
+    read(3)
+    assert len(writes) == 2
+
+
+def test_label_client_only_adds_known_labels_and_never_sends():
+    from jobbot import mail_labels
+
+    assert set(mail_labels.NAMES.values()) == {
+        "Confirmation codes",
+        "Applications",
+        "Follow-ups",
+        "Rejections",
+        "Job alerts",
+        "Offers",
+        "Networking",
+    }
+    assert all(mail_labels.NAMES[k] == "Follow-ups" for k in ("recruiter", "assessment", "interview"))
+    calls = []
+
+    def request(method, path, **kwargs):
+        calls.append((method, path, kwargs.get("json")))
+        return (
+            {"id": "Label_7", "name": "Offers", "type": "user"}
+            if path.endswith("/labels")
+            else {"id": "m1"}
+        )
+
+    for scope in (gmail.READ_SCOPE, gmail.SEND_SCOPE):
+        with pytest.raises(gmail.GmailError):
+            gmail.GmailClient(request, ACCOUNT, scope=scope).add_label("m1", "Offers", {}, lambda: None)
+    assert not calls
+    client = gmail.GmailClient(request, ACCOUNT, scope=gmail.LABEL_SCOPE)
+    client.add_label("m1", "Offers", {}, lambda: None)
+    assert calls == [
+        ("POST", gmail._ME + "/labels", {"name": "Offers"}),
+        ("POST", gmail._ME + "/messages/m1/modify", {"addLabelIds": ["Label_7"]}),
+    ]
+    with pytest.raises(gmail.GmailError):
+        client.get_message("m1")
+    with pytest.raises(gmail.GmailError):
+        client.send(recipient=ACCOUNT, subject="Test", body="Unsent")
+    assert len(calls) == 2
+
+
+def test_verification_labels_need_a_recent_verified_issuer_and_expire(store):
+    inbox.set_issuers(store, "Example", [ISSUER])
+    with store.tx() as db:
+        save_setting(db, "mailbox", ACCOUNT)
+        save_setting(db, "permissions", {"labels": True})
+        for i, overrides in enumerate(
+            (
+                {},
+                {"sender": "bank@example.test"},
+                {"sender_verified": False},
+                {"recipient": "other@example.test"},
+                {"received_at": now() - 1000},
+            )
+        ):
+            message = letter(i, verification=True)
+            inbox.ingest(db, {**message, **overrides})
+        assert [tuple(row) for row in db.execute("SELECT message_id,category FROM pending_labels")] == [
+            ("m0", "verification")
+        ]
+        db.execute("UPDATE pending_labels SET expires=1")
+    inbox.sync_once(store, client=Mailbox([([], "9")]))
+    assert inbox.inbox_status(store)["label_pending"] == 0
+
+
+def test_disable_between_label_creation_and_assignment_stops_writes(store, monkeypatch):
+    from jobbot import activation
+
+    writes = []
+
+    def request(method, path, **kwargs):
+        if method == "GET":
+            return {"labels": []}
+        writes.append(path)
+        activation.disable_permission(store, "labels")
+        return {"name": "Applications", "id": "Label_3", "type": "user"}
+
+    with store.tx() as db:
+        save_setting(db, "permissions", {"labels": True})
+    monkeypatch.setattr(
+        inbox, "connect", lambda store, scope: gmail.GmailClient(request, ACCOUNT, scope=scope)
+    )
+    assert inbox.sync_once(store, client=Mailbox([([letter(1)], "1")]))["state"] == "ok"
+    assert writes == [gmail._ME + "/labels"]
+    status = inbox.inbox_status(store)
+    assert status["label_pending"] == 0 and status["label_state"] == "off"
+
+
+def test_label_authorization_is_bound_to_read_mailbox(store, monkeypatch):
+    from jobbot import activation
+
+    with store.tx() as db:
+        save_setting(db, "mailbox", ACCOUNT)
+    monkeypatch.setattr(
+        activation.vault,
+        "get",
+        lambda root, name: {"mailbox": ACCOUNT if name == "gmail-read" else "other@example.test"},
+    )
+    with pytest.raises(Problem, match="same mailbox"):
+        activation.authorize(store, "labels", confirm=lambda phrase: phrase)
+    assert not system.system_status(store)["permissions"]["labels"]

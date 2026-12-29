@@ -10,8 +10,9 @@ from . import config, graph, outreach, vault
 from .commands import tool
 from .db import event, one, require, rows, save_setting, setting
 
-Permission = Literal["applications", "email", "linkedin", "models"]
+Permission = Literal["applications", "email", "linkedin", "models", "labels"]
 DESCRIPTIONS = {
+    "labels": "Add Gmail labels to verified mail processed during inbox checks, including initial catch-up.",
     "applications": "Allow live applications, including queued jobs, on the reviewed domains.",
     "email": "Allow Gmail to send each newly approved message and attachment.",
     "linkedin": "Allow LinkedIn message and invitation handoff after individual approval.",
@@ -39,6 +40,15 @@ def _review(store, db, permission):
             "Save a provider key and budgets first.",
         )
         return config.fingerprint(setting(db, "model_settings"))
+    if permission == "labels":
+        mailbox = setting(db, "mailbox")
+        for name in ("gmail-read", "gmail-labels"):
+            saved = vault.get(store.root, name)
+            require(
+                mailbox and saved and saved.get("mailbox") == mailbox,
+                "Connect read and label access for the same mailbox.",
+            )
+        return config.fingerprint(mailbox)
     if permission == "email":
         mailbox = setting(db, "mailbox")
         saved = vault.get(store.root, "gmail-send")
@@ -77,6 +87,8 @@ def authorize(store, permission, confirm=terminal):
             save_setting(db, "send_due", 0)
         else:
             permissions[permission] = True
+            if permission == "labels":
+                save_setting(db, "label_state", "idle")
             if permission == "applications":
                 permissions["policy"] = reviewed
         save_setting(db, "permissions", permissions)
@@ -94,6 +106,8 @@ def disable_permission(store, permission: Permission):
             outreach.revoke_pending(db)
         else:
             permissions.pop(permission, None)
+            if permission == "labels":
+                db.execute("DELETE FROM pending_labels")
             if permission == "applications":
                 permissions.pop("policy", None)
         save_setting(db, "permissions", permissions)
@@ -114,6 +128,8 @@ def quarantine(db):
     save_setting(db, "worker", {})
     save_setting(db, "shutdown", None)
     save_setting(db, "mail_requested", False)
+    db.execute("DELETE FROM pending_labels")
+    save_setting(db, "label_state", "idle")
     outreach.revoke_pending(db)
     for node in rows(
         db,

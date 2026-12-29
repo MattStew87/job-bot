@@ -22,6 +22,8 @@ from . import mail_rules
 
 READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
+LABEL_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
+GRANTS = {READ_SCOPE: "gmail-read", SEND_SCOPE: "gmail-send", LABEL_SCOPE: "gmail-labels"}
 _EMAIL_SCOPE = "https://www.googleapis.com/auth/userinfo.email"
 _AUTH_URI = "https://accounts.google.com/o/oauth2/auth"
 _TOKEN_URI = "https://oauth2.googleapis.com/token"
@@ -78,8 +80,8 @@ class _DesktopFlow(InstalledAppFlow):
 
 
 def _scopes(scope: str) -> set[str]:
-    if scope not in {READ_SCOPE, SEND_SCOPE}:
-        raise ValueError("Choose the Gmail read or send scope.")
+    if scope not in GRANTS:
+        raise ValueError("Choose the Gmail read, labels or send scope.")
     return {scope, "openid", _EMAIL_SCOPE}
 
 
@@ -495,6 +497,34 @@ class GmailClient:
         self._request = request
         self.mailbox = _expected_mailbox(mailbox)
         self._scope = scope
+
+    def label_ids(self):
+        if self._scope != LABEL_SCOPE:
+            raise GmailError("Gmail label access required.", status=403)
+        result = self._request("GET", _ME + "/labels")
+        return {
+            item["name"].casefold(): _opaque_id(item["id"])
+            for item in _items(result, "labels")
+            if item.get("type") == "user" and isinstance(item.get("name"), str)
+        }
+
+    def add_label(self, mid, name, known, check):
+        if self._scope != LABEL_SCOPE:
+            raise GmailError("Gmail label access required.", status=403)
+        mid = _opaque_id(mid)
+        key = name.casefold()
+        if key not in known:
+            check()
+            created = self._request("POST", _ME + "/labels", json={"name": name})
+            if created.get("name") != name or created.get("type") != "user":
+                raise GmailError("Unexpected Gmail label.")
+            known[key] = _opaque_id(created["id"])
+        check()
+        result = self._request(
+            "POST", _ME + "/messages/" + mid + "/modify", json={"addLabelIds": [known[key]]}
+        )
+        if result.get("id") != mid:
+            raise GmailError("Unexpected Gmail message.")
 
     def _read(self, endpoint: str, **params) -> dict:
         if self._scope != READ_SCOPE:

@@ -61,6 +61,7 @@ export const statusSchema = z.object({
     applications: z.boolean(),
     outreach: z.boolean(),
     models: z.boolean(),
+    labels: z.boolean(),
     channels: z.array(z.string()),
   }),
   connections: z.record(z.string(), z.boolean()),

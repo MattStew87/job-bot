@@ -12,6 +12,35 @@ Create a Google Cloud desktop OAuth client with Gmail API access and the intende
 
 Choose a check interval in Settings. The first [Gmail sync](https://developers.google.com/workspace/gmail/api/guides/sync) reads up to 30 days of mail, then catches up from the saved history ID. Expired history restarts at the last successful check with a day of overlap. Each page commits the messages and cursor together. Renew expired consent with the same command. Unrelated mail is discarded. Only verified issuer metadata for a recent code is retained temporarily. The owner can read a matching code once during a unique recent attempt. Complete SMS or CAPTCHA directly.
 
+## Optional Gmail labels
+
+Gmail labels are off by default. [Applying a label to a message](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/modify) requires Google's broad `gmail.modify` permission. That permission can also send mail. Job Bot stores this credential separately and limits its use to listing, creating and adding labels. Job Bot's send path requires a separate sender credential, permission and draft approval.
+
+Connect read access first. To label the first sync's catch-up messages, enable labels before the first inbox check. Use the same mailbox and private desktop OAuth client. Review the Google consent screen, then confirm the separate local prompt.
+
+```powershell
+.\.venv\Scripts\python.exe -m jobbot connect-gmail labels $clientFile
+.\.venv\Scripts\python.exe -m jobbot authorize labels
+```
+
+The worker reuses existing labels by name and creates missing ones on first use. Each label applies to an individual message. It leaves Inbox, unread status and existing labels alone. A label describes the message type. It never proves an application was submitted.
+
+| Gmail label | Message |
+| --- | --- |
+| Applications | Application receipt |
+| Follow-ups | Interview, assessment or recruiter message |
+| Rejections | Rejection |
+| Confirmation codes | Recent verification from an approved issuer |
+| Job alerts | Job alert |
+| Offers | Offer |
+| Networking | Matched networking reply |
+
+Only verified senders qualify. A message must be addressed to this mailbox or linked to a contact conversation. Unclassified mail stays untouched. Already processed and imported history stays unchanged. Corrections in Job Bot do not remove labels in Gmail.
+
+Check **Settings → Connections** for label status and pending counts. The next successful inbox check retries pending additions. A failure to label mail does not undo inbox progress. Verification entries expire after 15 minutes. Reconnecting label access, disabling it or restoring a backup clears pending additions. An in-flight Google request may still finish.
+
+To stop new writes, use **Settings → Permissions → Disable Gmail labels** or run `.\.venv\Scripts\python.exe -m jobbot disable labels`. To revoke account access, use Google's account controls.
+
 ## Investigate a message
 
 1. Check `inbox_status`. A connected account permits `check_inbox` to request a local read. Allow a pending sync to finish. Leave permission or account issues for the owner.

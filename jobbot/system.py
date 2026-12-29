@@ -20,10 +20,12 @@ def system_status(store):
                 "applications": authorized(db),
                 "outreach": permissions.get("outreach") is True,
                 "channels": active_channels(permissions),
+                "labels": permissions.get("labels") is True,
                 "models": permissions.get("models") is True,
             },
             "connections": {
-                k: (store.root / f"{k}.dpapi").is_file() for k in ("gmail-read", "gmail-send", "openai")
+                k: (store.root / f"{k}.dpapi").is_file()
+                for k in ("gmail-read", "gmail-send", "gmail-labels", "openai")
             },
         }
 

@@ -108,7 +108,7 @@ def parser():
     auth = sub.add_parser(
         "connect-gmail", help="Grant a single Gmail permission in Google's consent window."
     )
-    auth.add_argument("scope", choices=("read", "send"))
+    auth.add_argument("scope", choices=("read", "send", "labels"))
     auth.add_argument("client", type=Path, help="Desktop OAuth client file outside Git")
     return cli
 
@@ -137,7 +137,9 @@ def run(args):
                 path.is_file() and path.stat().st_size <= 65536,
                 "Choose a private desktop OAuth JSON file.",
             )
-            scope = gmail.READ_SCOPE if args.scope == "read" else gmail.SEND_SCOPE
+            scope = {"read": gmail.READ_SCOPE, "send": gmail.SEND_SCOPE, "labels": gmail.LABEL_SCOPE}[
+                args.scope
+            ]
             return inbox.authorize(store, json.loads(path.read_bytes()), scope)
         case "init" | "health":
             return check_database(store)

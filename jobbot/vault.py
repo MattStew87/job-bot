@@ -5,7 +5,7 @@ from tempfile import NamedTemporaryFile
 
 from .db import Problem, dump, private_path, require
 
-NAMES = {"gmail-read", "gmail-send", "openai"}
+NAMES = {"gmail-read", "gmail-send", "gmail-labels", "openai"}
 
 
 def _path(root: Path, name: str) -> Path:
