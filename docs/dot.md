@@ -31,6 +31,8 @@ A specific Dot connection, employer logins and access after power loss require c
 
 ## Request a guided day
 
-“Use Job Bot on my Windows PC. Start or resume today's search. Research promising employers in parallel, draft personal introductions and show me one shortlist. Leave sending and applying off.”
+“Run my guided Job Bot day on Windows. Start or resume today's job search and networking. Research promising employers in parallel, check LinkedIn when email is unavailable, save drafts and show me one shortlist. Wait for my application approvals and keep outreach off.”
+
+The shortlist is the ranked set of openings ready for your decision. Approving a selection applies only to that version of the job and résumé. The worker also checks live permission and allowed destinations. If a form needs help, Dot uses the [interactive browser workflow](../workflows/applications/interactive.md) after the local browser releases it.
 
 The [connected skill](../.agents/skills/job-bot/SKILL.md) assigns one research claim per agent. A repeat uses saved results. If one employer takes longer, finish the others. The [guided workflow](guided.md) explains approval and handoff boundaries.

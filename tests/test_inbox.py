@@ -177,6 +177,80 @@ def test_relevant_alert_links_need_a_separate_import_and_untrusted_content_is_in
         assert not setting(db, "permissions", {}).get("applications")
 
 
+@pytest.mark.usefixtures("linkedin_domain")
+def test_board_alerts_use_existing_gmail_label_without_removing_any_labels(store, monkeypatch):
+    monkeypatch.setattr("jobbot.mail_rules._WELLFOUND_DOMAIN", "wellfound.test")
+    configured(store, active=False)
+    with store.tx() as db:
+        save_setting(db, "permissions", {"labels": True})
+    letters = [
+        letter(
+            1, "New job: Analyst and 4 more matches - Wellfound", "", sender="synthetic@wellfound.test"
+        ),
+        letter(
+            2,
+            "You may be a fit for the Analyst role - Actively recruiting",
+            "Explore this opportunity.",
+            sender="synthetic@linkedin.test",
+        ),
+        letter(3, "Data Engineer at Example and 12 more jobs", "", sender="synthetic@linkedin.test"),
+        letter(4, "Data Engineer at Example and 12 more jobs", "", sender="synthetic@example.test"),
+        letter(
+            5,
+            "Data Engineer at Example and 12 more jobs",
+            "",
+            sender="synthetic@linkedin.test",
+            recipient="another@example.test",
+        ),
+        letter(
+            6,
+            "Data Engineer at Example and 12 more jobs",
+            "",
+            sender="synthetic@linkedin.test",
+            sender_verified=False,
+        ),
+    ]
+    writes = []
+
+    def request(method, path, **kwargs):
+        if method == "GET":
+            return {"labels": [{"id": "Label_8", "name": "Job Alerts", "type": "user"}]}
+        writes.append((path, kwargs["json"]))
+        return {"id": path.split("/")[-2]}
+
+    monkeypatch.setattr(
+        inbox, "connect", lambda store, scope: gmail.GmailClient(request, ACCOUNT, scope=scope)
+    )
+    assert inbox.sync_once(store, client=Mailbox([(letters, "6")]))["state"] == "ok"
+    assert {m["id"] for m in inbox.list_mail(store)} == {"m1", "m2", "m3", "m5", "m6"}
+    assert all(m["category"] == "alert" for m in inbox.list_mail(store))
+    assert not inbox.list_mail(store, review=True)
+    assert writes == [
+        (gmail._ME + f"/messages/m{i}/modify", {"addLabelIds": ["Label_8"]}) for i in (1, 2, 3)
+    ]
+
+
+def test_inbox_list_uses_received_time_with_stable_paging_across_migrated_mail(store):
+    configured(store, active=False)
+    stamp = now()
+    with store.tx() as db:
+        assert inbox.ingest(db, letter(1, "Job alert", "", received_at=stamp + 10))
+        for number in range(2, 102):
+            assert inbox.ingest(db, letter(number, "Job alert", "", received_at=stamp))
+        db.execute("INSERT INTO mail_threads VALUES(?,?,?)", ("legacy", stamp + 5, stamp + 5))
+        db.execute(
+            """INSERT INTO mail_messages(id,thread_id,sender,verified,received_at,subject,body,links,
+               category,review,linked_by) VALUES('legacy','legacy','',0,?,'Career Desk correspondence',
+               '','[]','receipt',0,'career_desk')""",
+            (stamp + 5,),
+        )
+    expected = ["m1", "legacy"] + [f"m{i}" for i in range(101, 1, -1)]
+    first = inbox.list_mail(store)
+    second = inbox.list_mail(store, before=first[-1]["position"])
+    assert len(first) == 100
+    assert [m["id"] for m in first + second] == expected
+
+
 def test_one_mail_sync_at_a_time_and_failed_page_does_not_advance(store):
     start, finish = threading.Event(), threading.Event()
 

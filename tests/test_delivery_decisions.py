@@ -3,7 +3,7 @@ from factory import configured, enable, queued
 from test_contact_options import BIO, inspect, item
 from test_delivery import ACCOUNT, activate
 from test_inbox import letter, uncertain
-from test_network import candidate, query
+from test_network import candidate, no_linkedin_profile, query
 from test_outreach import approved
 
 from jobbot import applications, delivery, gmail, inbox, jobs, network, outreach
@@ -111,7 +111,10 @@ def test_different_requisition_at_same_employer_does_not_fill_manager_target(sto
 def test_explicitly_retired_address_is_not_a_verified_route(store):
     person = candidate(1)
     person["routes"][0]["observation"] = "Do not use contact1@example.com. This address is retired."
-    result = query(store, network.start_networking_search(store), [person])
+    search = network.start_networking_search(store)
+    with pytest.raises(Problem, match="LinkedIn check"):
+        query(store, search, [person])
+    result = query(store, search, [no_linkedin_profile(person)])
     assert result["ready"] == 0
 
 

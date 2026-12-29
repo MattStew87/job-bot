@@ -115,7 +115,7 @@ def set_sources(store, ids: list[str], enabled: bool):
         return {"changed": len(set(ids))}
 
 
-def select_sources(db, count):
+def select_sources(db, count: int | None):
     load_catalog(db)
     return [
         as_source(r)
@@ -123,6 +123,6 @@ def select_sources(db, count):
             db,
             """SELECT * FROM sources WHERE enabled=1
         ORDER BY coalesce(last_started,0),rowid LIMIT ?""",
-            (count,),
+            (-1 if count is None else count,),
         )
     ]

@@ -210,40 +210,18 @@ function Question({ item: q }: { item: z.infer<typeof questions>[number] }) {
   )
 }
 
-type ReviewTarget = { purpose: 'qualification' | 'inbox'; subject_id: string }
-type Target = ReviewTarget | { question_id: string }
-
-export function ReviewAdvice(target: ReviewTarget) {
-  const [open, setOpen] = useState(false)
-  return (
-    <>
-      <button type="button" className="text" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <FileSearch size={16} />
-        Review with selected evidence <ChevronDown size={15} />
-      </button>
-      {open && <Evidence target={target} />}
-    </>
-  )
-}
+type Target = { question_id: string }
 
 function Evidence({ target }: { target: Target }) {
-  const isAnswer = 'question_id' in target
-  const { data, error } = useQuery(isAnswer ? 'question_evidence' : 'review_evidence', preview, target, false)
+  const { data, error } = useQuery('question_evidence', preview, target, false)
   if (!data) return <Loading error={error} />
   if (!data.draftable || !data.items.length)
-    return (
-      <p>
-        {isAnswer
-          ? 'Enter a direct personal answer. No supported drafting context is available.'
-          : 'Review this record directly. No suitable excerpts are available.'}
-      </p>
-    )
+    return <p>Enter a direct personal answer. No supported drafting context is available.</p>
   return <EvidenceSelection key={data.version} target={target} data={data} />
 }
 
 function EvidenceSelection({ target, data }: { target: Target; data: z.infer<typeof preview> }) {
   const { status } = useApp()
-  const isAnswer = 'question_id' in target
   const [ids, select] = useState<string[]>([])
   const [advice, setAdvice] = useState<z.infer<typeof draft>>()
   const [handoff, setHandoff] = useState('')
@@ -282,13 +260,7 @@ function EvidenceSelection({ target, data }: { target: Target; data: z.infer<typ
             disabled={disabled}
             onClick={() =>
               action.run(async () =>
-                setHandoff(
-                  JSON.stringify(
-                    await call(isAnswer ? 'answer_handoff' : 'review_handoff', { ...params, route }),
-                    null,
-                    2,
-                  ),
-                ),
+                setHandoff(JSON.stringify(await call('answer_handoff', { ...params, route }), null, 2)),
               )
             }
           >
@@ -302,11 +274,11 @@ function EvidenceSelection({ target, data }: { target: Target; data: z.infer<typ
             onClick={() =>
               action.run(async () => {
                 setAdvice(undefined)
-                setAdvice(await read(isAnswer ? 'suggest_answer' : 'suggest_review', draft, params))
+                setAdvice(await read('suggest_answer', draft, params))
               })
             }
           >
-            {isAnswer ? 'Request paid draft' : 'Request paid review'}
+            Request paid draft
           </button>
         )}
       </div>
@@ -319,18 +291,8 @@ function EvidenceSelection({ target, data }: { target: Target; data: z.infer<typ
       {advice &&
         (!advice.suggestion ? (
           <p>No suggestion returned. Check the evidence and budget.</p>
-        ) : isAnswer ? (
-          <p>Review the new draft below.</p>
         ) : (
-          <div className="stack tight" role="status">
-            <h3>Suggested interpretation</h3>
-            <p className="prose">{advice.suggestion}</p>
-            <strong>Cited evidence</strong>
-            {advice.evidence.map((e) => (
-              <small key={e.id}>{e.text}</small>
-            ))}
-            <small>Check the original before deciding. No status or approval has changed.</small>
-          </div>
+          <p>Review the new draft below.</p>
         ))}
       <Alert error={action.error} />
     </div>
@@ -405,7 +367,7 @@ function Message({ item: m, inJob }: { item: z.infer<typeof messages>[number]; i
         <span>
           {m.subject || 'No subject'}
           <small>
-            {m.sender} · {dateLabel(m.received_at)}
+            {m.sender && `${m.sender} · `}Received {dateLabel(m.received_at)}
           </small>
         </span>
         <Badge value={m.category}>
@@ -436,7 +398,6 @@ function Message({ item: m, inJob }: { item: z.infer<typeof messages>[number]; i
             </p>
           )}
           <p className="prose">{m.body}</p>
-          {!!m.review && <ReviewAdvice purpose="inbox" subject_id={m.id} />}
           {m.links.map((link, i) => (
             <div className="inline wrap" key={link}>
               <LinkOut url={link}>Job link {i + 1}</LinkOut>

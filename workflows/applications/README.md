@@ -1,6 +1,6 @@
 # Applications
 
-Use the [interactive application](interactive.md), [recovery](recovery.md) and [question collection](questions.md) playbooks for claimed work. The local browser handles approved native forms at an exact HTTPS destination. It disables page scripts and refuses redirects. Send unfamiliar controls and script-driven pages to an interactive owner.
+Use the [interactive application](interactive.md), [recovery](recovery.md) and [question collection](questions.md) playbooks for claimed work. Playwright is the first route for recognized Greenhouse, Ashby and Lever postings on owner-approved hosts, as well as additional hosts listed in the local form preferences. The local browser handles verified native forms at the exact saved HTTPS destination with page scripts disabled and redirects blocked. A host explicitly preferred for Dot uses the connected route from the start. Executable scripts, changed layouts and unfamiliar controls go to Dot for live browser inspection.
 
 **Start** — Dot starts a search with the saved criteria and a batch limit. Load the approved résumé, answer library, and application permissions locally.
 

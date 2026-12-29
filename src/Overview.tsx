@@ -103,6 +103,9 @@ const overview = z.object({
       qualified: num,
       target: num,
       evaluated: num,
+      screened: num.optional(),
+      assessed: num.optional(),
+      succeeded: num.optional(),
       shortfall: num,
       failures: num.optional(),
     })
@@ -312,10 +315,12 @@ function Progress({ data }: { data: OverviewData }) {
             ? 'No search started today.'
             : active
               ? 'Checking sources and ranking openings.'
-              : search.status === 'complete'
-                ? search.evaluated +
-                  ' evaluated · ' +
-                  (search.shortfall ? search.shortfall + ' below target' : 'Target reached')
+              : search.status === 'complete' || search.status === 'waiting'
+                ? search.screened !== undefined
+                  ? `${search.succeeded} sources · ${search.screened.toLocaleString()} screened · ${search.assessed} assessed by Codex`
+                  : search.evaluated +
+                    ' evaluated · ' +
+                    (search.shortfall ? search.shortfall + ' below target' : 'Target reached')
                 : pretty(search.status)}
           {search?.failures ? ' · ' + search.failures + ' failed sources' : ''}
         </p>
@@ -541,7 +546,7 @@ function Shortlist({ data }: { data: z.infer<typeof shortlistSchema> }) {
         </>
       ) : (
         <Empty title="No openings to review" icon={ListFilter}>
-          <p>Eligible ranked openings will appear here after the search.</p>
+          <p>Review the best matches here and choose which jobs to apply for.</p>
         </Empty>
       )}
       {(action.error || feedback) && (

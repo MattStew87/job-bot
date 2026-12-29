@@ -25,6 +25,8 @@ Connect read access first. To label the first sync's catch-up messages, enable l
 
 The worker reuses existing labels by name and creates missing ones on first use. Each label applies to an individual message. It leaves Inbox, unread status and existing labels alone. A label describes the message type. It never proves an application was submitted.
 
+For missed alerts, `recover_recent_alerts` previews up to 50 inbox candidates from the past 48 hours. It compares verified alerts with Gmail's actual **Job alerts** label. Only when asked to repair missing labels, repeat with `{"apply":true}`, wait for the worker to flush the queue, then preview again. This preserves the sync cursor. A board's verified parent domain can qualify a recognized digest for labeling only. It grants no authority for receipts, replies or codes.
+
 | Gmail label | Message |
 | --- | --- |
 | Applications | Application receipt |
@@ -36,9 +38,11 @@ The worker reuses existing labels by name and creates missing ones on first use.
 | Offers | Offer |
 | Networking | Matched networking reply |
 
-Only verified senders qualify. A message must be addressed to this mailbox or linked to a contact conversation. Unclassified mail stays untouched. Already processed and imported history stays unchanged. Corrections in Job Bot do not remove labels in Gmail.
+Only verified senders qualify. A message must be addressed to this mailbox or linked to a contact conversation. LinkedIn recommendation digests and Wellfound new-job notices use the Job alerts label. Unclassified mail stays untouched. Already processed and imported history stays unchanged. Corrections in Job Bot do not remove labels in Gmail.
 
 Check **Settings → Connections** for label status and pending counts. The next successful inbox check retries pending additions. A failure to label mail does not undo inbox progress. Verification entries expire after 15 minutes. Reconnecting label access, disabling it or restoring a backup clears pending additions. An in-flight Google request may still finish.
+
+For missed alerts, `recover_recent_alerts` previews a targeted inbox search over the last 48 hours, up to 50 messages. With labeling enabled and repair requested, pass `{"apply":true}` to queue only new verified alerts. It preserves the normal sync position, existing history, read status and Inbox membership. Confirm the label queue clears with `inbox_status`.
 
 To stop new writes, use **Settings → Permissions → Disable Gmail labels** or run `.\.venv\Scripts\python.exe -m jobbot disable labels`. To revoke account access, use Google's account controls.
 
@@ -49,7 +53,7 @@ To stop new writes, use **Settings → Permissions → Disable Gmail labels** or
 3. Compare the requisition, role and verified domain with the current openings. Stop when evidence is missing or conflicting. Submit a brief proposed interpretation or blocker with `report_task`. A completed note appears with the original message in **Inbox matches to review**. The owner checks both before changing the link or outcome.
 4. Verify the claim has ended. Check for a separate application proof before counting a submission. A corrected receipt can restore uncertainty. Never retry from a mail review.
 
-The owner can request [an optional interpretation](../../docs/models.md#review-a-specific-item) for a message awaiting review. The owner chooses the excerpts and checks them against the original. Advice cannot establish a receipt or update a link.
+The inbox lists messages by received date and time, newest first. The owner can read a message and any research note, then link, correct or dismiss it.
 
 Unlinked recruiter outreach appears as **Recruiter opportunity** for owner review. Career-site welcomes, LinkedIn weekly hiring trends and Premium promotions containing general recruiting language are ignored.
 

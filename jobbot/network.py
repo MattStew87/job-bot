@@ -13,7 +13,13 @@ from typing_extensions import TypedDict
 
 from . import graph, mail_rules, scheduler
 from .commands import Input, tool
-from .contact_options import linkedin_profile, published_email
+from .contact_options import (
+    LinkedInCheck,
+    inspect_contact_options,
+    linkedin_profile,
+    more_menu_available,
+    published_email,
+)
 from .db import dump, event, key, now, one, require, rows, save_setting, setting
 from .outreach import OutreachMessage, create_initial_draft
 
@@ -91,6 +97,7 @@ class ContactResearch(TypedDict):
     relationship: NotRequired[str]
     evidence: NotRequired[list[ResearchEvidence]]
     routes: NotRequired[list[ContactRoute]]
+    linkedin_check: NotRequired[LinkedInCheck]
     message: NotRequired[OutreachMessage]
 
 
@@ -125,6 +132,7 @@ LOSS_STAGES = (
     "duplicate",
     "identity_conflict",
     "no_route",
+    "linkedin_unable_to_check",
     "unrecognized_route",
     "unverified_route",
     "paid_route",
@@ -455,7 +463,7 @@ def _search_summary(db, search_id, *, offset=0, limit=50):
     page = (
         rows(
             db,
-            """SELECT c.id,c.name,c.company,c.relationship,c.score,c.status,c.evidence,c.routes,
+            """SELECT c.id,c.name,c.company,c.relationship,c.score,c.status,c.evidence,c.routes,c.linkedin_check,
         d.id AS draft_id,d.state AS draft_state"""
             + cohort
             + "ORDER BY c.score DESC,q.position,c.position LIMIT ? OFFSET ?",
@@ -467,6 +475,9 @@ def _search_summary(db, search_id, *, offset=0, limit=50):
     for candidate in page:
         candidate["evidence"] = json.loads(candidate["evidence"])
         candidate["routes"] = json.loads(candidate["routes"])
+        candidate["linkedin_check"] = (
+            json.loads(candidate["linkedin_check"]) if candidate["linkedin_check"] else None
+        )
     return {
         **dict(search),
         "run_id": node["run_id"] if node else None,
@@ -521,17 +532,21 @@ def _evidence(candidate):
     ]
 
 
+def _route_channel(item):
+    return _text(item.get("channel")).lower().replace("-", "_").replace(" ", "_")
+
+
 def _routes(candidate, profiles):
     ranked = {}
     loss = "no_route"
     for item in candidate.get("routes", []):
-        channel = _text(item.get("channel")).lower().replace("-", "_").replace(" ", "_")
+        channel = _route_channel(item)
         if channel not in ROUTES:
             if loss == "no_route":
                 loss = "unrecognized_route"
             continue
         if item.get("free") is not True or re.search(
-            r"\b(?:in[ -]?mail|premium|paid|credits?|upgrade|not free)\b",
+            r"\b(?:in[ -]?mail|premium|paid|credits?|upgrade|not free|no free)\b",
             _text(item.get("observation"), 500),
             re.I,
         ):
@@ -567,6 +582,13 @@ def _routes(candidate, profiles):
             option = r"\bmessag(?:e|ing)\b" if channel == "linkedin_message" else r"\bconnect(?:ion)?\b"
             if not re.search(option, observation, re.I):
                 continue
+            if channel == "linkedin_message" and not re.search(
+                r"\b(?:free messag(?:es?|ing)|messag(?:e|ing)\b.{0,90}\bfor free|"
+                r"messaging is free|1st(?:[ -]degree)?|first[ -]degree)\b|\"first\"",
+                observation,
+                re.I,
+            ):
+                continue
         ranked.setdefault(
             (channel, recipient),
             {
@@ -578,6 +600,58 @@ def _routes(candidate, profiles):
             },
         )
     return sorted(ranked.values(), key=lambda route: (-route["rank"], route["recipient"])), loss
+
+
+def _checked_linkedin(candidate, profiles, name):
+    check = candidate.get("linkedin_check")
+    if check is None:
+        return None, [], "no_route"
+    status = check.get("status")
+    source = check.get("source_url", "")
+    require(not source or _url(source), "A LinkedIn check source must be a valid web URL.")
+    if status in {"profile_not_found", "unable_to_check"}:
+        reason = check.get("reason", "")
+        require(
+            bool(_text(reason)) and len(reason) <= 300, "Explain the LinkedIn check outcome briefly."
+        )
+        require(status != "profile_not_found" or source, "Record the LinkedIn profile lookup source.")
+        require(
+            status != "profile_not_found"
+            or not any(linkedin_profile(profile) for profile in {*profiles, source}),
+            "A known LinkedIn profile requires inspection or an unable-to-check reason.",
+        )
+        return check, [], "no_route"
+    require(status == "inspected", "Provide a valid LinkedIn check outcome.")
+    profile = linkedin_profile(source)
+    observed_name = check.get("observed_name", "")
+    observations = check.get("observations", [])
+    menu = check.get("more_menu")
+    require(
+        profile and name.casefold() == _text(observed_name, 150).casefold(),
+        "A LinkedIn check must identify the matching person's profile.",
+    )
+    require(
+        observations and menu in {"opened", "absent"},
+        "Record the visible LinkedIn controls and More menu check.",
+    )
+    require(
+        menu == "opened" or not more_menu_available(observations),
+        "Inspect the available LinkedIn More menu before completing the check.",
+    )
+    result = inspect_contact_options(
+        None,
+        name=name,
+        observed_name=observed_name,
+        source_url=source,
+        observations=observations,
+        public=check.get("public", False),
+    )
+    profiles.add(profile)
+    reasons = {diagnostic["reason"] for diagnostic in result["diagnostics"]}
+    loss = next(
+        (reason for reason in ("paid_route", "unverified_route") if reason in reasons), "no_route"
+    )
+    return check, result["routes"], loss
 
 
 def _mentions(text, phrase):
@@ -678,6 +752,27 @@ def _record_candidate(db, search, query_id, position, candidate):
         if (url := _url(value)) and (urlsplit(url).path != "/" or urlsplit(url).query)
     }
     routes, route_loss = _routes(candidate, profiles)
+    fit, relationship = _score(candidate, criteria, evidence)
+    linkedin_check = None
+    if name and evidence and fit >= criteria["fit_threshold"]:
+        linkedin_check, inspected_routes, checked_loss = _checked_linkedin(candidate, profiles, name)
+        if linkedin_check:
+            candidate = {
+                **candidate,
+                "routes": [
+                    *[
+                        item
+                        for item in candidate.get("routes", [])
+                        if ROUTES.get(_route_channel(item), ("", 0))[0] in {"", "email"}
+                    ],
+                    *inspected_routes,
+                ],
+            }
+            routes, verified_loss = _routes(candidate, profiles)
+            route_loss = next(
+                (loss for loss in (checked_loss, verified_loss, route_loss) if loss != "no_route"),
+                "no_route",
+            )
     profiles.update(profile for route in routes if (profile := linkedin_profile(route["evidence_url"])))
     linkedin_profiles = {profile for profile in profiles if linkedin_profile(profile)}
     identities = {
@@ -687,7 +782,6 @@ def _record_candidate(db, search, query_id, position, candidate):
             for route in routes
         ),
     }
-    fit, relationship = _score(candidate, criteria, evidence)
     score = fit + (routes[0]["rank"] if routes else 0)
     legacy_overlays = {
         f"web:{profile}/overlay/contact-info{suffix}"
@@ -722,7 +816,13 @@ def _record_candidate(db, search, query_id, position, candidate):
     ):
         status = "existing_conversation"
     elif not routes:
-        status = route_loss
+        require(
+            linkedin_check is not None,
+            "Record the LinkedIn check for this eligible candidate without a verified route.",
+        )
+        status = (
+            "linkedin_unable_to_check" if linkedin_check["status"] == "unable_to_check" else route_loss
+        )
     if not conflict and identities and name:
         if not contact_id:
             contact_id = key()
@@ -733,7 +833,8 @@ def _record_candidate(db, search, query_id, position, candidate):
         )
     candidate_id = key()
     db.execute(
-        "INSERT INTO networking_candidates VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        """INSERT INTO networking_candidates(id,query_id,contact_id,position,name,company,status,relationship,score,evidence,routes,linkedin_check)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             candidate_id,
             query_id,
@@ -746,6 +847,7 @@ def _record_candidate(db, search, query_id, position, candidate):
             score,
             dump(evidence),
             dump(routes),
+            dump(linkedin_check) if linkedin_check else None,
         ),
     )
     if status == "ready":

@@ -290,6 +290,7 @@ const names: Record<string, string> = {
   awaiting_outcome: 'Awaiting outcome',
   linkedin_connection: 'Connection request',
   linkedin_message: 'LinkedIn message',
+  linkedin_unable_to_check: 'LinkedIn check unavailable',
   verification: 'Verification',
 }
 

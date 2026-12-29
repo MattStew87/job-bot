@@ -3,7 +3,7 @@ import json
 import pytest
 from factory import configured, posting, queued
 from test_inbox import ACCOUNT, letter
-from test_network import candidate, query
+from test_network import candidate, no_linkedin_profile, query
 
 from jobbot import applications, delivery, gmail, inbox, jobs, metrics, network, outcomes, outreach
 from jobbot.commands import dispatch, schemas
@@ -147,7 +147,12 @@ def test_networking_counts_distinct_contacts_and_acknowledged_sends(store):
     result = query(
         store,
         search,
-        [candidate(1), candidate(2), candidate(3, routes=[]), {"name": "Example Unidentified"}],
+        [
+            candidate(1),
+            candidate(2),
+            no_linkedin_profile(candidate(3, routes=[])),
+            {"name": "Example Unidentified"},
+        ],
     )
     query(store, result, [candidate(1)])
     first, second = outreach.get_outreach_review(store)

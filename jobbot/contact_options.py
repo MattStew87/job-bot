@@ -32,6 +32,16 @@ class ContactRoute(TypedDict):
     free: bool
 
 
+class LinkedInCheck(TypedDict):
+    status: Literal["inspected", "profile_not_found", "unable_to_check"]
+    source_url: NotRequired[str]
+    observed_name: NotRequired[str]
+    observations: NotRequired[list[ContactObservation]]
+    more_menu: NotRequired[Literal["opened", "absent"]]
+    public: NotRequired[bool]
+    reason: NotRequired[str]
+
+
 _ACTION_ROLES = {"button", "link", "menuitem"}
 _PROFILE_PATH = re.compile(r"/in/([\w-]+)(?:/overlay/contact-info)?/?", re.I)
 _PAID = re.compile(r"\b(?:in[ -]?mail|premium|(?:message|inmail) credits?|upgrade)\b", re.I)
@@ -292,6 +302,15 @@ def verified_linkedin_connection(item: ContactObservation, *, name: str, profile
         item, channel="linkedin_connection", name=_clean(name), profile_url=linkedin_profile(profile_url)
     )
     return evidence
+
+
+def more_menu_available(observations: list[ContactObservation]) -> bool:
+    return any(
+        item["enabled"]
+        and item["role"] in _ACTION_ROLES
+        and re.fullmatch(r"more(?: actions| options)?(?: for .+)?", _clean(item["label"]), re.I)
+        for item in observations
+    )
 
 
 @tool()

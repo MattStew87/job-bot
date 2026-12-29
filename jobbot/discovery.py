@@ -1,11 +1,11 @@
-"""Collect independent sources, rank a bounded set, then atomically publish the session."""
+"""Collect postings and publish assessed jobs from independent sources."""
 
 import json
 import re
 from collections import Counter
 from dataclasses import dataclass, field
 
-from . import graph, intelligence, jobs, readers, scheduler, sources
+from . import graph, intelligence, jobs, readers, scheduler, screening, sources
 from .commands import tool
 from .config import policy, preferences
 from .db import Problem, dump, event, now, one, require, rows, save_setting, setting
@@ -32,9 +32,14 @@ def start_search(db, kind, date):
         "max_grades": prefs["max_grades"],
         "threshold": cfg.saic_min_score if kind == "saic" else prefs["min_score"],
     }
-    run, fresh = graph.start(db, kind, date, params, budget=prefs["max_sources"] * 3 + 5)
+    guided = kind == "daily" and setting(db, "guided", False)
+    boards = (
+        [SAIC]
+        if kind == "saic"
+        else sources.select_sources(db, None if guided else prefs["max_sources"])
+    )
+    run, fresh = graph.start(db, kind, date, params, budget=len(boards) * 3 + 5)
     if fresh:
-        boards = [SAIC] if kind == "saic" else sources.select_sources(db, prefs["max_sources"])
         children = []
         for board in boards:
             children.append(
@@ -172,6 +177,27 @@ def distinct_postings(pool: list[Listing], stats: Counter) -> list[Listing]:
     return sorted(groups.values(), key=lambda item: (-item.priority, not item.trusted))
 
 
+def distinct_descriptions(items, stats):
+    """Mirror same_opening for a posting repeated at multiple URLs without a requisition."""
+    seen = {}
+    for item in sorted(items, key=Listing.evidence_order):
+        job = item.job
+        text = " ".join(job.get("description", "").lower().split())
+        if len(text) >= 80:
+            key = (
+                jobs.employer_id(job["company"]),
+                job["title"].casefold(),
+                job.get("location", "").casefold(),
+                text,
+            )
+            previous = seen.get(key)
+            if previous and not (previous.job.get("requisition") and job.get("requisition")):
+                stats["duplicates"] += 1
+                continue
+            seen[key] = item
+        yield item
+
+
 def candidates(db, run, kind, params, stats):
     prefs = preferences(db)
     roles = [set(re.findall(r"[\w+#]+", role.casefold())) for role in prefs["roles"]]
@@ -206,24 +232,89 @@ def candidates(db, run, kind, params, stats):
                 stats["invalid"] += 1
     ranked = []
     graded = 0
-    for listing in distinct_postings(pool, stats):
-        if kind == "daily" and graded >= params["max_grades"]:
+    distinct = distinct_postings(pool, stats)
+    guided = kind == "daily" and setting(db, "guided", False)
+    if guided:
+        active_aliases = {
+            row[0]
+            for row in db.execute(
+                """SELECT i.alias FROM identities i JOIN applications a ON a.job_id=i.job_id
+                   WHERE a.stopped=0 AND a.applied_at IS NULL"""
+            )
+        }
+        updates = [
+            item for item in distinct if item.trusted and active_aliases.intersection(item.aliases)
+        ]
+        distinct = list(distinct_descriptions(distinct, stats))
+        strong, related = screening.screen(distinct, prefs, stats)
+        distinct = strong + related
+    for listing in distinct:
+        if not guided and kind == "daily" and graded >= params["max_grades"]:
             stats["truncated"] += 1
             continue
         try:
-            if kind == "daily" and (existing := jobs.identity_match(db, listing.aliases)):
+            if guided:
+                existing, repost = jobs.same_opening(db, listing.job, listing.aliases)
+                if repost:
+                    listing.job["possible_repost"] = True
+            elif kind == "daily":
+                existing = jobs.identity_match(db, listing.aliases)
+            if kind == "daily" and existing:
                 app = jobs.application(db, existing)
                 if app["stopped"] or app["applied_at"]:
+                    if guided:
+                        stats["previously_handled"] += 1
+                        continue
                     ranked.append(listing)
                     continue
             listing.grade = jobs.evaluate_job(db, listing.job)
+            if guided and listing.grade["decision"] == "unsuitable":
+                stats["incompatible"] += 1
+                continue
             graded += 1
             ranked.append(listing)
         except (TypeError, ValueError):
             if kind == "saic":
                 raise
             stats["invalid"] += 1
-    return sorted(ranked, key=lambda item: -item.grade["score"] if item.grade else 0)
+    if guided:
+
+        def compatible(items):
+            return [x for x in items if x.grade and x.grade["decision"] != "unsuitable"]
+
+        return screening.mix(
+            compatible(strong),
+            compatible(related),
+            stats,
+        ), updates
+    return sorted(ranked, key=lambda item: -item.grade["score"] if item.grade else 0), []
+
+
+def reconcile_openings(store, lease, updates):
+    """A changed or closed posting must invalidate prior approval even if it no longer ranks."""
+    with store.tx() as db:
+        graph.owned(db, lease["id"], lease["token"])
+        for item in updates:
+            if not one(
+                db,
+                "SELECT 1 FROM sources WHERE id=? AND enabled AND trusted",
+                (item.job["registration"],),
+            ):
+                continue
+            try:
+                job_id = jobs.identity_match(db, item.aliases)
+            except Problem:
+                continue
+            if not job_id or jobs.terms(jobs.job_data(db, job_id)) == jobs.terms(item.job):
+                continue
+            db.execute("SAVEPOINT reconcile")
+            try:
+                jobs.record_job(db, item.job, trusted=True, verified_aliases=item.aliases)
+            except ValueError:
+                db.execute("ROLLBACK TO reconcile")
+                event(db, "posting_conflict", job_id)
+            finally:
+                db.execute("RELEASE reconcile")
 
 
 def route(db, job_id, kind, params, already, trusted=True):
@@ -306,10 +397,19 @@ def rank(store, lease):
         stats["failures"] = one(
             db, "SELECT count(*) FROM nodes WHERE run_id=? AND state='failed'", (run,)
         )[0]
-        ranked = candidates(db, run, kind, params, stats)
+        ranked, updates = candidates(db, run, kind, params, stats)
         guided = kind == "daily" and setting(db, "guided", False)
+    paused = None
     if guided:
-        intelligence.rerank(store, lease, ranked)
+        if updates:
+            reconcile_openings(store, lease, updates)
+        try:
+            intelligence.rerank(store, lease, ranked, target=params["target"])
+        except intelligence.Deferred as exc:
+            paused = exc
+        stats["assessed"] = sum(bool(item.rank) for item in ranked)
+        stats["deferred"] = len(ranked) - stats["assessed"]
+        ranked = [item for item in ranked if item.rank]
     with store.tx() as db:
         graph.owned(db, lease["id"], lease["token"])
         if kind == "saic" and one(
@@ -330,7 +430,10 @@ def rank(store, lease):
         supplements = rows(
             db,
             """SELECT job_id,source FROM search_hits WHERE run_id=?
-                AND route NOT IN ('ready','held') ORDER BY rowid""",
+                AND route NOT IN ('ready','held')
+                AND source IN (SELECT subject FROM nodes WHERE step='supplement'
+                    AND json_extract(payload,'$.search')=search_hits.run_id)
+                ORDER BY rowid""",
             (run,),
         )
         db.execute("DELETE FROM search_hits WHERE run_id=? AND route NOT IN ('ready','held')", (run,))
@@ -357,20 +460,23 @@ def rank(store, lease):
             if outcome in QUALIFIED:
                 qualified += 1
         ok = bool(stats["succeeded"])
-        stats["status"] = "complete" if ok else "failed"
-        if ok:
+        stats["status"] = "waiting" if paused else "complete" if ok else "failed"
+        if ok and not paused:
             save_setting(db, "latest_" + kind, run)
         db.execute("UPDATE runs SET result=? WHERE id=?", (dump(stats), run))
-        db.execute("DELETE FROM search_batches WHERE run_id=?", (run,))
-        graph.advance(
-            db,
-            lease["id"],
-            lease["token"],
-            state="done" if ok else "failed",
-            reason="" if ok else "No complete source reads.",
-            checkpoint=dict(stats),
-        )
-        event(db, "results_published" if ok else "search_failed", run, qualified=qualified)
+        if not paused:
+            db.execute("DELETE FROM search_batches WHERE run_id=?", (run,))
+            graph.advance(
+                db,
+                lease["id"],
+                lease["token"],
+                state="done" if ok else "failed",
+                reason="" if ok else "No complete source reads.",
+                checkpoint=dict(stats),
+            )
+            event(db, "results_published" if ok else "search_failed", run, qualified=qualified)
+    if paused:
+        raise paused
 
 
 def schedule_opening(db, job_id, search=None):

@@ -311,8 +311,17 @@ def _header(headers: list[tuple[str, str]], name: str) -> str:
     return values[0] if len(values) == 1 else ""
 
 
-def _authenticated(headers: list[tuple[str, str]], sender: str) -> bool:
+_ALERT_PARENTS = {
+    "notifications.joinhandshake.com": "joinhandshake.com",
+    "g.joinhandshake.com": "joinhandshake.com",
+    "hi.wellfound.com": "wellfound.com",
+}
+
+
+def _authenticated(headers: list[tuple[str, str]], sender: str, *, board=False) -> bool:
     domain = sender.rpartition("@")[2]
+    if board:
+        domain = _ALERT_PARENTS.get(domain, "")
     if not domain:
         return False
     results = [
@@ -327,7 +336,8 @@ def _authenticated(headers: list[tuple[str, str]], sender: str) -> bool:
         return False
     for name, value in reversed(headers[:index]):
         if name == "received":
-            if not re.search(r"\bby mx\.google\.com\s+with\s+(?:ESMTPS?A?|SMTP)\b", value, re.I):
+            protocol = r"(?:ESMTPS?A?|SMTP|UTF8SMTPS)" if board else r"(?:ESMTPS?A?|SMTP)"
+            if not re.search(rf"\bby mx\.google\.com\s+with\s+{protocol}\b", value, re.I):
                 return False
             break
         if name not in {"received-spf", "x-received"}:
@@ -435,6 +445,8 @@ def _normalize_message(
             "sender_verified": _authenticated(headers, sender),
             "verification": verification,
         }
+        if not normalized["sender_verified"] and _authenticated(headers, sender, board=True):
+            normalized["alert_verified"] = True
         if redacted_interview:
             normalized["interview_notice"] = True
         if mailbox and normalized["delivered_to"] == mailbox and recipient != mailbox:
@@ -541,7 +553,7 @@ class GmailClient:
             raise GmailError("Gmail read authorization is required.", status=403)
         return self._request("GET", _ME + endpoint, params=params or None)
 
-    def _get_message(self, message_id: str, *, redact_verification: bool = True) -> dict | None:
+    def _raw_message(self, message_id: str) -> dict | None:
         message_id = _opaque_id(message_id)
         try:
             raw = self._read("/messages/" + message_id, format="full")
@@ -551,10 +563,43 @@ class GmailClient:
             raise
         if raw.get("id") != message_id:
             raise GmailError("Gmail returned an unexpected message.")
+        return raw
+
+    def _get_message(self, message_id: str, *, redact_verification: bool = True) -> dict | None:
+        raw = self._raw_message(message_id)
+        if raw is None:
+            return None
         return _normalize_message(raw, redact_verification=redact_verification, mailbox=self.mailbox)
 
     def get_message(self, message_id: str) -> dict | None:
         return self._get_message(message_id)
+
+    def recent_alert_candidates(self, since: int, label: str) -> list[dict]:
+        """A bounded repair read independent of the normal incremental history cursor."""
+        self._initial_cursor()
+        query = (
+            f"after:{since} in:inbox "
+            "{from:linkedin.com from:wellfound.com from:indeed.com from:joinhandshake.com "
+            'subject:"job alert" subject:"new jobs" subject:"recommended jobs"}'
+        )
+        page = self._read("/messages", q=query, maxResults=50, includeSpamTrash=False)
+        ids = dict.fromkeys(_opaque_id(item.get("id")) for item in _items(page, "messages"))
+        if not ids:
+            return []
+        labels = {
+            _opaque_id(item.get("id"))
+            for item in _items(self._read("/labels"), "labels")
+            if item.get("type") == "user" and str(item.get("name")).casefold() == label.casefold()
+        }
+        candidates = []
+        for mid in ids:
+            raw = self._raw_message(mid)
+            if raw is None or "INBOX" not in raw.get("labelIds", []):
+                continue
+            if message := _normalize_message(raw, mailbox=self.mailbox):
+                message["alert_labeled"] = not labels.isdisjoint(raw["labelIds"])
+                candidates.append(message)
+        return candidates
 
     def verification_code(self, message_id: str, **criteria) -> str | None:
         message = self._get_message(message_id, redact_verification=False)

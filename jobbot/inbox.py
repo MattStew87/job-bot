@@ -87,6 +87,12 @@ def recipient_matches(message, mailbox):
     )
 
 
+def verified_for_label(message, kind):
+    return message.get("sender_verified") is True or (
+        kind == "alert" and message.get("alert_verified") is True
+    )
+
+
 def ingest(db, message):
     require(
         type(message.get("received_at")) is int and message["received_at"] > 0, "Invalid mail timestamp."
@@ -183,11 +189,73 @@ def ingest(db, message):
     )
     if job_id:
         outcomes.attach(db, job_id, mid, kind, "rules", review=review)
-    if trusted and (addressed or conversation):
+    if verified_for_label(message, kind) and (addressed or conversation):
         label_kind = "recruiter_opportunity" if kind == "recruiter" and not job_id else kind
         mail_labels.enqueue(db, mid, label_kind)
     event(db, "mail_received", mid, category=kind, review=review)
     return True
+
+
+@tool()
+def recover_recent_alerts(store, apply: bool = False):
+    """Find verified alerts missed in the last two days. Never reset the cursor or rewrite history."""
+    with store.tx(write=False) as db:
+        graph.active(db)
+        account = setting(db, "mailbox")
+        require(account and mail_labels.enabled(db), "Connect Gmail and enable labels first.")
+    reader = connect(store)
+    require(reader.mailbox == account, "Mailbox changed.")
+    since = now() - 2 * DAY
+    candidates = reader.recent_alert_candidates(since, mail_labels.NAMES["alert"])
+    missing = labeled = queued = unverified = 0
+    with store.tx(write=apply) as db:
+        graph.active(db)
+        require(mail_labels.enabled(db) and setting(db, "mailbox") == account, "Label access changed.")
+        for message in candidates:
+            mid = message["id"]
+            if (
+                message["received_at"] < since
+                or mail_rules.classify(message) != "alert"
+                or one(db, "SELECT 1 FROM verification_mail WHERE id=?", (mid,))
+            ):
+                continue
+            if not verified_for_label(message, "alert") or not recipient_matches(message, account):
+                unverified += 1
+                continue
+            if message.get("alert_labeled"):
+                labeled += 1
+                continue
+            existing = one(
+                db,
+                "SELECT category FROM mail_messages WHERE id IN (?,?)",
+                (mid, mail_rules.legacy_mail_id(mid)),
+            )
+            if existing and existing["category"] != "alert":
+                continue
+            missing += 1
+            if apply and not one(db, "SELECT 1 FROM pending_labels WHERE message_id=?", (mid,)):
+                if existing:
+                    mail_labels.enqueue(db, mid, "alert")
+                    queued += 1
+                    continue
+                db.execute("SAVEPOINT repair_alert")
+                ingest(db, message)
+                if one(
+                    db, "SELECT 1 FROM pending_labels WHERE message_id=? AND category='alert'", (mid,)
+                ):
+                    queued += 1
+                else:
+                    db.execute("ROLLBACK TO repair_alert")
+                db.execute("RELEASE repair_alert")
+        if queued:
+            save_setting(db, "mail_requested", True)
+    return {
+        "checked": len(candidates),
+        "missing": missing,
+        "labeled": labeled,
+        "queued": queued,
+        "unverified": unverified,
+    }
 
 
 def due(store):
@@ -328,8 +396,9 @@ def list_mail(store, review: bool = False, job_id: str | None = None, before: in
                  WHERE n.id=mail_messages.node_id AND n.step='review_mail' AND n.state='done') review_note,
                 EXISTS(SELECT 1 FROM proofs p WHERE p.kind='gmail'
                  AND p.ref=mail_messages.id AND p.job_id=mail_messages.job_id) receipt_proven FROM mail_messages
-             WHERE (NOT ? OR review) AND (? IS NULL OR job_id=?) AND (? IS NULL OR rowid<?)
-             ORDER BY rowid DESC LIMIT 100""",
+             WHERE (NOT ? OR review) AND (? IS NULL OR job_id=?) AND
+                   (? IS NULL OR (received_at,rowid)<(SELECT received_at,rowid FROM mail_messages WHERE rowid=?))
+             ORDER BY received_at DESC,rowid DESC LIMIT 100""",
             (review, job_id, job_id, before, before),
         )
         for item in items:

@@ -11,12 +11,12 @@ Use local rules first. A caller can request an optional draft when those rules l
 | In Applications | Owner action | What can change |
 | --- | --- | --- |
 | Needs answer | Select an opening and choose **Review supporting evidence** under a written question. | A cited draft appears under that opening. Use and edit it, then choose the intended scope before saving an answer. |
-| Check fit | Open a role with unresolved requirements and choose **Review with selected evidence**. | A suggestion can highlight missing facts. Only a profile update, posting correction or explicit requirement confirmation supplies new evidence. |
-| Inbox | Expand a message needing review and choose **Review with selected evidence**. | A suggestion can explain a possible match. The owner decides whether to link or dismiss the message. |
+| Check fit | Open a role with unresolved requirements and review its qualification questions. | A profile update, posting correction or explicit requirement confirmation supplies new evidence. |
+| Inbox | Expand a message needing review and read its contents and any research note. | The owner decides whether to link or dismiss the message. |
 
 Read the question and check each excerpt before selecting it. Names, company details and other personal information may remain in the text. Mail previews omit email addresses, web links and long phone numbers and flag shortened messages. Review the original before making a decision.
 
-**Prepare for Dot** and **Prepare for Codex** create a private text handoff in the current tab. The owner chooses whether to share it. **Request paid draft** and **Request paid review** send selected material to the configured provider. They require a configured purpose and separate live permission. Changing the selection clears the handoff. A changed record invalidates its preview. A draft or interpretation cannot grant permission, mark an application complete or send a message.
+Under a written application question, **Prepare for Dot** and **Prepare for Codex** create a private text handoff in the current tab. The owner chooses whether to share it. **Request paid draft** sends selected material to the configured provider and requires a configured purpose and separate live permission. Changing the selection clears the handoff. A changed record invalidates its preview. A draft or interpretation cannot grant permission, mark an application complete or send a message.
 
 ## Developer interface
 

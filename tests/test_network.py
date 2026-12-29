@@ -37,6 +37,17 @@ def candidate(index, *, topic="Data reliability", routes=None, company="Example 
     }
 
 
+def no_linkedin_profile(person):
+    return {
+        **person,
+        "linkedin_check": {
+            "status": "profile_not_found",
+            "reason": "Name and employer search returned no matching profile.",
+            "source_url": "https://www.linkedin.com/search/results/people/",
+        },
+    }
+
+
 def research_token(store, search):
     with store.tx(write=False) as db:
         token = db.execute("SELECT token FROM nodes WHERE id=?", (search["node_id"],)).fetchone()[0]
@@ -103,6 +114,90 @@ def test_connection_message_must_fit_the_verified_route(store):
     assert draft["body"] == person["message"]["body"]
 
 
+def test_eligible_prospect_without_route_requires_linkedin_fallback(store):
+    search = network.start_networking_search(store, target=2, search_limit=1)
+    person = candidate(2, routes=[])
+    with pytest.raises(Problem, match="LinkedIn check"):
+        query(store, search, [candidate(1), person])
+    saved = network.get_networking_targets(store, search["id"])
+    assert saved["found"] == saved["queries_completed"] == 0
+    assert outreach.get_outreach_review(store) == []
+
+
+def test_linkedin_fallback_uses_free_message_before_connect_and_records_blocked_access(store):
+    search = network.start_networking_search(store, target=2, search_limit=1)
+    person = candidate(1, routes=[])
+    profile = "https://www.linkedin.com/in/example-contact-1"
+    person["linkedin_check"] = {
+        "status": "inspected",
+        "source_url": profile,
+        "observed_name": person["name"],
+        "more_menu": "opened",
+        "observations": [
+            {"role": "button", "label": "More", "enabled": True},
+            {"role": "menuitem", "label": "Message for free", "enabled": True},
+            {"role": "menuitem", "label": "Connect", "enabled": True},
+        ],
+    }
+    blocked = candidate(2, routes=[])
+    blocked["linkedin_check"] = {
+        "status": "unable_to_check",
+        "reason": "The profile requires sign-in.",
+        "source_url": "https://www.linkedin.com/in/example-contact-2",
+    }
+    result = dispatch(
+        store,
+        "save_contact_research",
+        {
+            "search_id": search["id"],
+            "query_id": search["next_queries"][0]["id"],
+            "candidates": [person, blocked],
+            "token": research_token(store, search),
+        },
+    )
+    assert result["ready"] == 1
+    assert result["losses"]["linkedin_unable_to_check"] == 1
+    first, second = result["candidates"]
+    assert first["routes"][0]["channel"] == "linkedin_message"
+    assert first["routes"][1]["channel"] == "linkedin_connection"
+    assert first["linkedin_check"] == person["linkedin_check"]
+    assert second["linkedin_check"] == blocked["linkedin_check"]
+    assert outreach.get_outreach_review(store)[0]["state"] == "review"
+    assert (
+        network.save_contact_research(
+            store, search["id"], search["next_queries"][0]["id"], [person, blocked], "replay"
+        )
+        == result
+    )
+
+
+def test_linkedin_fallback_requires_more_menu_and_prefers_connect_over_paid_messages(store):
+    search = network.start_networking_search(store, target=2, search_limit=1)
+    person = candidate(1, routes=[])
+    person["linkedin_check"] = {
+        "status": "inspected",
+        "source_url": "https://www.linkedin.com/in/example-contact",
+        "observed_name": person["name"],
+        "more_menu": "absent",
+        "observations": [
+            {"role": "button", "label": "More", "enabled": True},
+            {"role": "button", "label": "Send InMail", "enabled": True},
+        ],
+    }
+    with pytest.raises(Problem, match="More menu"):
+        query(store, search, [person])
+    person["linkedin_check"]["more_menu"] = "opened"
+    person["linkedin_check"]["observations"].append(
+        {"role": "menuitem", "label": "Connect", "enabled": True}
+    )
+    unavailable = no_linkedin_profile(candidate(2, routes=[]))
+    result = query(store, search, [person, unavailable])
+    assert result["ready"] == 1 and result["losses"]["no_route"] == 1
+    assert [route["channel"] for route in result["candidates"][0]["routes"]] == ["linkedin_connection"]
+    assert result["candidates"][1]["linkedin_check"] == unavailable["linkedin_check"]
+    assert outreach.get_outreach_review(store)[0]["channel"] == "linkedin_connection"
+
+
 def test_dot_can_correct_evidence_kind_before_spending_a_query(store):
     search = network.start_networking_search(store, target=1, search_limit=1)
     person = candidate(0)
@@ -142,7 +237,7 @@ def test_diverse_search_keeps_replenishing_without_credits_and_reports_losses(st
     assert len(lanes) == 3
 
     unsupported = [{"channel": "unknown", "verified": True, "free": True}]
-    route_failures = [candidate(i, routes=unsupported) for i in range(20)]
+    route_failures = [no_linkedin_profile(candidate(i, routes=unsupported)) for i in range(20)]
     weak_fit = [candidate(i, topic="Different field") for i in range(20, 40)]
     absent_evidence = [{**candidate(i), "evidence": []} for i in range(40, 60)]
     result = query(store, search, [*route_failures, *weak_fit, *absent_evidence])
@@ -185,6 +280,21 @@ def test_budget_exhaustion_and_identical_replay(store, monkeypatch):
     assert result["status"] == "exhausted" and result["limit_reasons"] == ["time_limit"]
     with pytest.raises(Problem, match="no longer available"):
         query(store, timed, [candidate(1)])
+
+
+def test_migration_preserves_previous_networking_query_replay_and_draft(store):
+    search = network.start_networking_search(store, target=1, search_limit=1)
+    person = candidate(1)
+    before = query(store, search, [person])
+    with store.tx() as db:
+        db.execute("ALTER TABLE networking_candidates DROP COLUMN linkedin_check")
+        db.execute("PRAGMA user_version=14")
+    store = Store(store.root)
+    after = network.save_contact_research(
+        store, search["id"], search["next_queries"][0]["id"], [person], "replay"
+    )
+    assert after == before
+    assert outreach.get_outreach_review(store)[0]["state"] == "review"
 
 
 def test_job_specific_prioritizes_exact_manager_and_ignores_generic_contacts(store):
@@ -287,13 +397,14 @@ def test_free_routes_menu_options_and_exact_duplicate_identities(store):
             "channel": "LinkedIn direct message",
             "recipient": linked_in,
             "evidence_url": linked_in,
-            "observation": "Message from profile menu",
+            "observation": "Message for free from profile menu",
             "verified": True,
             "free": True,
         },
     ]
     paid = candidate(2)
     paid["routes"][0]["free"] = False
+    paid = no_linkedin_profile(paid)
     duplicate_profile = {**candidate(3), "profiles": ["https://linkedin.com/in/EXAMPLE-CONTACT"]}
     duplicate_email = candidate(4)
     duplicate_email["routes"][0]["recipient"] = "CONTACT1@EXAMPLE.COM"
@@ -306,7 +417,7 @@ def test_free_routes_menu_options_and_exact_duplicate_identities(store):
                 "channel": "linkedin_direct_message",
                 "recipient": "https://www.linkedin.com/in/example-menu",
                 "evidence_url": "https://www.linkedin.com/in/example-menu",
-                "observation": "Message in More menu",
+                "observation": "Message for free in More menu",
                 "verified": True,
                 "free": True,
             }

@@ -485,8 +485,8 @@ function Preferences({ item: p }: { item: z.infer<typeof preferences> }) {
             hold_score: status.guided ? 80 : numberValue(f, 'hold_score'),
             daily_target: numberValue(f, 'daily_target'),
             min_score: numberValue(f, 'min_score'),
-            max_sources: numberValue(f, 'max_sources'),
-            max_grades: numberValue(f, 'max_grades'),
+            max_sources: status.guided ? p.max_sources : numberValue(f, 'max_sources'),
+            max_grades: status.guided ? p.max_grades : numberValue(f, 'max_grades'),
             workers: numberValue(f, 'workers'),
             browser_hosts: multiple(f, 'browser_hosts'),
             dot_hosts: multiple(f, 'dot_hosts'),
@@ -592,26 +592,43 @@ function Preferences({ item: p }: { item: z.infer<typeof preferences> }) {
       <details>
         <summary>Application destinations and browser routing</summary>
         <p>
-          Enter exact lowercase hosts, one per line. A separate permission is required for live applications.
-          Dot handles unfamiliar hosts and takes precedence over the local browser.
+          Enter exact permitted hosts, one per line. Playwright tries supported Greenhouse, Lever and Ashby
+          postings first. Dot handles interactive forms and any site you assign to it. Applying requires
+          separate permission.
         </p>
         <div className="form-grid">
           <List title="Permitted application hosts" name="approved_hosts" values={p.approved_hosts} />
-          <List title="Stable local forms" name="browser_hosts" values={p.browser_hosts} />
+          <List title="Additional Playwright hosts" name="browser_hosts" values={p.browser_hosts} />
           <List title="Prefer Dot" name="dot_hosts" values={p.dot_hosts} />
         </div>
       </details>
       <details>
         <summary>Search resources</summary>
+        {status.guided && (
+          <p>
+            Job Bot screens every enabled source. Codex reviews promising jobs in small batches until the
+            shortlist fills or the candidates run out.
+          </p>
+        )}
         <div className="form-grid">
-          <NumberInput name="max_sources" title="Sources per day" value={p.max_sources} min={1} max={250} />
-          <NumberInput
-            name="max_grades"
-            title="Daily grading limit"
-            value={p.max_grades}
-            min={1}
-            max={5000}
-          />
+          {!status.guided && (
+            <>
+              <NumberInput
+                name="max_sources"
+                title="Sources per day"
+                value={p.max_sources}
+                min={1}
+                max={250}
+              />
+              <NumberInput
+                name="max_grades"
+                title="Daily grading limit"
+                value={p.max_grades}
+                min={1}
+                max={5000}
+              />
+            </>
+          )}
           <NumberInput name="workers" title="Parallel workers" value={p.workers} min={1} max={8} />
         </div>
       </details>

@@ -8,7 +8,7 @@ from . import graph, knowledge, outreach, saic
 from .commands import tool
 from .config import fingerprint, policy, preferences
 from .db import dump, event, key, now, one, require, setting
-from .postings import canonical_url, identities, specific_link
+from .postings import ats_posting, canonical_url, identities, specific_link
 from .qualification import grade
 
 
@@ -104,9 +104,11 @@ def assess(db, job, confirmed):
         # Codex compares duties with target roles. Keep explicit title exclusions.
         prefs["roles"] = []
         office = re.sub(r"\b(hybrid|on[- ]?site)\b", "", job.get("location", ""), flags=re.I)
-        office = re.sub(r"[^a-z0-9]", "", office.casefold())
-        if office and any(
-            office == re.sub(r"[^a-z0-9]", "", place.casefold())
+        offices = {
+            re.sub(r"[^a-z0-9]", "", part) for part in re.split(r"\s+or\s+|[·;|/]", office.casefold())
+        } - {""}
+        if any(
+            re.sub(r"[^a-z0-9]", "", place.casefold()) in offices
             for place in setting(db, "local_exceptions", [])
             if place in prefs["locations"]
         ):
@@ -189,8 +191,20 @@ def same_opening(db, job, keys=None):
 def strategy(job, prefs):
     if job.get("manual"):
         return "manual"
-    host = urlsplit(job.get("apply_url") or job["url"]).hostname
-    if host in prefs["browser_hosts"] and host not in prefs["dot_hosts"]:
+    target = job.get("apply_url") or job["url"]
+    host = urlsplit(target).hostname
+    if host not in prefs["approved_hosts"] or host in prefs["dot_hosts"]:
+        return "dot"
+    board_hosts = {
+        "boards.greenhouse.io",
+        "job-boards.greenhouse.io",
+        "boards.eu.greenhouse.io",
+        "job-boards.eu.greenhouse.io",
+        "jobs.ashbyhq.com",
+        "jobs.lever.co",
+        "jobs.eu.lever.co",
+    }
+    if host in prefs["browser_hosts"] or (host in board_hosts and ats_posting(target)):
         return "browser"
     return "dot"
 

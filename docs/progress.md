@@ -29,3 +29,11 @@ The release checks include independent quota pauses, recovery after a rejected m
 The signed-in Windows rehearsal used four synthetic openings and one supported written answer. Both résumé choices matched the work, an excluded role stayed out and an unsupported mandatory skill required clarification. The SDK uses native subscription routing. A configured API endpoint stops the decision before the thread starts.
 
 See [the guided workflow](guided.md) for operating instructions. Account availability and real portal access are private installation checks.
+
+## Guided day follow-up
+
+- [x] Screen all enabled boards locally, balance employers and send a focused selection to signed-in Codex.
+- [x] Verify inbox ordering, additive Gmail labels, alert recognition and a simpler unmatched-mail review.
+- [x] Prefer Playwright where supported and hand off interactive forms safely.
+- [x] Require a LinkedIn check before closing an otherwise suitable contact without a route.
+- [x] Rehearse the combined workflow with temporary data and verify the installed service with submissions and outreach off.

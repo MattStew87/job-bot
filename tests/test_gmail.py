@@ -85,6 +85,44 @@ def _get(message_id, **options):
     return ("/messages/" + message_id, {"format": "full"}, _message(message_id, **options))
 
 
+def test_board_parent_authentication_only_counts_for_alert_labels(monkeypatch):
+    monkeypatch.setattr(gmail, "_ALERT_PARENTS", {"notifications.example.test": "example.test"})
+    raw = _message("abc", subject="Job alert", body="View more jobs")
+    headers = {h["name"]: h for h in raw["payload"]["headers"]}
+    headers["From"]["value"] = "jobs@notifications.example.test"
+    headers["Received"]["value"] = "from example.test by mx.google.com with UTF8SMTPS id 1"
+    result = headers["Authentication-Results"]
+    result["value"] = "mx.google.com; dmarc=pass header.from=example.test"
+    msg = gmail.parse_message(raw)
+    assert not msg["sender_verified"] and msg["alert_verified"]
+    result["value"] += ".invalid"
+    assert not gmail.parse_message(raw).get("alert_verified")
+    result["value"] = "mx.google.com; dmarc=fail header.from=example.test"
+    assert not gmail.parse_message(raw).get("alert_verified")
+
+
+def test_recent_alert_lookup_is_scoped_and_read_only():
+    transport = FakeAPI(
+        _profile(),
+        (
+            "/messages",
+            {
+                "q": "after:100 in:inbox {from:linkedin.com from:wellfound.com from:indeed.com "
+                'from:joinhandshake.com subject:"job alert" subject:"new jobs" subject:"recommended jobs"}',
+                "maxResults": 50,
+                "includeSpamTrash": False,
+            },
+            {"messages": [{"id": "abc"}, {"id": "abc"}, {"id": "archived"}]},
+        ),
+        ("/labels", {}, {"labels": [{"type": "user", "name": "Job Alerts", "id": "Label_55"}]}),
+        _get("abc", subject="Job alert for data engineers", labels=["INBOX", "Label_55"]),
+        _get("archived", labels=["UNREAD"]),
+    )
+    [message] = gmail.GmailClient(transport, ACCOUNT).recent_alert_candidates(100, "Job alerts")
+    assert message["alert_labeled"] is True
+    assert message["id"] == "abc" and not transport.responses
+
+
 def test_full_scan_and_partial_history_resume_without_discarding_new_mail():
     transport = FakeAPI(
         _profile(),

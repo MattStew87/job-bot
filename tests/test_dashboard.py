@@ -604,36 +604,28 @@ def ambiguous_records(store):
         )
 
 
-def test_selected_review_excerpts_and_private_handoffs_on_mobile(ambiguous_records, dashboard, store):
-    import json
-
+def test_qualification_and_inbox_keep_manual_review_controls_on_mobile(
+    ambiguous_records, dashboard, store
+):
     from jobbot import inbox, models
 
     p = dashboard
     p.set_viewport_size({"width": 390, "height": 844})
     p.get_by_role("button", name="Roles to assess 1").click()
     p.get_by_role("button", name="Example Works", exact=False).click()
-    for purpose, choice in (("qualification", "Gap"), ("inbox", "Please schedule an interview")):
-        if purpose == "inbox":
-            p.keyboard.press("Escape")
-            goto(p, "Overview")
-            p.get_by_role("button", name="Inbox matches to review 1").click()
-            p.get_by_role("button", name="Interview invitation", exact=False).click()
-        p.get_by_role("button", name="Review with selected evidence").click()
-        export = p.get_by_role("button", name="Prepare for Dot")
-        expect(export).to_be_disabled()
-        selected = p.get_by_role("checkbox", name=choice, exact=False)
-        selected.check()
-        export.click()
-        output = p.get_by_label("Private handoff")
-        expect(output).to_be_visible()
-        payload = json.loads(output.input_value())
-        assert payload["advisory_only"] and payload["purpose"] == purpose
-        assert len(payload["item"]["evidence"]) == 1 and "@" not in str(payload)
-        expect(p.get_by_role("button", name="Request paid review")).to_have_count(0)
-        fits(p)
-        selected.uncheck()
-        expect(output).to_have_count(0)
+    expect(p.get_by_role("button", name="Check your profile")).to_be_visible()
+    expect(p.get_by_role("button", name="Review with selected evidence")).to_have_count(0)
+    fits(p)
+    p.keyboard.press("Escape")
+    goto(p, "Overview")
+    p.get_by_role("button", name="Inbox matches to review 1").click()
+    message = p.get_by_role("button", name="Interview invitation", exact=False)
+    expect(message.get_by_text("Received", exact=False)).to_be_visible()
+    message.click()
+    expect(p.get_by_role("button", name="Review with selected evidence")).to_have_count(0)
+    expect(p.get_by_role("button", name="Link to job")).to_be_visible()
+    expect(p.get_by_role("button", name="Dismiss")).to_be_visible()
+    fits(p)
     assert not models.model_usage(store)["attempts"]
     assert inbox.list_mail(store, review=True)[0]["job_id"] is None
 

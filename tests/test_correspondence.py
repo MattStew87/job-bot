@@ -2,7 +2,7 @@ import pytest
 from factory import configured
 from test_delivery import ACCOUNT, activate
 from test_inbox import Mailbox, letter, uncertain
-from test_network import candidate, query
+from test_network import candidate, no_linkedin_profile, query
 from test_outreach import approved, consume, drafts, reserve
 
 from jobbot import applications, delivery, inbox, network, outreach
@@ -183,7 +183,9 @@ def test_manual_route_requires_exact_individual_email(store, recipient, observat
     person = candidate(1)
     person["routes"][0].update(recipient=recipient, observation=observation)
     search = network.start_networking_search(store, target=1)
-    assert query(store, search, [person])["ready"] == 0
+    with pytest.raises(Problem, match="LinkedIn check"):
+        query(store, search, [person])
+    assert query(store, search, [no_linkedin_profile(person)])["ready"] == 0
 
 
 def test_full_individual_email_preserves_punctuation(store):

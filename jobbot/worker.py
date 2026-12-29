@@ -3,15 +3,25 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import applications, browser, delivery, discovery, graph, inbox, network, scheduler
+from . import applications, browser, delivery, discovery, graph, inbox, jobs, network, scheduler
 from .config import authorized, preferences
 from .db import Problem, Store, event, key, now, rows, save_setting, setting
 
 
 def next_browser(store, owner):
     with store.tx() as db:
-        if not authorized(db):
+        if setting(db, "paused") or setting(db, "restored") or not authorized(db):
             return None
+        prefs = preferences(db)
+        for app in rows(
+            db,
+            """SELECT a.* FROM applications a JOIN nodes n ON a.node_id=n.id
+                  JOIN runs r ON n.run_id=r.id WHERE a.strategy='dot' AND a.stage='ready'
+                  AND a.failures=0 AND n.state='waiting_dot' AND n.due<=?
+                  AND r.control='active' AND r.used<r.budget""",
+            (now(),),
+        ):
+            jobs.sync_route(db, app, jobs.job_data(db, app["job_id"]), prefs)
         for node in rows(
             db,
             """SELECT n.subject,n.id FROM nodes n JOIN runs r ON r.id=n.run_id

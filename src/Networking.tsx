@@ -94,6 +94,13 @@ const candidates = session.extend({
       draft_state: text.nullable(),
       evidence: z.array(evidence),
       routes: z.array(route),
+      linkedin_check: z
+        .object({
+          status: z.enum(['inspected', 'profile_not_found', 'unable_to_check']),
+          reason: text.optional(),
+          source_url: text.optional(),
+        })
+        .nullable(),
     }),
   ),
   next_queries: z.array(z.object({ id: text, terms: text })),
@@ -779,7 +786,7 @@ function Prospects({ id }: { id: string }) {
           <div className="inline wrap">
             {losses.map(([key, n]) => (
               <Badge key={key} value="neutral">
-                {pretty(key)} · {n}
+                {label(key)} · {n}
               </Badge>
             ))}
           </div>
@@ -815,6 +822,16 @@ function Prospects({ id }: { id: string }) {
                 </div>
               </div>
               <ResearchEvidence sources={c.evidence} routes={c.routes} />
+              {c.linkedin_check && c.routes.length === 0 && (
+                <small>
+                  {c.linkedin_check.status === 'inspected'
+                    ? 'LinkedIn profile checked'
+                    : c.linkedin_check.status === 'profile_not_found'
+                      ? 'LinkedIn profile not found'
+                      : 'LinkedIn check unavailable'}
+                  {c.linkedin_check.reason && ` · ${c.linkedin_check.reason}`}
+                </small>
+              )}
             </div>
           ))}
           <Pager offset={offset} total={s.found} size={pageSize} move={move} />

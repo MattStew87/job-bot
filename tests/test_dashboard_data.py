@@ -135,7 +135,7 @@ def test_network_review_pages_bind_exact_items_and_today_count(store):
 
 
 def test_daily_brief_uses_current_outcomes_and_omits_research_contacts_and_queries(store):
-    from test_network import candidate, query
+    from test_network import candidate, no_linkedin_profile, query
 
     from jobbot import network, scheduler
 
@@ -156,7 +156,7 @@ def test_daily_brief_uses_current_outcomes_and_omits_research_contacts_and_queri
     )
     daily = network.start_daily_networking(store)
     details = network.get_networking_targets(store, daily["id"])
-    query(store, details, [candidate(1), candidate(2, routes=[])])
+    query(store, details, [candidate(1), no_linkedin_profile(candidate(2, routes=[]))])
     recap = dispatch(store, "get_daily_summary", {})
     progress = recap["networking"]
     assert progress["status"] == "exhausted"

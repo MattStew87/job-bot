@@ -227,6 +227,12 @@ def run_page(store, lease, page, endpoint, wait_ms):
         )
     if state["status"] == "access_restricted":
         return "restricted", "This platform requires interactive access."
+    if forms.script_driven(page):
+        return (
+            "technical",
+            "The employer page uses executable scripts. Inspect the actual, conditional controls "
+            "in a connected browser before filling or submitting this opening.",
+        )
     if state["status"] == "closed" and not re.search(
         r"(^|\.)(linkedin|indeed)\.", urlsplit(endpoint.url).hostname
     ):
@@ -238,12 +244,6 @@ def run_page(store, lease, page, endpoint, wait_ms):
     with store.tx(write=False) as db:
         posting = jobs.job_data(db, job_id)
         guided = setting(db, "guided", False)
-    if guided and forms.script_driven(page):
-        return (
-            "technical",
-            "The employer page uses executable scripts. Inspect the actual, conditional controls "
-            "in a connected browser before filling or submitting this opening.",
-        )
     normalize = knowledge.normalize
     require(
         state["description"]

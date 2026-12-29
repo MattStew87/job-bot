@@ -250,7 +250,7 @@ def stamp(db, job):
     )
 
 
-def rerank(store, lease, ranked):
+def rerank(store, lease, ranked, *, target=None):
     from . import jobs, signed_codex
 
     run = lease["run_id"]
@@ -260,6 +260,7 @@ def rerank(store, lease, ranked):
         prefs = preferences(db)
         referrals = {jobs.employer_id(x) for x in prefs["referral_companies"]}
         notes = setting(db, "referral_notes", {})
+        floors = setting(db, "employer_floors", {})
         requests = {}
         records = []
         for listing in ranked:
@@ -291,29 +292,37 @@ def rerank(store, lease, ranked):
             requests[cache] = item
             records.append((listing, cache, stamp(db, job)))
         answers = {k: Assessment.model_validate(v) for k in requests if (v := setting(db, k))}
-    missing = [(k, v) for k, v in requests.items() if k not in answers]
-    for start in range(0, len(missing), 4):
+    qualified = 0
+    for start in range(0, len(records), 4):
+        batch = records[start : start + 4]
+        missing = [(key, requests[key]) for _, key, _ in batch if key not in answers]
         with store.tx() as db:
             graph.owned(db, lease["id"], lease["token"])
             db.execute("UPDATE nodes SET expires=? WHERE id=?", (now() + 900, lease["id"]))
-        try:
-            fresh = request(store, run, missing[start : start + 4], evidence, criteria)
-        except Deferred:
-            raise
-        except Problem as exc:
-            raise DecisionFailure(
-                "Codex could not return a verified assessment. The search is saved."
-            ) from exc
-        with store.tx() as db:
-            graph.owned(db, lease["id"], lease["token"])
-            for k, value in fresh.items():
-                save_setting(db, k, value.model_dump())
-        answers.update(fresh)
-    for listing, cache, mark in records:
-        job = listing.job
-        employer = jobs.employer_id(job["company"])
-        referral = notes.get(employer, "Known employer referral") if employer in referrals else ""
-        listing.rank = bind(answers[cache], tracks, run, job, mark, referral)
-        listing.grade = combine(listing.grade, listing.rank)
+        if missing:
+            try:
+                fresh = request(store, run, missing, evidence, criteria)
+            except Deferred:
+                raise
+            except Problem as exc:
+                raise DecisionFailure(
+                    "Codex could not return a verified assessment. The search is saved."
+                ) from exc
+            with store.tx() as db:
+                graph.owned(db, lease["id"], lease["token"])
+                for k, value in fresh.items():
+                    save_setting(db, k, value.model_dump())
+            answers.update(fresh)
+        for listing, cache, mark in batch:
+            job = listing.job
+            employer = jobs.employer_id(job["company"])
+            referral = notes.get(employer, "Known employer referral") if employer in referrals else ""
+            listing.rank = bind(answers[cache], tracks, run, job, mark, referral)
+            listing.grade = combine(listing.grade, listing.rank)
+            floor = max(prefs["min_score"], floors.get(employer, 0))
+            if listing.grade["decision"] == "eligible" and listing.grade["score"] >= floor:
+                qualified += 1
+        if target is not None and qualified >= target:
+            break
     ranked.sort(key=lambda x: x.job.get("posted_at", ""), reverse=True)
     ranked.sort(key=lambda x: x.grade["score"] if x.grade else -1, reverse=True)

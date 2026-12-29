@@ -16,7 +16,9 @@ _ADDRESS = re.compile(
 )
 _ATS_DOMAINS = ("greenhouse-mail.io", "ashbyhq.com", "lever.co", "myworkday.com", "smartrecruiters.com")
 _LINKEDIN_DOMAIN = "linkedin.com"
-_BOARD_DOMAINS = ("wellfound.com", "joinhandshake.com", _LINKEDIN_DOMAIN, "indeed.com")
+_WELLFOUND_DOMAIN = "wellfound.com"
+_HANDSHAKE_DOMAIN = "joinhandshake.com"
+_BOARD_DOMAINS = (_WELLFOUND_DOMAIN, _HANDSHAKE_DOMAIN, _LINKEDIN_DOMAIN, "indeed.com")
 _PERSONAL_MAIL = {
     "gmail.com",
     "googlemail.com",
@@ -125,6 +127,11 @@ _OUTCOMES = (
 )
 _ALERT = re.compile(
     r"\b(?:job alerts?|recommended jobs|new jobs|jobs (?:for you|matching|that match)|jobs digest)\b",
+    re.I,
+)
+_WELLFOUND_ALERT = re.compile(r"^new job:\s+.+\s+[-–—]\s+wellfound$", re.I)
+_LINKEDIN_ALERT = re.compile(
+    r"^(?:you may be a fit for .+\s+[-–—]\s+actively recruiting|.+\s+at\s+.+\s+and\s+\d+\s+more jobs?)$",
     re.I,
 )
 _DIRECT_RECRUITER = re.compile(
@@ -246,6 +253,23 @@ def possible_update(message: dict) -> bool:
     )
 
 
+def _board_alert(sender, subject, body):
+    if not subject:
+        return False
+    text = " ".join(body.casefold().split())
+    if _within(sender, _WELLFOUND_DOMAIN):
+        return bool(_WELLFOUND_ALERT.fullmatch(subject))
+    if _within(sender, _LINKEDIN_DOMAIN):
+        return bool(_LINKEDIN_ALERT.fullmatch(subject)) or (
+            "job alert" in text and "view job" in text and "see all jobs" in text
+        )
+    if _within(sender, _HANDSHAKE_DOMAIN):
+        return ("job recommendations" in text and "view job" in text) or (
+            "new matches for your" in text and "view more jobs" in text
+        )
+    return False
+
+
 def classify(message: dict) -> str:
     subject, body = _text(message)
     if message.get("verification") is True or contains_verification(subject, body):
@@ -265,6 +289,8 @@ def classify(message: dict) -> str:
         return "other"
     if outcomes:
         return outcomes[0]
+    if _board_alert(_domain(message.get("sender", "")), subject, body):
+        return "alert"
     text = subject + "\n" + body
     if _DIRECT_RECRUITER.search(text):
         return "recruiter"

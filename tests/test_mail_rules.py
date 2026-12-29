@@ -126,6 +126,50 @@ def test_promotional_subjects_only_suppress_generic_recruiting_content(sender, s
     assert classify({"sender": sender, "subject": subject, "body": body}) == kind
 
 
+@pytest.mark.parametrize(
+    ("sender", "subject", "body", "kind"),
+    [
+        ("synthetic@wellfound.test", "New job: Analyst and 4 more matches - Wellfound", "", "alert"),
+        (
+            "synthetic@linkedin.test",
+            "You may be a fit for the Analyst role - Actively recruiting",
+            "Explore this opportunity.",
+            "alert",
+        ),
+        ("synthetic@linkedin.test", "Data Engineer at Example and 12 more jobs", "", "alert"),
+        ("synthetic@example.test", "Data Engineer at Example and 12 more jobs", "", "other"),
+        (
+            "synthetic@linkedin.test.example.test",
+            "Data Engineer at Example and 12 more jobs",
+            "",
+            "other",
+        ),
+        (
+            "synthetic@wellfound.test",
+            "New job: Analyst and 4 more matches - Wellfound",
+            "We have received your application for the Analyst role.",
+            "receipt",
+        ),
+        (
+            "synthetic@linkedin.test",
+            "You may be a fit for the Analyst role - Actively recruiting",
+            "We invite you to interview for the Analyst role.",
+            "interview",
+        ),
+        (
+            "synthetic@linkedin.test",
+            "Data Engineer at Example and 12 more jobs",
+            "We have decided not to move forward with your application.",
+            "rejection",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("linkedin_domain")
+def test_board_alert_subjects_preserve_outcomes(sender, subject, body, kind, monkeypatch):
+    monkeypatch.setattr("jobbot.mail_rules._WELLFOUND_DOMAIN", "wellfound.test")
+    assert classify({"sender": sender, "subject": subject, "body": body}) == kind
+
+
 def test_matches_unique_role_with_employer_and_application_evidence(msg, job):
     assert classify(msg) == "receipt"
     assert match(msg, [job]) == "job1"
@@ -135,6 +179,20 @@ def test_matches_unique_role_with_employer_and_application_evidence(msg, job):
     assert match(msg, [job, {**job, "id": "job2"}]) is None
     assert match({**msg, "sender": "jobs@example.com.untrusted.test"}, [job]) is None
     assert match(msg, [{**job, "title": "Senior Software Engineer"}]) is None
+
+
+@pytest.mark.usefixtures("linkedin_domain")
+def test_board_digests_with_only_a_role_as_subject(monkeypatch):
+    monkeypatch.setattr("jobbot.mail_rules._HANDSHAKE_DOMAIN", "handshake.test")
+    for sender, body in [
+        ("jobs@linkedin.test", "Your job alert. View job. See all jobs"),
+        ("jobs@notifications.handshake.test", "New job. View job. Job recommendations"),
+        ("jobs@notifications.handshake.test", "New matches for your search. View more jobs"),
+    ]:
+        msg = {"subject": "Data Engineer at Example", "sender": sender, "body": body}
+        assert classify(msg) == "alert"
+        assert classify({**msg, "sender": "fake@example.test"}) == "other"
+        assert classify({**msg, "subject": "Re: Data Engineer"}) == "other"
 
 
 def test_thread_and_requisition_evidence_fail_closed_on_conflict(msg, job):

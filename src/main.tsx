@@ -12,6 +12,7 @@ import {
   Play,
   RefreshCw,
   Settings2,
+  Tags,
   Users,
   X,
 } from 'lucide-react'
@@ -164,7 +165,7 @@ function Dashboard() {
     applications || outreach || models
       ? 'Permissions active'
       : labels
-        ? 'Gmail labels only'
+        ? 'Gmail labeling on'
         : 'Live actions off'
   return (
     <Workspace.Provider value={{ status, go, inspect: setJob, tick, revision, changed }}>
@@ -184,10 +185,14 @@ function Dashboard() {
           </nav>
           <div className="sidebar-foot">
             <button className="shield" onClick={() => go('Settings', 'permissions')}>
-              <LockKeyhole size={16} />
+              {labels && !applications && !outreach && !models ? <Tags size={16} /> : <Settings2 size={16} />}
               <span>
                 {permissionLabel}
-                <small>Manage permissions</small>
+                <small>
+                  {labels && !applications && !outreach && !models
+                    ? 'Applying and sending off'
+                    : 'Manage permissions'}
+                </small>
               </span>
             </button>
             <button className="quiet" onClick={() => control('logout')} disabled={pending}>

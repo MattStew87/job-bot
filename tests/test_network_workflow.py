@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 
 import pytest
 from factory import configured, queued
-from test_network import candidate
+from test_network import candidate, no_linkedin_profile
 
 from jobbot import graph, jobs, network, outreach, scheduler, system
 from jobbot.commands import dispatch
@@ -108,6 +108,7 @@ def test_invented_topic_and_partial_address_do_not_become_drafts(store):
     person["evidence"][0]["topic"] = "Published breakthrough"
     other = candidate(161)
     other["routes"][0]["observation"] = "Listed as contact Xcontact161@example.com"
+    other = no_linkedin_profile(other)
     token = graph.claim_task(store, search["node_id"], "fixture")["token"]
     result = network.save_contact_research(
         store, search["id"], search["next_queries"][0]["id"], [person, other], token
@@ -162,7 +163,15 @@ def test_unpaid_only_rule_survives_manual_route_labels(store):
         "observation": "Message with Premium InMail",
     }
     token = graph.claim_task(store, search["node_id"], "fixture")["token"]
+    person = candidate(9, routes=[route])
+    person["linkedin_check"] = {
+        "status": "inspected",
+        "source_url": route["evidence_url"],
+        "observed_name": person["name"],
+        "more_menu": "absent",
+        "observations": [{"role": "button", "label": "Send InMail", "enabled": True}],
+    }
     result = network.save_contact_research(
-        store, search["id"], search["next_queries"][0]["id"], [candidate(9, routes=[route])], token
+        store, search["id"], search["next_queries"][0]["id"], [person], token
     )
     assert result["losses"]["paid_route"] == 1
