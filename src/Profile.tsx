@@ -2,7 +2,7 @@ import { useDeferredValue, useState, type ReactNode } from 'react'
 import { Check, FileText, PencilLine, Plus, X } from 'lucide-react'
 import { z } from 'zod'
 import { call, dateLabel, docSchema, pretty } from './client'
-import { Alert, Badge, Empty, FileLink, Find, Loading, useAction, useQuery } from './ui'
+import { Alert, Badge, Empty, FileLink, Find, Loading, useAction, useApp, useQuery } from './ui'
 
 const str = z.string(),
   num = z.number(),
@@ -58,7 +58,13 @@ const preferences = z.object({
   dot_hosts: tags,
   approved_hosts: tags,
 })
-const settings = z.object({ profile, preferences, documents: z.array(docSchema), resume: str.nullable() })
+const settings = z.object({
+  profile,
+  preferences,
+  documents: z.array(docSchema),
+  resume: str.nullable(),
+  resume_tracks: z.object({ ai: str, general: str }).nullish(),
+})
 const networking = z.object({
   schools: tags,
   affiliations: tags,
@@ -455,6 +461,7 @@ function ProfileForm({ item: p }: { item: z.infer<typeof profile> }) {
 }
 
 function Preferences({ item: p }: { item: z.infer<typeof preferences> }) {
+  const { status } = useApp()
   return (
     <Form
       button="Save preferences"
@@ -475,7 +482,7 @@ function Preferences({ item: p }: { item: z.infer<typeof preferences> }) {
             employer_total_limit: numberValue(f, 'employer_total_limit'),
             priority_companies: multiple(f, 'priority_companies'),
             referral_companies: multiple(f, 'referral_companies'),
-            hold_score: numberValue(f, 'hold_score'),
+            hold_score: status.guided ? 80 : numberValue(f, 'hold_score'),
             daily_target: numberValue(f, 'daily_target'),
             min_score: numberValue(f, 'min_score'),
             max_sources: numberValue(f, 'max_sources'),
@@ -566,8 +573,9 @@ function Preferences({ item: p }: { item: z.infer<typeof preferences> }) {
       <details>
         <summary>Networking holds</summary>
         <p>
-          Hold every eligible referral opportunity. For priority employers, also require the minimum score
-          below. Holds need explicit release.
+          {status.guided
+            ? 'Wait for a credible referral only at 80 or higher. Release each hold yourself.'
+            : 'Hold every eligible referral opportunity. For priority employers, also require the minimum score below. Holds need explicit release.'}
         </p>
         <div className="form-grid">
           <List title="Priority employers" name="priority_companies" values={p.priority_companies} />
@@ -576,7 +584,9 @@ function Preferences({ item: p }: { item: z.infer<typeof preferences> }) {
             name="referral_companies"
             values={p.referral_companies}
           />
-          <NumberInput name="hold_score" title="Priority hold score" value={p.hold_score} max={100} />
+          {!status.guided && (
+            <NumberInput name="hold_score" title="Priority hold score" value={p.hold_score} max={100} />
+          )}
         </div>
       </details>
       <details>
@@ -686,12 +696,55 @@ export function ResearchSettings() {
 
 function Documents({ data }: { data: z.infer<typeof settings> }) {
   const action = useAction()
+  const tracks = data.resume_tracks
+  const available = data.documents.filter((doc) => doc.kind === 'resume' && doc.approved)
+  function assigned(id: string) {
+    if (!tracks) return data.resume === id ? 'In use' : null
+    if (id === tracks.ai && id === tracks.general) return 'Both roles'
+    return id === tracks.ai ? 'AI implementation' : id === tracks.general ? 'General' : ''
+  }
   return (
     <div className="stack">
       <p>
-        Upload a PDF up to 10 MB. Review it before approval. Choosing a résumé turns off application
-        permission until you review it again.
+        Upload a PDF up to 10 MB. Review it before approval.{' '}
+        {tracks
+          ? 'Codex chooses the résumé for each opening.'
+          : 'Choosing a résumé turns off application permission until you review it again.'}
       </p>
+      {tracks && (
+        <details>
+          <summary>Change résumé choices</summary>
+          <p>Saving changes disables applications and rechecks pending recommendations.</p>
+          <form
+            className="stack"
+            key={JSON.stringify(tracks)}
+            onSubmit={(e) => {
+              e.preventDefault()
+              const form = new FormData(e.currentTarget)
+              void action.submit(
+                'set_resume_tracks',
+                { ai_resume: form.get('ai'), general_resume: form.get('general') },
+                'Résumé choices saved',
+              )
+            }}
+          >
+            {(['ai', 'general'] as const).map((key) => (
+              <label key={key}>
+                {key === 'ai' ? 'AI implementation' : 'Software and data'}
+                <select required name={key} defaultValue={tracks[key]}>
+                  <option value="">Choose approved PDF</option>
+                  {available.map((doc) => (
+                    <option key={doc.id} value={doc.id}>
+                      {doc.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+            <button disabled={action.busy}>Save résumé choices</button>
+          </form>
+        </details>
+      )}
       <form
         className="inset stack"
         onSubmit={async (e) => {
@@ -742,10 +795,10 @@ function Documents({ data }: { data: z.infer<typeof settings> }) {
             </small>
           </div>
           <div className="inline wrap">
-            {data.resume === doc.id ? (
-              <Badge value="applied">In use</Badge>
+            {assigned(doc.id) && doc.approved ? (
+              <Badge value="applied">{assigned(doc.id)}</Badge>
             ) : (
-              (!doc.approved || doc.kind === 'resume') && (
+              (!doc.approved || (!tracks && doc.kind === 'resume')) && (
                 <button
                   disabled={action.busy}
                   onClick={() =>
@@ -757,7 +810,7 @@ function Documents({ data }: { data: z.infer<typeof settings> }) {
                   }
                 >
                   <Check size={14} />
-                  {doc.kind === 'resume' ? 'Use résumé' : 'Approve'}
+                  {doc.kind === 'resume' && !tracks ? 'Use résumé' : 'Approve'}
                 </button>
               )
             )}

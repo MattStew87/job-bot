@@ -212,7 +212,7 @@ def valid_result(result, prepared):
 
 
 def compose(store, prepared):
-    from .intelligence import Deferred, decide
+    from .intelligence import Deferred, decide, redact
 
     prompt = (
         "Interpret one employer's written application field. Write the candidate's own concise, truthful "
@@ -224,7 +224,7 @@ def compose(store, prepared):
         "experience from a mere skill listing. Ask the owner by returning status unknown, an empty answer and "
         "no citations whenever the field is ambiguous, requires a decision, or the evidence is insufficient. "
         "A supported answer must fully answer the question from the supplied facts. "
-        + dump({k: prepared[k] for k in ("field", "role", "items")})
+        + dump(redact({k: prepared[k] for k in ("field", "role", "items")}))
     )
     try:
         return decide(store, prepared["run_id"], prompt, SCHEMA)

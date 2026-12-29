@@ -92,7 +92,7 @@ def test_automatic_application_opt_in_and_pause_override_are_scoped(store):
     with store.tx() as db:
         save_setting(
             db,
-            "usage_pause",
+            "usage_pause:" + run,
             {"run_id": run, "reason": "20% left", "overridable": True, "resets_at": None},
         )
         assert not shortlist.authorized(db, job)

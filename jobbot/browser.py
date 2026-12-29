@@ -298,7 +298,7 @@ def execute(store, lease, browser, *, transport=direct_request, wait_ms=15000):
         with store.tx() as db:
             current = apps.lease_for(db, job_id, token)
             require(not jobs.outstanding(db, job_id), "Reconcile the existing attempt.")
-            reset = setting(db, "usage_pause", {}).get("resets_at")
+            reset = setting(db, "usage_pause:" + current["run_id"], {}).get("resets_at")
             from . import graph
 
             graph.transition(

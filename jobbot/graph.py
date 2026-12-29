@@ -152,7 +152,7 @@ def expire(db):
 
 
 _IN_SCOPE = """
-    (r.kind<>'supplement' OR json_extract(r.params,'$.search') IS NULL OR EXISTS (
+    (r.kind NOT IN ('supplement','assessment') OR json_extract(r.params,'$.search') IS NULL OR EXISTS (
         SELECT 1 FROM runs daily WHERE daily.id=json_extract(r.params,'$.search')
           AND daily.kind='daily' AND daily.control IN ('active','complete')))
     AND (n.step<>'research' OR NOT EXISTS (
@@ -256,7 +256,7 @@ def control_run(store, run_id: str, action: Literal["pause", "resume", "cancel"]
             if run["kind"] == "daily":
                 for child in rows(
                     db,
-                    """SELECT id FROM runs WHERE kind='supplement'
+                    """SELECT id FROM runs WHERE kind IN ('supplement','assessment')
                     AND control IN ('active','paused') AND json_extract(params,'$.search')=?""",
                     (run_id,),
                 ):

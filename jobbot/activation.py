@@ -139,7 +139,7 @@ def save_provider_key(store):
 
 def quarantine(db):
     save_setting(db, "automatic_applications", False)
-    db.execute("DELETE FROM settings WHERE name LIKE 'usage_override:%' OR name='usage_pause'")
+    db.execute("DELETE FROM settings WHERE name LIKE 'usage_override:%' OR name LIKE 'usage_pause:%'")
     save_setting(db, "worker", {})
     save_setting(db, "shutdown", None)
     save_setting(db, "mail_requested", False)

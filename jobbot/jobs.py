@@ -406,6 +406,9 @@ def reassess_job(store, job_id: str):
             "Reassess an unattempted posting.",
         )
         result = refresh_grade(db, job_id)
+        from .discovery import schedule_opening
+
+        schedule_opening(db, job_id)
         event(db, "posting_reassessed", job_id, decision=result["decision"], score=result["score"])
         return result
 
@@ -415,6 +418,12 @@ def import_url(store, url: str, company: str = ""):
     from .readers import import_posting
 
     return import_job(store, import_posting(url, company=company))
+
+
+def fit_floor(db, job, default):
+    if not setting(db, "guided", False) or job.get("manual"):
+        return default
+    return max(default, setting(db, "employer_floors", {}).get(employer_id(job["company"]), 0))
 
 
 def hold_reason(job, result, prefs):
@@ -451,7 +460,7 @@ def queue_application(db, job_id):
     prefs = preferences(db)
     result = refresh_grade(db, job_id)
     require(
-        result["decision"] == "eligible" and result["score"] >= prefs["min_score"],
+        result["decision"] == "eligible" and result["score"] >= fit_floor(db, job, prefs["min_score"]),
         "Check eligibility and score.",
     )
     route = strategy(job, prefs)

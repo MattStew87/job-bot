@@ -665,3 +665,43 @@ def test_draft_and_citations_follow_selected_opening_in_grouped_questions(realis
     expect(p.get_by_label("Your answer")).to_have_value("Draft for job 2")
     p.get_by_role("radio", name="Use answer for").first.check()
     expect(p.get_by_label("Your answer")).to_have_value("Draft for job 1")
+
+
+@pytest.fixture
+def guided_recommendation(store, monkeypatch):
+    from factory import posting
+    from test_discovery import drain
+    from test_guided_day import setup
+    from test_guided_ranking import response
+
+    from jobbot import discovery, intelligence
+
+    setup(store)
+    monkeypatch.setattr(intelligence, "decide", response)
+    discovery.start_daily_search(store)
+    drain(store, lambda _: [posting()])
+
+
+def test_guided_shortlist_and_both_documents(guided_recommendation, dashboard, store):
+    from jobbot import shortlist
+
+    p = dashboard
+    p.set_viewport_size({"width": 390, "height": 844})
+    expect(p.get_by_role("heading", name="Application shortlist")).to_be_visible()
+    fits(p)
+    p.get_by_role("checkbox", name="Select Systems Engineer at Example Works").check()
+    p.get_by_role("button", name="Approve 1 selected").click()
+    expect(p.get_by_text("Approval saved")).to_be_visible()
+    assert shortlist.get_shortlist(store)["jobs"][0]["approved"]
+    assert not system_status(store)["permissions"]["applications"]
+    p.get_by_role("button", name="Revoke", exact=True).click()
+    expect(p.get_by_text("Approval saved")).to_have_count(0)
+    goto(p, "Settings")
+    p.get_by_label("Settings section").select_option("documents")
+    expect(p.locator(".badge").filter(has_text="AI implementation")).to_be_visible()
+    expect(p.get_by_text("General", exact=True)).to_be_visible()
+    fits(p)
+    p.get_by_text("Change résumé choices").click()
+    expect(p.locator('select[name="ai"] option:checked')).to_have_text("Implementation.pdf")
+    expect(p.locator('select[name="general"] option:checked')).to_have_text("Resume.pdf")
+    fits(p)

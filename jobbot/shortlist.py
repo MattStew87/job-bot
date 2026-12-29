@@ -1,10 +1,11 @@
 """Owner decisions for guided applications, bound to the current ranking and opening."""
 
+import json
 from urllib.parse import urlsplit
 
 from . import config, graph, jobs
 from .commands import tool
-from .db import Problem, event, one, require, rows, save_setting, setting
+from .db import Problem, dump, event, one, require, rows, save_setting, setting
 
 
 def guided(db):
@@ -50,6 +51,8 @@ def _selection(db, job_id):
     rank = _rank(db, job_id)
     if not rank:
         return None
+    if one(db, "SELECT 1 FROM runs WHERE id=? AND control IN ('cancelled','paused')", (rank["run_id"],)):
+        return None
     saved = one(db, "SELECT 1 FROM jobs WHERE id=?", (job_id,))
     if not saved:
         return None
@@ -61,7 +64,9 @@ def _selection(db, job_id):
     if job.get("manual") or job.get("closed") or job.get("possible_repost"):
         return None
     grade = jobs.preview_grade(db, job, job_id)
-    if grade["decision"] != "eligible" or grade["score"] < config.preferences(db)["min_score"]:
+    if grade["decision"] != "eligible" or grade["score"] < jobs.fit_floor(
+        db, job, config.preferences(db)["min_score"]
+    ):
         return None
     return job, rank, _revision(db, job_id, job, rank)
 
@@ -109,6 +114,41 @@ def _queue_issue(db, app, job, rank):
     return None
 
 
+def _contacts(db):
+    """Use the latest known interaction per contact and employer, without sharing message bodies."""
+    history = {}
+    for row in db.execute("""
+        SELECT c.company,c.contact_id,c.name,c.relationship,d.state,d.updated,
+            EXISTS(SELECT 1 FROM networking_replies r WHERE r.conversation_id=v.id) AS replied
+        FROM networking_candidates c JOIN networking_conversations v ON v.contact_id=c.contact_id
+        JOIN outreach_drafts d ON d.conversation_id=v.id ORDER BY d.updated DESC,d.rowid DESC"""):
+        team = history.setdefault(jobs.employer_id(row["company"]), {})
+        team.setdefault(
+            row["name"].casefold(),
+            dict(
+                name=row["name"],
+                relationship=row["relationship"],
+                state="replied" if row["replied"] else row["state"],
+                updated=row["updated"],
+            ),
+        )
+    for (raw,) in db.execute(
+        "SELECT record FROM legacy_records WHERE category='contacts' ORDER BY rowid DESC"
+    ):
+        contact = json.loads(raw)
+        team = history.setdefault(jobs.employer_id(contact.get("company", "")), {})
+        team.setdefault(
+            contact["name"].casefold(),
+            dict(
+                name=contact["name"],
+                relationship=contact.get("role", ""),
+                state="archived",
+                updated=contact.get("updated_at"),
+            ),
+        )
+    return {key: list(team.values())[:5] for key, team in history.items()}
+
+
 def _items(db, run_id=None):
     if not guided(db):
         return []
@@ -124,6 +164,7 @@ def _items(db, run_id=None):
              )""",
     )
     result = []
+    contacts = _contacts(db) if active else {}
     for app in active:
         job_id = app["job_id"]
         selection = _selection(db, job_id)
@@ -146,6 +187,18 @@ def _items(db, run_id=None):
                 "company": job["company"],
                 "title": job["title"],
                 "location": job.get("location", ""),
+                "destination": urlsplit(job.get("apply_url") or job["url"]).hostname,
+                "requires_trust": not job.get("trusted_source") and not app["review_required"],
+                "contacts": contacts.get(jobs.employer_id(job["company"]), []),
+                "expires": job.get("expires"),
+                "next_step": (
+                    "review_referral"
+                    if app["stage"] == "held"
+                    or (rank["referral"] and rank["score"] >= 80 and not app["released"])
+                    else "approved"
+                    if approved
+                    else "review"
+                ),
                 "posted_at": job.get("posted_at") or "",
                 "score": rank["score"],
                 "reason": rank["reason"],
@@ -164,8 +217,17 @@ def _items(db, run_id=None):
     return sorted(result, key=lambda item: -item["score"])
 
 
-def _usage_pause(db):
-    pause = setting(db, "usage_pause")
+def _usage_pause(db, run_id=None):
+    if run_id is None:
+        row = one(
+            db,
+            """SELECT r.id FROM settings s JOIN runs r ON s.name='usage_pause:'||r.id
+            WHERE r.control IN ('active','paused') ORDER BY s.rowid LIMIT 1""",
+        )
+        if not row:
+            return None
+        run_id = row[0]
+    pause = setting(db, "usage_pause:" + run_id)
     if not isinstance(pause, dict) or not isinstance(pause.get("run_id"), str):
         return None
     run = pause["run_id"]
@@ -175,6 +237,7 @@ def _usage_pause(db):
         "run_id": run,
         "reason": pause.get("reason", "Usage limit reached"),
         "resets_at": pause.get("resets_at"),
+        "retryable": pause.get("retryable") is True,
         "overridable": pause.get("overridable") is True,
         "overridden": pause.get("overridable") is True
         and setting(db, "usage_override:" + run, False) is True,
@@ -185,7 +248,7 @@ def snapshot(db, run_id=None):
     return {
         "enabled": guided(db),
         "jobs": _items(db, run_id),
-        "usage_pause": _usage_pause(db) if guided(db) else None,
+        "usage_pause": _usage_pause(db, run_id) if guided(db) else None,
     }
 
 
@@ -219,7 +282,7 @@ def _queue(db, items):
 
 
 @tool(owner=True)
-def approve_shortlist(store, selections: dict[str, str]):
+def approve_shortlist(store, selections: dict[str, str], trust_selected: bool = False):
     """Save explicit approval for each current revision; queue only when independently permitted."""
     require(0 < len(selections) <= 500, "Select between one and 500 openings.")
     with store.tx() as db:
@@ -233,6 +296,18 @@ def approve_shortlist(store, selections: dict[str, str]):
             "The shortlist or opening changed. Review it again.",
         )
         for job_id, revision in selections.items():
+            if items[job_id]["requires_trust"]:
+                require(
+                    trust_selected,
+                    "Review the application destinations and trust the selected openings.",
+                )
+                job = jobs.job_data(db, job_id)
+                job.update(owner_reviewed=True, trusted_source=True)
+                db.execute("UPDATE jobs SET data=? WHERE id=?", (dump(job), job_id))
+                items[job_id]["queue_issue"] = _queue_issue(
+                    db, jobs.application(db, job_id), job, _rank(db, job_id)
+                )
+                event(db, "opening_trusted", job_id)
             save_setting(db, "shortlist_approval:" + job_id, revision)
             event(db, "shortlist_approved", job_id)
         return {"approved": list(selections), **_queue(db, [items[job_id] for job_id in selections])}
@@ -268,9 +343,29 @@ def revoke_shortlist(store, job_ids: list[str]):
 
 
 @tool(owner=True)
+def retry_assessment(store, run_id: str):
+    with store.tx() as db:
+        graph.active(db)
+        pause = _usage_pause(db, run_id)
+        require(
+            guided(db) and pause and pause["retryable"], "This run is not waiting for a decision retry."
+        )
+        node = one(
+            db,
+            "SELECT id FROM nodes WHERE run_id=? AND step IN ('rank_search','rank_opening') AND state='waiting_person'",
+            (run_id,),
+        )
+        require(node, "No saved batch to retry.")
+        graph.resume(db, node["id"], "waiting_person")
+        db.execute("DELETE FROM settings WHERE name=?", ("usage_pause:" + run_id,))
+        event(db, "assessment_retry", run_id)
+        return {"retrying": True}
+
+
+@tool(owner=True)
 def override_usage_pause(store, run_id: str):
     with store.tx() as db:
-        pause = _usage_pause(db)
+        pause = _usage_pause(db, run_id)
         require(
             guided(db) and pause and pause["run_id"] == run_id, "No active usage pause for this run."
         )

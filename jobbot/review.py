@@ -9,6 +9,7 @@ from . import graph, jobs, outreach
 from .commands import Input, tool
 from .config import fingerprint
 from .db import dump, event, now, one, require
+from .discovery import schedule_opening
 from .knowledge import VERIFICATION
 from .postings import ats_posting, identities
 
@@ -124,6 +125,7 @@ def set_requirement_evidence(
             )
         return_for_review(db, app)
         result = jobs.refresh_grade(db, job_id)
+        schedule_opening(db, job_id)
         event(db, "requirement_confirmed" if note else "requirement_withdrawn", job_id)
         return result
 
@@ -217,5 +219,6 @@ def correct_posting(
         return_for_review(db, app)
         outreach.revoke_pending(db, job_id=job_id)
         result = jobs.refresh_grade(db, job_id)
+        schedule_opening(db, job_id)
         event(db, "posting_corrected", job_id, fields=edited)
         return result

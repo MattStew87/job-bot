@@ -49,6 +49,9 @@ const shortlistSchema = z.object({
       resume_name: z.string(),
       networking_score: num,
       referral: z.string(),
+      next_step: z.string(),
+      destination: z.string(),
+      requires_trust: z.boolean(),
       stage: z.string(),
       revision: z.string(),
       approved: z.boolean(),
@@ -61,6 +64,7 @@ const shortlistSchema = z.object({
       reason: z.string(),
       resets_at: num.nullable(),
       overridden: z.boolean(),
+      retryable: z.boolean(),
       overridable: z.boolean(),
     })
     .nullable(),
@@ -372,12 +376,13 @@ function Shortlist({ data }: { data: z.infer<typeof shortlistSchema> }) {
   const [feedback, setFeedback] = useState('')
   const pending = data.jobs.filter((job) => !job.approved)
   const picked = pending.filter((job) => selected[job.job_id] === job.revision)
+  const trust = picked.some((job) => job.requires_trust)
   const ready = data.jobs.filter((job) => job.approved && job.stage === 'review' && !job.queue_issue)
   async function approve() {
     setFeedback('')
     const selections = Object.fromEntries(picked.map((job) => [job.job_id, job.revision]))
     const saved = await action.run(async () => {
-      const result = await read('approve_shortlist', queueResult, { selections })
+      const result = await read('approve_shortlist', queueResult, { selections, trust_selected: trust })
       const queued = Object.keys(result.queued).length
       const blocked = Object.keys(result.blocked).length
       setFeedback(
@@ -410,6 +415,16 @@ function Shortlist({ data }: { data: z.infer<typeof shortlistSchema> }) {
               {pause.overridden ? 'Usage limit override is active for this run.' : pause.reason}
               {!pause.overridden && pause.resets_at ? ` · Resets ${dateLabel(pause.resets_at)}` : ''}
             </span>
+            {pause.retryable && (
+              <button
+                disabled={action.busy}
+                onClick={() =>
+                  void action.submit('retry_assessment', { run_id: pause.run_id }, 'Retry queued')
+                }
+              >
+                Retry assessment
+              </button>
+            )}
             {pause.overridable && !pause.overridden && (
               <button
                 disabled={action.busy}
@@ -421,7 +436,7 @@ function Shortlist({ data }: { data: z.infer<typeof shortlistSchema> }) {
                   )
                 }
               >
-                Override for this run
+                Continue this run
               </button>
             )}
           </div>
@@ -456,7 +471,7 @@ function Shortlist({ data }: { data: z.infer<typeof shortlistSchema> }) {
                 disabled={!picked.length || action.busy}
                 onClick={() => void approve()}
               >
-                Approve {picked.length || ''} selected
+                {trust ? 'Trust and approve' : 'Approve'} {picked.length || ''} selected
               </button>
             </div>
           </div>
@@ -479,7 +494,7 @@ function Shortlist({ data }: { data: z.infer<typeof shortlistSchema> }) {
                   {job.title} <ChevronRight size={14} />
                 </button>
                 <p>
-                  {job.company}
+                  {job.company} · {job.destination}
                   {job.location && ` · ${job.location}`}
                 </p>
                 <p>{job.reason}</p>
@@ -493,7 +508,10 @@ function Shortlist({ data }: { data: z.infer<typeof shortlistSchema> }) {
                 </p>
                 {!!job.referral && (
                   <p>
-                    <strong>Networking {job.networking_score}/100</strong> · {job.referral}
+                    <strong>
+                      {job.next_step === 'review_referral' ? 'Referral hold' : 'Proceed without waiting'}
+                    </strong>{' '}
+                    · {job.referral}
                   </p>
                 )}
                 {job.queue_issue && job.stage === 'review' && <small>{job.queue_issue}</small>}

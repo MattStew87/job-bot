@@ -243,7 +243,7 @@ def route(db, job_id, kind, params, already, trusted=True):
         return "pending"
     if row["decision"] != "eligible":
         return row["decision"]
-    if row["score"] < params["threshold"]:
+    if row["score"] < jobs.fit_floor(db, job, params["threshold"]):
         return "below_threshold"
     if kind == "saic":
         return "manual"
@@ -463,8 +463,16 @@ def process(store, lease, *, fetch=None):
             if node["control"] != "active" or setting(db, "paused"):
                 graph.transition(db, node["id"], "ready", reason="Paused during read.")
                 return
+            if isinstance(exc, intelligence.DecisionFailure):
+                run = lease["run_id"]
+                save_setting(
+                    db, "usage_pause:" + run, {"run_id": run, "reason": reason, "retryable": True}
+                )
+                graph.transition(db, node["id"], "waiting_person", reason=reason)
+                db.execute("UPDATE runs SET used=used-1 WHERE id=?", (run,))
+                return
             if isinstance(exc, intelligence.Deferred):
-                reset = setting(db, "usage_pause", {}).get("resets_at")
+                reset = setting(db, "usage_pause:" + lease["run_id"], {}).get("resets_at")
                 graph.transition(
                     db, node["id"], "retry", reason=reason, due=max(now() + 60, reset or now() + 600)
                 )

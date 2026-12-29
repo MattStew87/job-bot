@@ -24,4 +24,6 @@ Production schedules, real applications, paid model calls and outbound communica
 - [x] 5. Bind claim, reservation and dispatch to the reviewed job and evidence. Recheck interrupted work and file bytes.
 - [x] 6. Rehearse the day in a temporary store with synthetic mail, two uploads, a late receipt and unsent drafts.
 
+The release checks include independent quota pauses, recovery after a rejected model response, employer minimums, exact PDF uploads after restart, contact history and a phone-width approval and revocation test.
+
 See [the guided workflow](guided.md) for operating instructions. Account availability and real portal access are private installation checks.

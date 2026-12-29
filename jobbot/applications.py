@@ -112,7 +112,8 @@ def gate(db, job_id, reservation=None, *, preview=False):
     require(not unanswered(db, job_id), "Answer all outstanding questions first.")
     grade = jobs.preview_grade(db, job, job_id) if preview else jobs.evaluate_job(db, job, job_id)
     require(
-        grade["decision"] == "eligible" and grade["score"] >= prefs["min_score"],
+        grade["decision"] == "eligible"
+        and grade["score"] >= jobs.fit_floor(db, job, prefs["min_score"]),
         "Review posting eligibility again.",
     )
     require(

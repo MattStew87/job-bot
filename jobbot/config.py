@@ -115,6 +115,7 @@ def candidate_settings(store):
                 db, "SELECT id,name,kind,approved,created FROM documents ORDER BY created DESC"
             ),
             "resume": setting(db, "resume"),
+            "resume_tracks": setting(db, "resume_tracks") if setting(db, "guided", False) else None,
         }
 
 
