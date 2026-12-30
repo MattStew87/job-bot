@@ -79,7 +79,7 @@ flowchart TD
 
 **Application received** means the employer acknowledged an application. A rejection can begin with a thank-you. Check the whole message for a decision or a request to act. A message can belong to a job without proving a submission. Changing a link can retract the original proof. The new job needs its own matching evidence. A message from before the current attempt cannot confirm that attempt.
 
-**Applications → Inbox** shows all captured mail by default. **Overview → Inbox matches to review** opens the unresolved subset. A Gmail category and a job match are separate. An employer can reject an application without naming which opening they mean. Leave an ambiguous decision unlinked.
+**Applications → Inbox** shows all captured mail by default. **Overview → Inbox matches to review** opens the unresolved subset. Each unresolved message shows a short reason below the subject. A Gmail category and a job match are separate. The matcher checks explicit role names in rejection footers as well as the subject and body. Different seniority levels can identify separate openings. Leave conflicting decisions unlinked until the owner confirms the match.
 
 After a matching fix, preview `recheck_rejections` on up to 50 pending reviews. With explicit correction instructions, use `{"apply":true}` to link verified rejections for unique submitted applications still marked Applied. The tool checks the original Gmail message again, respects owner decisions and adds the Rejections label when permitted. It never removes an existing Gmail label.
 

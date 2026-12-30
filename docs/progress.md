@@ -44,3 +44,6 @@ See [the guided workflow](guided.md) for operating instructions. Account availab
 - [x] Distinguish rejections from confirmations and reconcile only verified decisions against submitted applications.
 - [x] Expose fit checks in Applications, clarify inbox labels and keep permissions in Settings.
 - [x] Verify replay safety, inbox coverage, browser guidance and deployment.
+- [x] Check explicit role names in rejection footers and explain unresolved matches on the inbox row.
+- [x] Remove routine posting edits and manual submission entry while retaining verification of uncertain attempts.
+- [x] Show the saved SAIC schedule and only offer a scan when enabled.

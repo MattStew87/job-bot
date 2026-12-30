@@ -202,7 +202,7 @@ _ROLE = re.compile(
 _ROLE_ONLY = re.compile(
     r"\b(?:application for|thank(?:s| you) for applying (?:for|to)|interview for|for the)\s+(?:the |our )?"
     r"([^\n:;!?]{2,120}?)\s+(?:position|role|opening)(?=\s*[,!.;?]|\s*$)",
-    re.I,
+    re.I | re.M,
 )
 _BARE_ROLE = re.compile(
     r"\b(?:application for|candidacy for|thank(?:s| you) for applying for|interview for)\s+(?:the |our )?"
@@ -212,6 +212,17 @@ _BARE_ROLE = re.compile(
 _ROLE_LINE = re.compile(
     r"^\s*(?:job title|role|position|application (?:received|submitted|confirmation)|"
     r"interview invitation|assessment invitation|(?:another|new) opening|opportunity)\s*[:\-–—]\s*(.{2,120})\s*$",
+    re.I | re.M,
+)
+_DECISION_NOTICE = re.compile(r"\bthis\s+update\s+applies\s+only\s+to\b", re.I)
+_NAMED_POSITION = re.compile(
+    r"\b(?:interest in|applying (?:to|for)|application for|candidacy for)\s+(?:(?:the|our)\s+)?"
+    r"([^.:;!?]{2,120}?)\s+(?:role|position|opening)\b",
+    re.I,
+)
+_DECISION_ROLE = re.compile(
+    r"(?:^|[.!?]\s+|\bnote that )this update applies only to the "
+    r"([^:;!?]{2,120}?)\s+role(?=[.!]|[ \t]*$)",
     re.I | re.M,
 )
 
@@ -404,7 +415,7 @@ def requisitions(text: str) -> set[str]:
     return reqs
 
 
-def _references(message, text):
+def _references(message, text, kind):
     reqs = requisitions(text)
     if message.get("requisition"):
         reqs.add(message["requisition"].strip().casefold())
@@ -418,6 +429,17 @@ def _references(message, text):
     clean = re.sub(r" +([.!?,])", r"\1", clean)
     clean = re.sub(r"(?<!\bSr)(?<!\bJr)\. +", "\n", clean)
     pairs = _ROLE.findall(clean)
+    if kind == "rejection":
+        pairs = [
+            (role, company)
+            for role, company in pairs
+            if not (
+                _key(role) == "working"
+                and _key(company) == "us"
+                or _key(role).endswith("opportunities that align")
+                and _key(company) == "your skills and experience"
+            )
+        ]
     companies = {_key(company) for _, company in pairs}
     remaining = _ROLE.sub("", clean)
     roles = {_key(role) for role, _ in pairs} | {_key(role) for role in _ROLE_ONLY.findall(remaining)}
@@ -426,7 +448,27 @@ def _references(message, text):
     for company, role in _COMPANY_ROLE.findall(remaining):
         companies.add(_key(company))
         roles.add(_key(role))
-    return reqs, companies, roles
+    notices = _DECISION_NOTICE.findall(text)
+    if notices:
+        closing = _DECISION_ROLE.findall(clean)
+        if kind != "rejection" or len(closing) != len(notices):
+            return None
+        roles.update(_key(role) for role in closing)
+        roles.update(_key(role) for role in _NAMED_POSITION.findall(text.partition("\n")[2]))
+        subject = message.get("subject", "").strip()
+        if update := re.fullmatch(r"(?:your )?application update\s*[:\-–—]\s*(.+)", subject, re.I):
+            roles.add(_key(update[1]))
+        elif greeting := re.fullmatch(r"thank(?:s| you) for your interest in (.+?)[.!]?", subject, re.I):
+            if not _ROLE.search(subject):
+                companies.add(_key(greeting[1]))
+        elif not _ROLE.search(subject) and _key(subject) not in {
+            "application update",
+            "your application",
+        }:
+            return None
+        employer = re.findall(r"more than one position at ([^,\n]{2,120}),", text, re.I)
+        companies.update(_key(name) for name in employer)
+    return reqs, companies, roles, bool(notices)
 
 
 def _sender_supports(job, sender_domain, text, in_thread):
@@ -465,7 +507,10 @@ def correlate(message: dict, jobs: list[dict]) -> Correlation:
         return Correlation()
     if kind == "other" and (len(linked) != 1 or possible_update(message) or not _FOLLOWUP.search(text)):
         return Correlation()
-    reqs, companies, roles = _references(message, text)
+    references = _references(message, text, kind)
+    if references is None:
+        return Correlation()
+    reqs, companies, roles, scoped = references
     if len(reqs) > 1 or len(roles) > 1 or len(companies) > 1:
         return Correlation()
     if kind == "recruiter" and not (reqs or roles):
@@ -492,6 +537,10 @@ def correlate(message: dict, jobs: list[dict]) -> Correlation:
         if not _sender_supports(job, sender_domain, text, in_thread):
             continue
         dates = [t for t in (job.get("attempted_at"), job.get("applied_at")) if type(t) is int]
+        if scoped and not job.get("applied_at"):
+            if dates:
+                return Correlation()
+            continue
         current = bool(dates and max(dates) <= received_at)
         if in_thread or roles or reqs:
             proof = job["id"] if kind == "receipt" and current else None
@@ -504,6 +553,99 @@ def correlate(message: dict, jobs: list[dict]) -> Correlation:
     if kind == "rejection" and companies and roles and len(attempted) == 1 and attempted[0].current:
         return attempted[0]
     return matches[0] if len(matches) == 1 else Correlation()
+
+
+_LEVELS = {
+    "senior": "Senior",
+    "sr": "Senior",
+    "junior": "Junior",
+    "jr": "Junior",
+    "staff": "Staff",
+    "principal": "Principal",
+    "lead": "Lead",
+    "i": "level I",
+    "ii": "level II",
+    "iii": "level III",
+    "iv": "level IV",
+}
+
+
+def _split_role_level(title):
+    words = title.split()
+    levels = [word for word in words if word in _LEVELS]
+    if len(levels) != 1:
+        return title, None
+    words.remove(levels[0])
+    return " ".join(words), _LEVELS[levels[0]]
+
+
+def review_reason(message, applications):
+    """Explain a pending review from saved evidence without quoting message text."""
+    if not message["verified"]:
+        return "The sender couldn’t be verified."
+    kind = message["category"]
+    if kind == "followup":
+        return "This follow-up may need a reply."
+    if kind == "other":
+        return "It’s unclear what changed in this conversation."
+    if kind == "recruiter":
+        return "This recruiter may be describing a new opening."
+    if message["job_id"]:
+        match = next((job for job in applications if job["id"] == message["job_id"]), None)
+        if not match:
+            return "No application attempt recorded for this job."
+        if max(match["attempted_at"] or 0, match["applied_at"] or 0) > message["received_at"]:
+            return "This email predates the latest application attempt."
+        return "Check that this email belongs to the current application."
+
+    text = "\n".join(_text(message))
+    references = _references(message, text, kind)
+    if references is None:
+        return "Check which role the closing note refers to."
+    reqs, companies, roles, _ = references
+    if len(roles) > 1:
+        return "The email names different roles."
+    if len(reqs) > 1:
+        return "The email lists multiple posting IDs."
+    if len(companies) > 1:
+        return "The email names different employers."
+    domain = _domain(message["sender"])
+    attempts = [
+        job
+        for job in applications
+        if (
+            _key(job["company"]) in companies
+            if companies
+            else _sender_supports(job, domain, text, False)
+        )
+        and (not reqs or (job["requisition"] or "").casefold() in reqs)
+    ]
+    if roles and any(not job["applied_at"] and _key(job["title"]) in roles for job in attempts):
+        return "A matching application has no confirmed submission."
+    candidates = [
+        job for job in attempts if job["applied_at"] and job["applied_at"] <= message["received_at"]
+    ]
+    if not roles and not reqs:
+        if len(candidates) > 1 and len({job["company"] for job in candidates}) == 1:
+            count = "Two" if len(candidates) == 2 else str(len(candidates))
+            return f"{count} applications here. The email doesn’t specify which."
+        return "No job title or posting ID in this email."
+    if reqs and not candidates:
+        return "The posting ID doesn’t match a submitted application from this employer."
+    if roles:
+        role = next(iter(roles))
+        titles = [_key(job["title"]) for job in candidates]
+        base, level = _split_role_level(role)
+        similar = [other for name, other in map(_split_role_level, titles) if name == base]
+        if level and len(similar) == 1 and similar[0] and similar[0] != level:
+            return f"The email says {level}. The saved role is {similar[0]}."
+        if role not in titles:
+            return "The job title doesn’t match a submitted application from this employer."
+        if titles.count(role) > 1:
+            return "Multiple applications match this job title."
+    elif len(candidates) > 1:
+        return "Multiple applications match this posting ID."
+    return "Check which application this email belongs to."
 
 
 def match(message: dict, jobs: list[dict]) -> str | None:

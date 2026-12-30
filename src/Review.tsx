@@ -49,6 +49,7 @@ const messages = z.array(
     job_id: str.nullable(),
     conversation_id: str.nullable(),
     review: z.number(),
+    review_reason: str.nullable(),
     review_note: str.nullable(),
   }),
 )
@@ -382,6 +383,7 @@ function Message({ item: m, inJob }: { item: z.infer<typeof messages>[number]; i
           <small>
             {m.sender && `${m.sender} · `}Received {dateLabel(m.received_at)}
           </small>
+          {m.review_reason && <small className="mail-reason">{m.review_reason}</small>}
         </span>
         <Badge value={m.category}>
           {m.category === 'recruiter' && !selected ? 'Recruiter opportunities' : mailCategories[m.category]}
@@ -390,7 +392,7 @@ function Message({ item: m, inJob }: { item: z.infer<typeof messages>[number]; i
       </button>
       {expanded && (
         <div className="pad stack">
-          {!m.verified && (
+          {!m.verified && !m.review_reason && (
             <p className="notice">Unverified sender. Check this message before relying on it.</p>
           )}
           {selected && m.category === 'receipt' && (
@@ -398,13 +400,6 @@ function Message({ item: m, inJob }: { item: z.infer<typeof messages>[number]; i
               {m.receipt_proven
                 ? 'This message confirms the linked application.'
                 : 'Filed as correspondence only. Check submission evidence before retrying.'}
-            </p>
-          )}
-          {selected && !!m.review && (
-            <p>
-              {linkedFollowup
-                ? 'This follow-up may need a reply. Marking it reviewed will keep the job link.'
-                : 'Review this link before applying. Job Bot found no matching attempt at the time of this message.'}
             </p>
           )}
           {m.review_note && (

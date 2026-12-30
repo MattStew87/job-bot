@@ -53,16 +53,8 @@ def authorize(store, client, scope):
     return {"connected": name}
 
 
-def history(db, thread_id):
-    anchors = {
-        row[0]
-        for row in db.execute(
-            """SELECT job_id FROM mail_messages WHERE thread_id=? AND verified
-               AND job_id IN (matched_job_id, receipt_job_id)""",
-            (thread_id,),
-        )
-    }
-    candidates = rows(
+def application_history(db, *, attempts_only=False):
+    return rows(
         db,
         """
         SELECT a.job_id id, a.applied_at, coalesce(a.attempted_at,t.latest) attempted_at,
@@ -72,8 +64,22 @@ def history(db, thread_id):
         FROM applications a JOIN jobs j ON j.id=a.job_id JOIN companies c ON c.id=j.employer
         LEFT JOIN (SELECT job_id,max(dispatched) latest FROM attempts
                    WHERE dispatched IS NOT NULL GROUP BY job_id) t ON t.job_id=a.job_id
+        WHERE NOT ? OR coalesce(a.applied_at,a.attempted_at,t.latest) IS NOT NULL
     """,
+        (attempts_only,),
     )
+
+
+def history(db, thread_id):
+    anchors = {
+        row[0]
+        for row in db.execute(
+            """SELECT job_id FROM mail_messages WHERE thread_id=? AND verified
+               AND job_id IN (matched_job_id, receipt_job_id)""",
+            (thread_id,),
+        )
+    }
+    candidates = application_history(db)
     for job in candidates:
         if job["id"] in anchors:
             job["thread_ids"] = [thread_id]
@@ -468,8 +474,11 @@ def list_mail(store, review: bool = False, job_id: str | None = None, before: in
              ORDER BY received_at DESC,rowid DESC LIMIT 100""",
             (review, job_id, job_id, before, before),
         )
+        pending = any(item["review"] for item in items)
+        attempts = application_history(db, attempts_only=True) if pending else []
         for item in items:
             item["links"] = json.loads(item["links"])
+            item["review_reason"] = mail_rules.review_reason(item, attempts) if item["review"] else None
         return items
 
 

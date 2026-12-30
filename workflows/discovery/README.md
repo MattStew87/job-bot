@@ -9,7 +9,7 @@ Find suitable openings under the saved rules. Start from the dashboard, the loca
 
 Guided searches first rank distinct postings locally by role, duties, work location, level and employer preference. Each employer contributes its best remaining match in turn. One spot per four goes to adjacent roles while the sample lasts. The sample size is the square root of that pool rounded up, with a minimum of four where available. Codex assesses batches of up to four, reusing unchanged assessments and stopping at the shortlist target or the end of the selected pool. A quota pause keeps completed batches on the shortlist. A later retry reuses saved reads and decisions. A local screening score cannot qualify an opening.
 
-For SAIC, only use `start_saic_review` if enabled. Its independent schedule defaults to 09:00 Eastern and its review threshold to 75. Discard an incomplete listing and retry count drift once. Compare the new run's status to `get_saic_review`, which always reads the last successful screening. Leave every SAIC application to the owner.
+For SAIC, open **Settings → Schedules**, select **SAIC employer review** and save. The separate scan defaults to 09:00 Eastern and a minimum score of 75. Saving after the scheduled time can start today's scan immediately. **Applications → SAIC** shows the saved schedule and last complete results. When enabled, **Check today** starts or reuses today's scan. Use `start_saic_review` only when enabled. Discard an incomplete listing and retry count drift once. Compare the new run's status to `get_saic_review`, which always reads the last successful screening. Leave every SAIC application to the owner.
 
 ```mermaid
 flowchart LR
@@ -26,6 +26,6 @@ The public catalog supplies 167 registrations, plus a built-in Who Is Hiring rea
 
 ## Resolve a qualification
 
-Open **Overview → Roles to assess**. Read the original posting and its open questions. Use **Settings → Personal profile** for reusable experience, skills and eligibility facts. Return to the role and choose **Reassess fit**. For missing employer information, [verify and correct the posting](../applications/recovery.md#correct-a-posting).
+Open **Overview → Roles to assess**. Read the original posting and its open questions. Use **Settings → Personal profile** for reusable experience, skills and eligibility facts. Return to the role and choose **Reassess fit** to refresh qualification against the saved profile and preferences. For missing employer information, see [posting recovery](../applications/recovery.md#correct-a-posting). Use **Research contacts** to queue a networking search for this opening.
 
 When **Confirm a requirement** appears, the owner can supply a factual note about that specific condition, such as language proficiency or weekend availability. The note applies only to this opening under the reviewed profile, preferences and résumé. It stays private and never answers a form. Unresolved conditions still block work. Review the new assessment before using **Trust and queue**. A new confirmation or withdrawal removes a queued job from circulation until the owner reviews it again.

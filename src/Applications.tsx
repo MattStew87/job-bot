@@ -29,7 +29,7 @@ import {
   useQuery,
 } from './ui'
 import { Questions, Messages, Verification } from './Review'
-import { CorrectPosting, Requirement, editablePosting, reviewSchema } from './PostingReview'
+import { Requirement, reviewSchema } from './PostingReview'
 
 const tabs = {
   pipeline: 'Applications',
@@ -106,6 +106,7 @@ const list = z.object({
 })
 const imported = z.object({ job_id: text, created: z.boolean() })
 const saic = z.object({ date: maybe, status: text, qualified: num.optional(), evaluated: num.optional() })
+const employerSchedule = z.object({ saic: z.boolean(), saic_time: text, saic_min_score: num })
 const pageSize = 30
 
 function AddJob({ close }: { close: () => void }) {
@@ -210,6 +211,8 @@ export function Applications({ section }: { section?: string }) {
 
 function EmployerReview() {
   const { data, error } = useQuery('get_saic_review', saic, { limit: 0 })
+  const schedule = useQuery('get_schedules', employerSchedule)
+  const settings = schedule.data
   const { go, status } = useApp()
   const action = useAction()
   return (
@@ -217,24 +220,31 @@ function EmployerReview() {
       <div className="between wrap">
         <div>
           <h3>SAIC · Manual applications only</h3>
-          <p>
-            {data?.date
-              ? data.date + ' · ' + data.evaluated + ' scanned · ' + data.qualified + ' matches'
-              : 'No complete scan yet.'}{' '}
-            The last complete list stays visible during a new scan.
-          </p>
+          {settings && (
+            <p>
+              {settings.saic ? 'Daily scan at' : 'Daily scan is off. Saved time'} {settings.saic_time} ET ·
+              Minimum score {settings.saic_min_score}/100
+            </p>
+          )}
+          {data?.date && (
+            <small>
+              {data.date} · {data.evaluated} scanned · {data.qualified} matches
+            </small>
+          )}
         </div>
         <div className="inline">
           <button onClick={() => go('Settings', 'schedules')}>Schedule</button>
-          <button
-            disabled={action.busy || status.paused}
-            onClick={() => action.submit('start_saic_review', {}, 'Today’s scan requested')}
-          >
-            Check today
-          </button>
+          {settings?.saic && (
+            <button
+              disabled={action.busy || status.paused}
+              onClick={() => action.submit('start_saic_review', {}, 'Today’s scan requested')}
+            >
+              Check today
+            </button>
+          )}
         </div>
       </div>
-      <Alert error={error || action.error} />
+      <Alert error={error || schedule.error || action.error} />
     </div>
   )
 }
@@ -404,8 +414,11 @@ const moment = z.object({ at: num, kind: text })
 const detail = z.object({
   review: reviewSchema,
   queue_issue: maybe,
-  posting: editablePosting.extend({
+  posting: z.object({
     ...summaryFields,
+    url: text,
+    apply_url: maybe,
+    description: maybe,
     posted_at: maybe,
     manual: z.boolean().optional(),
     source: maybe,
@@ -610,7 +623,7 @@ function MainDetail({ data }: { data: Detail }) {
       )}
       {a.stage === 'interview' && <Interview key={a.interview_stage + '-' + a.interview_at} app={a} />}
       {(a.applied_at || a.attempted_at) && <Outcome key={a.stage} app={a} />}
-      {!a.applied_at && <Reconcile key={String(pending)} jobId={job_id} pending={pending} />}
+      {!a.applied_at && pending && <Reconcile jobId={job_id} />}
       {unsubmitted && a.stage === 'ready' && (
         <details>
           <summary>Hold for networking</summary>
@@ -677,7 +690,6 @@ function MainDetail({ data }: { data: Detail }) {
         </div>
       )}
       <Alert error={action.error} />
-      <CorrectPosting key={review.revision} jobId={job_id} review={review} job={job} />
       <div className="stack tight">
         <h3>Qualification</h3>
         <ul>
@@ -823,13 +835,13 @@ function Outcome({ app }: { app: Application }) {
   )
 }
 
-function Reconcile({ jobId, pending }: { jobId: string; pending: boolean }) {
+function Reconcile({ jobId }: { jobId: string }) {
   const [outcome, setOutcome] = useState('')
   const [evidence, setEvidence] = useState('')
   const action = useAction()
   return (
-    <details open={pending}>
-      <summary>{pending ? 'Verify the earlier attempt' : 'Record a manual submission'}</summary>
+    <details open>
+      <summary>Verify the earlier attempt</summary>
       <form
         className="stack"
         onSubmit={(e) => {
@@ -857,11 +869,7 @@ function Reconcile({ jobId, pending }: { jobId: string; pending: boolean }) {
           <select required value={outcome} onChange={(e) => setOutcome(e.target.value)}>
             <option value="">Choose a result</option>
             <option value="confirmed">Employer received the application</option>
-            {pending ? (
-              <option value="not_submitted">Employer confirmed no submission</option>
-            ) : (
-              <option value="uncertain">I tried to apply, awaiting proof</option>
-            )}
+            <option value="not_submitted">Employer confirmed no submission</option>
           </select>
         </label>
         <label>
