@@ -47,3 +47,6 @@ See [the guided workflow](guided.md) for operating instructions. Account availab
 - [x] Check explicit role names in rejection footers and explain unresolved matches on the inbox row.
 - [x] Remove routine posting edits and manual submission entry while retaining verification of uncertain attempts.
 - [x] Show the saved SAIC schedule and only offer a scan when enabled.
+- [x] Restore signed-in review of ambiguous hiring mail and retry deferred decisions after quota resets. Verify matching, private exclusions, duplicate protection and Gmail label authentication with synthetic messages.
+- [x] Connect missing facts, opening-specific evidence, fresh rankings and skip actions in the dashboard.
+- [x] Queue trusted qualified applications automatically when authorized. Recheck the daily target, referral holds, prior attempts, résumé, destination and permission. Keep outreach approvals separate.

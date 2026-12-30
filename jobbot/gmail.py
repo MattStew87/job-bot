@@ -102,6 +102,17 @@ def _expected_mailbox(value: str | None) -> str | None:
     return account
 
 
+def desktop_client(saved: dict) -> dict:
+    return {
+        "installed": {
+            "client_id": saved.get("client_id"),
+            "client_secret": saved.get("client_secret"),
+            "auth_uri": _AUTH_URI,
+            "token_uri": _TOKEN_URI,
+        }
+    }
+
+
 def authorize(
     client_config: dict,
     scope: str,
@@ -347,6 +358,11 @@ def _authenticated(headers: list[tuple[str, str]], sender: str, *, board=False) 
         return False
     without_comments = re.sub(
         r'(?i)(?<=\s)header\.b="[a-z0-9+/=]{1,128}"(?=\s|;|$)', "header.b=signature", result
+    )
+    without_comments = re.sub(
+        r'(?i)(?<=\s)smtp\.mailfrom="[a-z0-9._+=-]{1,128}@[a-z0-9.-]{1,253}"(?=\s|;|$)',
+        "smtp.mailfrom=mailbox",
+        without_comments,
     )
     while (cleaned := re.sub(r"\([^()]*\)", " ", without_comments)) != without_comments:
         without_comments = cleaned

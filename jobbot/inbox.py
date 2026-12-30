@@ -4,9 +4,20 @@ import json
 import re
 from itertools import islice
 
-from . import gmail, graph, jobs, mail_labels, mail_rules, outcomes, outreach, scheduler, vault
+from . import (
+    gmail,
+    graph,
+    jobs,
+    mail_intelligence,
+    mail_labels,
+    mail_rules,
+    outcomes,
+    outreach,
+    scheduler,
+    vault,
+)
 from .commands import tool
-from .config import active_channels
+from .config import active_channels, fingerprint
 from .db import Problem, dump, event, key, now, one, require, rows, save_setting, setting
 
 DAY = 86400
@@ -99,19 +110,43 @@ def verified_for_label(message, kind):
     )
 
 
-def ingest(db, message):
+def seen(db, mid):
+    return (
+        one(
+            db,
+            """SELECT id FROM mail_messages WHERE id IN (?,?)
+           UNION ALL SELECT id FROM verification_mail WHERE id=?""",
+            (mid, mail_rules.legacy_mail_id(mid), mid),
+        )
+        is not None
+    )
+
+
+def mail_identity(mailbox, message):
+    fields = ("id", "sender", "thread_id", "received_at", "subject", "body")
+    return fingerprint([mailbox, *(message[k] for k in fields)])
+
+
+def accepts(db, message, kind, advice):
+    return (
+        advice.category
+        and kind in {"other", "recruiter", advice.category}
+        and setting(db, "guided")
+        and mail_rules.proposal_allowed(message, advice.category)
+    )
+
+
+def ingest(db, message, *, advice=None):
     require(
         type(message.get("received_at")) is int and message["received_at"] > 0, "Invalid mail timestamp."
     )
     mid, thread, at = message["id"], message["thread_id"], message["received_at"]
-    if one(
-        db,
-        """SELECT id FROM mail_messages WHERE id IN (?,?)
-           UNION ALL SELECT id FROM verification_mail WHERE id=?""",
-        (mid, mail_rules.legacy_mail_id(mid), mid),
-    ):
+    if seen(db, mid):
         return False
     kind = mail_rules.classify(message)
+    if advice and advice.withheld:
+        message = {**message, "subject": "Job message (details withheld)", "body": "", "links": []}
+        kind = "other"
     redacted = kind == "verification" and (
         message.get("interview_notice")
         or mail_rules.interview_notice(message["subject"], message["body"])
@@ -141,6 +176,7 @@ def ingest(db, message):
         kind = "other"
     if (
         kind == "other"
+        and advice is None
         and not conversation
         and not conflict
         and not mail_rules.possible_update(message)
@@ -155,19 +191,34 @@ def ingest(db, message):
     ):
         return False
     match = mail_rules.Correlation()
+    source = "rules"
     if trusted and addressed and not conflict and not redacted and kind not in {"alert", "networking"}:
-        match = mail_rules.correlate(message, history(db, thread))
+        candidates = history(db, thread)
+        match = mail_rules.correlate(message, candidates)
+        ambiguous_receipt = advice is not None and kind == "receipt"
+        if ambiguous_receipt:
+            kind, match = "other", mail_rules.Correlation()
+        if advice is not None and not conversation and (kind == "other" or not match.current):
+            if accepts(db, message, kind, advice):
+                kind = advice.category
+                source = "codex"
+                match = mail_intelligence.supported(db, message, candidates, advice)
+            elif kind == "other":
+                match = mail_rules.Correlation()
     job_id = match.job_id
     needs_attempt = kind in outcomes.STAGES or kind in {"assessment", "receipt"}
     review = kind not in {"alert", "networking"} and (not job_id or needs_attempt and not match.current)
     if kind == "followup":
-        review = mail_rules.followup_needs_reply(message)
+        review = mail_rules.followup_needs_reply(message) or (source == "codex" and not job_id)
     node = None
     if review:
         run, _ = graph.start(db, "mail_review", mid, {}, budget=3)
-        node = graph.add(
-            db, run, "review_mail", mid, route="dot", payload={"category": kind, "received": at}
-        )
+        payload = {"category": kind, "received": at}
+        if advice and advice.deferred and not (job_id or conflict or conversation):
+            payload["deferred_mail"] = mail_identity(mailbox, message)
+        if source == "codex" and advice.job_id and not job_id:
+            payload["suggested_job"] = advice.job_id
+        node = graph.add(db, run, "review_mail", mid, route="dot", payload=payload)
     db.execute(
         """INSERT INTO mail_threads VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET
                latest=max(latest,excluded.latest),first_seen=min(first_seen,excluded.first_seen)""",
@@ -196,7 +247,7 @@ def ingest(db, message):
         ),
     )
     if job_id:
-        outcomes.attach(db, job_id, mid, kind, "rules", review=review)
+        outcomes.attach(db, job_id, mid, kind, source, review=review)
     if verified_for_label(message, kind) and (addressed or conversation):
         label_kind = "recruiter_opportunity" if kind == "recruiter" and not job_id else kind
         mail_labels.enqueue(db, mid, label_kind)
@@ -368,6 +419,116 @@ def inbox_status(store):
         }
 
 
+def check_page(db, lease, scheduled, cursor, position, reader):
+    graph.owned(db, lease["id"], lease["token"])
+    require(not scheduled or scheduler.schedule(db).inbox, "Mail monitoring paused.")
+    require(setting(db, "mail_cursor") == cursor, "Mailbox cursor changed.")
+    require(
+        reader.mailbox
+        and reader.mailbox == position.get("mailbox")
+        and reader.mailbox == setting(db, "mailbox", reader.mailbox),
+        "Mailbox identity changed.",
+    )
+
+
+def prepare_page(db, page, mailbox):
+    pending = {}
+    if setting(db, "guided", False):
+        for message in page:
+            mid = message["id"]
+            if (
+                mid not in pending
+                and message.get("sender_verified") is True
+                and recipient_matches(message, mailbox)
+                and not seen(db, mid)
+            ):
+                request = mail_intelligence.prepare(db, message, history(db, message["thread_id"]))
+                if request:
+                    pending[mid] = request
+    return pending
+
+
+def ask_mail(store, lease, request, scheduled, cursor, position, reader):
+    if not request.prompt:
+        return mail_intelligence.Advice(withheld=True)
+    with store.tx() as db:
+        check_page(db, lease, scheduled, cursor, position, reader)
+        if setting(db, "mail_retry_after", 0) > now():
+            return mail_intelligence.Advice(deferred=True)
+        db.execute("UPDATE nodes SET expires=? WHERE id=?", (now() + 900, lease["id"]))
+    try:
+        return request.ask(store, lease["run_id"])
+    except (Problem, OSError):
+        with store.tx() as db:
+            check_page(db, lease, scheduled, cursor, position, reader)
+            pause = setting(db, "usage_pause:" + lease["run_id"], {})
+            save_setting(db, "mail_retry_after", max(now() + 300, pause.get("resets_at") or 0))
+        return mail_intelligence.Advice(deferred=True)
+    except ValueError:
+        return mail_intelligence.Advice()
+
+
+_DEFERRED = """SELECT m.*, n.payload FROM mail_messages m JOIN nodes n ON n.id=m.node_id
+    JOIN runs r ON r.id=n.run_id WHERE n.state='waiting_dot' AND n.step='review_mail'
+    AND r.control='active' AND r.used=0 AND m.review AND m.verified AND m.linked_by IS NULL
+    AND m.job_id IS NULL AND m.conversation_id IS NULL AND json_extract(n.payload,'$.deferred_mail') IS NOT NULL"""
+
+
+def retry_deferred(store, lease, scheduled, cursor, reader):
+    with store.tx(write=False) as db:
+        if not cursor or not setting(db, "guided") or setting(db, "mail_retry_after", 0) > now():
+            return
+        check_page(db, lease, scheduled, cursor, cursor, reader)
+        pending = rows(db, _DEFERRED + " ORDER BY m.received_at LIMIT 3")
+    for item in pending:
+        mid = item["id"]
+        message = {**item, "sender_verified": True}
+        payload = json.loads(item["payload"])
+        with store.tx(write=False) as db:
+            if (
+                not setting(db, "guided")
+                or payload["deferred_mail"] != mail_identity(reader.mailbox, item)
+                or not one(db, _DEFERRED + " AND m.id=?", (mid,))
+            ):
+                continue
+            request = mail_intelligence.prepare(db, message, history(db, item["thread_id"]))
+        advice = (
+            ask_mail(store, lease, request, scheduled, cursor, cursor, reader)
+            if request
+            else mail_intelligence.Advice()
+        )
+        if advice.deferred:
+            break
+        with store.tx() as db:
+            check_page(db, lease, scheduled, cursor, cursor, reader)
+            original = one(db, _DEFERRED + " AND m.id=?", (mid,))
+            if not original or dict(original) != item or not setting(db, "guided"):
+                continue
+            del payload["deferred_mail"]
+            if accepts(db, message, item["category"], advice):
+                kind = payload["category"] = advice.category
+                match = mail_intelligence.supported(db, message, history(db, item["thread_id"]), advice)
+                db.execute(
+                    "UPDATE mail_messages SET category=?,matched_job_id=? WHERE id=?",
+                    (kind, match.job_id, mid),
+                )
+                if match.job_id:
+                    review = kind == "followup" and mail_rules.followup_needs_reply(message)
+                    outcomes.attach(db, match.job_id, mid, kind, "codex", review=review)
+                    if not review:
+                        graph.transition(
+                            db, item["node_id"], "done", reason="Matched deferred correspondence."
+                        )
+                elif advice.job_id:
+                    payload["suggested_job"] = advice.job_id
+                mail_labels.enqueue(
+                    db,
+                    mid,
+                    "recruiter_opportunity" if kind == "recruiter" and not match.job_id else kind,
+                )
+            db.execute("UPDATE nodes SET payload=? WHERE id=?", (dump(payload), item["node_id"]))
+
+
 def sync_once(store, *, client=None, scheduled=False):
     with store.tx() as db:
         if scheduled and setting(db, "mail_requested"):
@@ -387,18 +548,18 @@ def sync_once(store, *, client=None, scheduled=False):
     try:
         reader = client or connect(store)
         for page, position in islice(reader.sync(cursor, page_size=20, since=since), 5):
+            page = sorted(page, key=lambda m: m["received_at"])
+            with store.tx(write=False) as db:
+                check_page(db, lease, scheduled, cursor, position, reader)
+                pending = prepare_page(db, page, reader.mailbox)
+            advice = {
+                mid: ask_mail(store, lease, request, scheduled, cursor, position, reader)
+                for mid, request in pending.items()
+            }
             with store.tx() as db:
-                graph.owned(db, lease["id"], lease["token"])
-                require(not scheduled or scheduler.schedule(db).inbox, "Mail monitoring paused.")
-                require(setting(db, "mail_cursor") == cursor, "Mailbox cursor changed.")
-                require(
-                    reader.mailbox
-                    and reader.mailbox == position.get("mailbox")
-                    and reader.mailbox == setting(db, "mailbox", reader.mailbox),
-                    "Mailbox identity changed.",
-                )
+                check_page(db, lease, scheduled, cursor, position, reader)
                 save_setting(db, "mailbox", reader.mailbox)
-                received = sum(ingest(db, m) for m in sorted(page, key=lambda m: m["received_at"]))
+                received = sum(ingest(db, m, advice=advice.get(m["id"])) for m in page)
                 db.execute("DELETE FROM verification_mail WHERE received_at<?", (now() - 900,))
                 db.execute("UPDATE nodes SET expires=? WHERE id=?", (now() + 900, lease["id"]))
                 save_setting(db, "mail_cursor", position)
@@ -411,6 +572,7 @@ def sync_once(store, *, client=None, scheduled=False):
             and not cursor.get("history_pending")
         ):
             state = "ok"
+        retry_deferred(store, lease, scheduled, cursor, reader)
     except gmail.GmailError as exc:
         state = "auth_required" if exc.status in {401, 403} else "retry"
     except (KeyError, TypeError, ValueError, OSError):
@@ -465,6 +627,8 @@ def list_mail(store, review: bool = False, job_id: str | None = None, before: in
         items = rows(
             db,
             """SELECT rowid position,*,
+                (SELECT json_extract(n.payload,'$.suggested_job') FROM nodes n
+                 WHERE n.id=mail_messages.node_id) suggested_job,
                 (SELECT json_extract(n.checkpoint,'$.note') FROM nodes n
                  WHERE n.id=mail_messages.node_id AND n.step='review_mail' AND n.state='done') review_note,
                 EXISTS(SELECT 1 FROM proofs p WHERE p.kind='gmail'
@@ -479,6 +643,13 @@ def list_mail(store, review: bool = False, job_id: str | None = None, before: in
         for item in items:
             item["links"] = json.loads(item["links"])
             item["review_reason"] = mail_rules.review_reason(item, attempts) if item["review"] else None
+            suggestion = item.pop("suggested_job")
+            if item["review"] and suggestion:
+                job = next((j for j in attempts if j["id"] == suggestion), None)
+                if job:
+                    item["review_reason"] = (
+                        f"Codex suggested {job['title']} at {job['company']}. Verify the match."
+                    )
         return items
 
 

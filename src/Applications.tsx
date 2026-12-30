@@ -29,7 +29,7 @@ import {
   useQuery,
 } from './ui'
 import { Questions, Messages, Verification } from './Review'
-import { Requirement, reviewSchema } from './PostingReview'
+import { Clarification, Requirement, reviewSchema } from './PostingReview'
 
 const tabs = {
   pipeline: 'Applications',
@@ -421,6 +421,7 @@ const detail = z.object({
     description: maybe,
     posted_at: maybe,
     manual: z.boolean().optional(),
+    trusted_source: z.boolean().optional(),
     source: maybe,
   }),
   application: z.object({
@@ -430,6 +431,7 @@ const detail = z.object({
     hold: maybe,
     blocker: maybe,
     stopped: num,
+    review_required: num.optional(),
     applied_at: num.nullable(),
     legacy_applied_at: num.nullish(),
     attempted_at: num.nullable(),
@@ -444,6 +446,9 @@ const detail = z.object({
     reasons: z.array(text),
     questions: z.array(text),
     confirmable: z.array(text).default([]),
+    model_questions: z.array(text).default([]),
+    arrangement_question: text.optional(),
+    assessment_pending: z.boolean().optional(),
   }),
   responses: z.array(response),
   documents: z.array(docSchema),
@@ -542,6 +547,23 @@ function MainDetail({ data }: { data: Detail }) {
   const pending = data.attempts.some((item) => ['reserved', 'uncertain'].includes(item.state))
   const unsubmitted = !a.applied_at && !pending && !a.stopped
   const retry = unsubmitted && (work?.state === 'blocked' || a.stage === 'verification')
+  const assessment = review.assessment
+  const assessAgain =
+    !assessment ||
+    ['failed', 'done', 'cancelled'].includes(assessment.state) ||
+    assessment.control === 'cancelled'
+  const skip = (
+    <button
+      className="danger"
+      disabled={action.busy}
+      onClick={() => {
+        if (window.confirm('Stop work and skip this opening? Its history will remain.'))
+          void action.submit('skip_job', { job_id }, 'Job skipped')
+      }}
+    >
+      Skip job
+    </button>
+  )
   return (
     <>
       <div className="facts">
@@ -644,54 +666,75 @@ function MainDetail({ data }: { data: Detail }) {
       )}
       {unsubmitted && a.stage === 'review' && (
         <div className="inline wrap">
-          {!job.manual && grade.decision === 'eligible' && (
-            <button
-              className="primary"
-              disabled={action.busy}
-              onClick={() => {
-                if (
-                  window.confirm(
-                    (status.guided
-                      ? 'Trust this opening for shortlist review? '
-                      : 'Trust this opening and queue it? ') +
-                      (status.permissions.applications
-                        ? 'Live applications are enabled.'
-                        : 'Live applications are off.'),
+          {!job.manual &&
+            grade.decision === 'eligible' &&
+            (!status.guided || !job.trusted_source || !!a.review_required) && (
+              <button
+                className="primary"
+                disabled={action.busy}
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      (status.guided
+                        ? 'Trust this opening? Eligible jobs may proceed automatically. '
+                        : 'Trust this opening and queue it? ') +
+                        (status.permissions.applications
+                          ? 'Live applications are enabled.'
+                          : 'Live applications are off.'),
+                    )
                   )
-                )
-                  void action.submit(
-                    'prepare_application',
-                    { job_id, revision: review.revision },
-                    'Opening reviewed',
-                  )
-              }}
-            >
-              {status.guided ? 'Trust opening' : 'Trust and queue'}
-            </button>
-          )}
-          <button
-            disabled={action.busy}
-            onClick={() => action.submit('reassess_job', { job_id }, 'Match updated')}
-          >
-            Reassess fit
-          </button>
-          <button
-            disabled={action.busy}
-            onClick={() =>
-              action.submit(
-                'start_networking_search',
-                { job_id, trigger: 'role-' + job_id },
-                'Research requested',
-              )
-            }
-          >
-            Research contacts
-          </button>
+                    void action.submit(
+                      'prepare_application',
+                      { job_id, revision: review.revision },
+                      'Opening reviewed',
+                    )
+                }}
+              >
+                {status.guided ? 'Trust opening' : 'Trust and queue'}
+              </button>
+            )}
+          {skip}
         </div>
       )}
       <Alert error={action.error} />
       <div className="stack tight">
         <h3>Qualification</h3>
+        {grade.assessment_pending && (
+          <div className="notice stack tight">
+            <p>
+              {a.stage === 'held'
+                ? 'Updated facts will be assessed after the hold is released.'
+                : assessAgain
+                  ? 'The updated facts need a signed-in assessment.'
+                  : 'Waiting for Codex to assess the updated facts.'}
+            </p>
+            {assessment?.reason && <p>{assessment.reason}</p>}
+            {review.editable && !review.check_browser && a.stage !== 'held' && assessAgain && (
+              <button
+                disabled={action.busy}
+                onClick={() =>
+                  action.submit('reassess_job', { job_id, revision: review.revision }, 'Assessment requested')
+                }
+              >
+                Review updated facts
+              </button>
+            )}
+            {assessment?.state === 'waiting_person' && (
+              <button
+                disabled={action.busy}
+                onClick={() =>
+                  action.submit(
+                    'retry_assessment',
+                    { run_id: assessment.run_id },
+                    'Assessment retry requested',
+                  )
+                }
+              >
+                Retry assessment
+              </button>
+            )}
+          </div>
+        )}
         <ul>
           {grade.reasons.map((reason) => (
             <li key={reason}>{reason}</li>
@@ -700,24 +743,86 @@ function MainDetail({ data }: { data: Detail }) {
         {!!grade.questions.length && (
           <>
             <h3>Open questions</h3>
+            {!grade.assessment_pending && Object.keys(review.clarifications).length > 0 && (
+              <p>
+                Some requirements are still unresolved. Update the relevant saved facts or skip this opening.
+              </p>
+            )}
             <ul>
               {grade.questions.map((q) => (
                 <li key={q}>
                   {q}
-                  {review.editable && grade.confirmable.includes(q) && (
+                  {review.editable && grade.arrangement_question === q && !review.check_browser && (
+                    <form
+                      className="stack tight"
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        const arrangement = new FormData(e.currentTarget).get('arrangement')
+                        void action.submit(
+                          'correct_posting',
+                          {
+                            job_id,
+                            revision: review.revision,
+                            same_opening: true,
+                            changes: { arrangement },
+                          },
+                          'Work arrangement saved',
+                        )
+                      }}
+                    >
+                      <label>
+                        Verified on the original posting
+                        <select name="arrangement" required defaultValue="">
+                          <option value="" disabled>
+                            Choose arrangement
+                          </option>
+                          <option value="remote">Remote</option>
+                          <option value="hybrid">Hybrid</option>
+                          <option value="onsite">Onsite</option>
+                        </select>
+                      </label>
+                      <button disabled={action.busy}>Confirm arrangement</button>
+                    </form>
+                  )}
+                  {review.editable && !grade.arrangement_question && grade.confirmable.includes(q) && (
                     <Requirement key={review.revision} jobId={job_id} review={review} question={q} />
+                  )}
+                  {review.editable && !grade.arrangement_question && grade.model_questions.includes(q) && (
+                    <Clarification key={review.revision} jobId={job_id} review={review} question={q} />
                   )}
                 </li>
               ))}
             </ul>
-            <button className="text" onClick={() => go('Settings', 'profile')}>
-              Check your profile <ArrowRight size={14} />
-            </button>
+            {!grade.arrangement_question &&
+              grade.questions.some(
+                (q) => !grade.confirmable.includes(q) && !grade.model_questions.includes(q),
+              ) && (
+                <>
+                  <button className="text" onClick={() => go('Settings', 'profile')}>
+                    Check your profile <ArrowRight size={14} />
+                  </button>
+                  <button className="text" onClick={() => go('Settings', 'preferences')}>
+                    Check job preferences <ArrowRight size={14} />
+                  </button>
+                </>
+              )}
           </>
         )}
         {Object.keys(review.evidence).map((q) => (
           <Requirement key={review.revision + q} jobId={job_id} review={review} question={q} />
         ))}
+        {Object.keys(review.clarifications)
+          .filter(
+            (q) =>
+              !grade.model_questions.includes(q) ||
+              !review.editable ||
+              !status.guided ||
+              job.manual ||
+              grade.confirmable.includes(q),
+          )
+          .map((q) => (
+            <Clarification key={review.revision + q} jobId={job_id} review={review} question={q} />
+          ))}
       </div>
       <section className="stack tight">
         <div className="between">
@@ -728,20 +833,7 @@ function MainDetail({ data }: { data: Detail }) {
           {job.description || 'No description was captured. Review the original listing.'}
         </p>
       </section>
-      {unsubmitted && a.stage !== 'closed' && (
-        <div className="actions">
-          <button
-            className="danger"
-            disabled={action.busy}
-            onClick={() => {
-              if (window.confirm('Stop work and skip this opening? Its history will remain.'))
-                void action.submit('skip_job', { job_id }, 'Job skipped')
-            }}
-          >
-            Skip job
-          </button>
-        </div>
-      )}
+      {unsubmitted && a.stage !== 'closed' && a.stage !== 'review' && <div className="actions">{skip}</div>}
     </>
   )
 }

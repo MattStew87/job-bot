@@ -35,6 +35,8 @@ from .role_context import Employment, duty_matches, employment_history, role_nam
 @dataclass
 class Grade:
     confirmed: frozenset[str] = frozenset()
+    guided: bool = False
+    arrangement_question: str | None = None
     confirmable: list[str] = field(default_factory=list)
     unsuitable: list[str] = field(default_factory=list)
     clarify: list[str] = field(default_factory=list)
@@ -71,6 +73,7 @@ class Grade:
             ),
             "questions": [] if decision == "unsuitable" else list(dict.fromkeys(self.questions)),
             "confirmable": [] if decision == "unsuitable" else list(dict.fromkeys(self.confirmable)),
+            **({"arrangement_question": self.arrangement_question} if self.arrangement_question else {}),
         }
 
 
@@ -547,10 +550,11 @@ def _location_fit(
             f"The posting requires {' or '.join(sorted(available))} work outside the configured arrangements."
         )
     elif modes and not available:
+        grade.arrangement_question = "Is the role remote, hybrid, or onsite?"
         grade.ask(
             "insufficient",
             "The posting does not specify the work arrangement.",
-            "Is the role remote, hybrid, or onsite?",
+            grade.arrangement_question,
         )
     elif modes:
         grade.score += max(1, 6 - min(modes.index(mode) for mode in available.intersection(modes)))
@@ -1077,7 +1081,7 @@ def _experience_fit(
             grade.unsuitable.append(
                 f"The posting requires {label}, outside the saved experience or search limits."
             )
-        elif all(item.scope == "production" and not item.tools for item in group):
+        elif grade.guided or all(item.scope == "production" and not item.tools for item in group):
             grade.ask_owner(
                 f"The profile does not establish the required {label}.",
                 f"Can the candidate confirm {label}?",
@@ -1277,6 +1281,11 @@ def _skill_fit(
             grade.supported.append(f"The saved skills include the required {skill}.")
         elif gaps.issuperset(options):
             grade.unsuitable.append(f"The profile explicitly lacks the required {skill}.")
+        elif grade.guided:
+            grade.ask_owner(
+                f"The saved profile does not establish the required {skill}.",
+                f"Does the candidate have experience with {skill}?",
+            )
         else:
             grade.ask(
                 "clarify",
@@ -1287,12 +1296,17 @@ def _skill_fit(
 
 
 def grade(
-    job: dict, profile: dict, preferences: dict, *, confirmed: frozenset[str] = frozenset()
+    job: dict,
+    profile: dict,
+    preferences: dict,
+    *,
+    confirmed: frozenset[str] = frozenset(),
+    guided: bool = False,
 ) -> dict:
     """Return a deterministic decision, fit score, reasons, and questions from the supplied facts."""
     if any(not isinstance(data, dict) for data in (job, profile, preferences)):
         raise ValueError("Job, profile, and preferences must be dictionaries")
-    result = Grade(confirmed=confirmed)
+    result = Grade(confirmed=confirmed, guided=guided)
     title = _text(job, "title")
     company = _text(job, "company")
     if _flag(job, "closed"):

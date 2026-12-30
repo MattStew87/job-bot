@@ -8,8 +8,8 @@ from pydantic import Field
 from . import graph, jobs, outreach
 from .commands import Input, tool
 from .config import fingerprint
-from .db import dump, event, now, one, require
-from .discovery import schedule_opening
+from .db import dump, event, now, one, require, setting
+from .discovery import opening_assessment, schedule_opening
 from .knowledge import VERIFICATION
 from .postings import ats_posting, identities
 
@@ -18,6 +18,7 @@ def context(db, app, job):
     job_id = app["job_id"]
     scope = jobs.evidence_scope(db, job_id, job)
     facts = jobs.evidence(db, job_id, scope)
+    clarification = jobs.evidence(db, job_id, scope, clarification=True)
     node = one(
         db,
         """SELECT n.state,r.control,(SELECT max(id) FROM transitions WHERE node_id=n.id) AS step
@@ -25,6 +26,11 @@ def context(db, app, job):
         (app["node_id"],),
     )
     interrupted = bool(node and node["state"] == "blocked")
+    assessment = (
+        opening_assessment(db, job_id, job)
+        if setting(db, "guided", False) and not job.get("manual")
+        else None
+    )
     editable = (
         (
             app["stage"] in {"review", "held", "ready", "recovery", "verification", "needs_answer"}
@@ -45,6 +51,8 @@ def context(db, app, job):
             [
                 scope,
                 facts,
+                clarification,
+                setting(db, "rank:" + job_id),
                 app["stage"],
                 app["node_id"],
                 job.get("trusted_source"),
@@ -52,6 +60,8 @@ def context(db, app, job):
             ]
         ),
         "evidence": facts,
+        "clarifications": clarification,
+        "assessment": dict(assessment) if assessment else None,
         "editable": bool(editable),
         "check_browser": interrupted or app["stage"] == "verification",
         "changes": [
@@ -100,11 +110,13 @@ def set_requirement_evidence(
     question: str,
     note: str | None,
     previous_browser_stopped: bool = False,
+    clarification: bool = False,
 ):
     with store.tx() as db:
         app, job, review = editable_posting(db, job_id, revision, previous_browser_stopped)
         if note is None:
-            require(question in review["evidence"], "No current evidence for this requirement.")
+            facts = review["clarifications"] if clarification else review["evidence"]
+            require(question in facts, "No current evidence for this requirement.")
             db.execute(
                 """UPDATE requirement_evidence SET retired=?
                        WHERE job_id=? AND question=? AND retired IS NULL""",
@@ -117,16 +129,37 @@ def set_requirement_evidence(
                 "Enter a short factual note without verification details.",
             )
             grade = jobs.evaluate_job(db, jobs.normalize_job(job), job_id)
-            require(question in grade["confirmable"], "Choose a current personal requirement.")
+            if clarification:
+                require(
+                    setting(db, "guided", False)
+                    and not job.get("manual")
+                    and (
+                        question in grade.get("model_questions", [])
+                        or question in review["clarifications"]
+                    )
+                    and question not in grade["confirmable"],
+                    "Choose a current missing fact for reassessment.",
+                )
+            else:
+                require(question in grade["confirmable"], "Choose a current personal requirement.")
             db.execute(
-                """INSERT INTO requirement_evidence(job_id,scope,question,note,created)
-                       VALUES(?,?,?,?,?)""",
-                (job_id, jobs.evidence_scope(db, job_id, job), question, note, now()),
+                """UPDATE requirement_evidence SET retired=?
+                   WHERE job_id=? AND question=? AND retired IS NULL""",
+                (now(), job_id, question),
             )
-        return_for_review(db, app)
+            db.execute(
+                """INSERT INTO requirement_evidence(job_id,scope,question,note,created,clarification)
+                       VALUES(?,?,?,?,?,?)""",
+                (job_id, jobs.evidence_scope(db, job_id, job), question, note, now(), clarification),
+            )
+        if app["stage"] != "review" or not setting(db, "guided", False):
+            return_for_review(db, app)
         result = jobs.refresh_grade(db, job_id)
         schedule_opening(db, job_id)
-        event(db, "requirement_confirmed" if note else "requirement_withdrawn", job_id)
+        if clarification:
+            event(db, "qualification_clarified" if note else "clarification_withdrawn", job_id)
+        else:
+            event(db, "requirement_confirmed" if note else "requirement_withdrawn", job_id)
         return result
 
 

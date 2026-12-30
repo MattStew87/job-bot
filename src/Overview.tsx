@@ -55,6 +55,7 @@ const shortlistSchema = z.object({
       stage: z.string(),
       revision: z.string(),
       approved: z.boolean(),
+      automatic: z.boolean().default(false),
       queue_issue: z.string().nullable(),
     }),
   ),
@@ -375,11 +376,11 @@ function Progress({ data }: { data: OverviewData }) {
 }
 
 function Shortlist({ data }: { data: z.infer<typeof shortlistSchema> }) {
-  const { inspect } = useApp()
+  const { inspect, status } = useApp()
   const action = useAction()
   const [selected, select] = useState<Record<string, string>>({})
   const [feedback, setFeedback] = useState('')
-  const pending = data.jobs.filter((job) => !job.approved)
+  const pending = data.jobs.filter((job) => !job.approved && !job.automatic)
   const picked = pending.filter((job) => selected[job.job_id] === job.revision)
   const trust = picked.some((job) => job.requires_trust)
   const ready = data.jobs.filter((job) => job.approved && job.stage === 'review' && !job.queue_issue)
@@ -406,11 +407,12 @@ function Shortlist({ data }: { data: z.infer<typeof shortlistSchema> }) {
     })
   }
   const pause = data.usage_pause
+  if (status.automatic && !pause && !data.jobs.length) return null
   return (
     <section className="panel shortlist">
       <div className="panel-head">
         <h2>Application shortlist</h2>
-        <small>{pending.length} for approval</small>
+        <small>{status.automatic ? 'Automatic applications' : `${pending.length} for approval`}</small>
       </div>
       {pause && (
         <div className="pad stack">
@@ -449,40 +451,42 @@ function Shortlist({ data }: { data: z.infer<typeof shortlistSchema> }) {
       )}
       {data.jobs.length ? (
         <>
-          <div className="pad between wrap">
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={pending.length > 0 && picked.length === pending.length}
-                disabled={!pending.length || action.busy}
-                onChange={(e) =>
-                  select(
-                    e.target.checked
-                      ? Object.fromEntries(pending.map((job) => [job.job_id, job.revision]))
-                      : {},
-                  )
-                }
-              />
-              Select all pending
-            </label>
-            <div className="inline wrap">
-              {ready.length > 0 && (
-                <button disabled={action.busy} onClick={() => void queue()}>
-                  Queue approved
+          {(pending.length > 0 || (ready.length > 0 && !status.automatic)) && (
+            <div className="pad between wrap">
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={pending.length > 0 && picked.length === pending.length}
+                  disabled={!pending.length || action.busy}
+                  onChange={(e) =>
+                    select(
+                      e.target.checked
+                        ? Object.fromEntries(pending.map((job) => [job.job_id, job.revision]))
+                        : {},
+                    )
+                  }
+                />
+                Select all pending
+              </label>
+              <div className="inline wrap">
+                {ready.length > 0 && !status.automatic && (
+                  <button disabled={action.busy} onClick={() => void queue()}>
+                    Queue approved
+                  </button>
+                )}
+                <button
+                  className="primary"
+                  disabled={!picked.length || action.busy}
+                  onClick={() => void approve()}
+                >
+                  {trust ? 'Trust and approve' : 'Approve'} {picked.length || ''} selected
                 </button>
-              )}
-              <button
-                className="primary"
-                disabled={!picked.length || action.busy}
-                onClick={() => void approve()}
-              >
-                {trust ? 'Trust and approve' : 'Approve'} {picked.length || ''} selected
-              </button>
+              </div>
             </div>
-          </div>
+          )}
           {data.jobs.map((job) => (
             <article className="shortlist-row" key={job.job_id}>
-              {!job.approved && (
+              {!job.approved && !job.automatic && (
                 <input
                   type="checkbox"
                   aria-label={`Select ${job.title} at ${job.company}`}
@@ -493,7 +497,13 @@ function Shortlist({ data }: { data: z.infer<typeof shortlistSchema> }) {
                   }
                 />
               )}
-              {job.approved && <CheckCircle2 size={18} className="success" aria-label="Approved" />}
+              {(job.approved || job.automatic) && (
+                <CheckCircle2
+                  size={18}
+                  className="success"
+                  aria-label={job.automatic ? 'Automatic' : 'Approved'}
+                />
+              )}
               <div className="shortlist-info">
                 <button className="text" onClick={() => inspect(job.job_id)}>
                   {job.title} <ChevronRight size={14} />
@@ -520,8 +530,14 @@ function Shortlist({ data }: { data: z.infer<typeof shortlistSchema> }) {
                   </p>
                 )}
                 {job.queue_issue && job.stage === 'review' && <small>{job.queue_issue}</small>}
-                {job.approved && (
-                  <small>{job.stage === 'review' ? 'Approval saved' : pretty(job.stage)}</small>
+                {(job.approved || job.automatic) && (
+                  <small>
+                    {job.stage === 'review'
+                      ? job.automatic
+                        ? 'Automatic'
+                        : 'Approval saved'
+                      : pretty(job.stage)}
+                  </small>
                 )}
               </div>
               <div className="shortlist-score">
@@ -529,7 +545,7 @@ function Shortlist({ data }: { data: z.infer<typeof shortlistSchema> }) {
                   {job.score}
                   <small>/100</small>
                 </strong>
-                {job.approved && (
+                {(job.approved || job.automatic) && (
                   <button
                     className="text"
                     disabled={action.busy}

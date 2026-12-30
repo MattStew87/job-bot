@@ -12,7 +12,7 @@ from pathlib import Path
 
 import uvicorn
 
-from . import activation, gmail, inbox, migration
+from . import activation, gmail, inbox, migration, vault
 from .api import app_for, launch_key
 from .commands import dispatch, schemas
 from .db import ROOT, Problem, Store, now, private_path, require, save_setting, setting
@@ -109,7 +109,9 @@ def parser():
         "connect-gmail", help="Grant a single Gmail permission in Google's consent window."
     )
     auth.add_argument("scope", choices=("read", "send", "labels"))
-    auth.add_argument("client", type=Path, help="Desktop OAuth client file outside Git")
+    auth.add_argument(
+        "client", type=Path, nargs="?", help="Desktop OAuth JSON, or reuse the connected Gmail client"
+    )
     return cli
 
 
@@ -132,15 +134,21 @@ def run(args):
         case "disable":
             return activation.disable_permission(store, args.permission)
         case "connect-gmail":
-            path = private_path(args.client)
-            require(
-                path.is_file() and path.stat().st_size <= 65536,
-                "Choose a private desktop OAuth JSON file.",
-            )
             scope = {"read": gmail.READ_SCOPE, "send": gmail.SEND_SCOPE, "labels": gmail.LABEL_SCOPE}[
                 args.scope
             ]
-            return inbox.authorize(store, json.loads(path.read_bytes()), scope)
+            if args.client:
+                path = private_path(args.client)
+                require(
+                    path.is_file() and path.stat().st_size <= 65536,
+                    "Choose a private desktop OAuth JSON file.",
+                )
+                client = json.loads(path.read_bytes())
+            else:
+                saved = vault.get(store.root, "gmail-read")
+                require(saved, "Choose a private desktop OAuth JSON file or connect Gmail read first.")
+                client = gmail.desktop_client(saved)
+            return inbox.authorize(store, client, scope)
         case "init" | "health":
             return check_database(store)
         case "serve":

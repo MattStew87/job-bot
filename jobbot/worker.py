@@ -3,7 +3,18 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import applications, browser, delivery, discovery, graph, inbox, jobs, network, scheduler
+from . import (
+    applications,
+    browser,
+    delivery,
+    discovery,
+    graph,
+    inbox,
+    jobs,
+    network,
+    scheduler,
+    shortlist,
+)
 from .config import authorized, preferences
 from .db import Problem, Store, event, key, now, rows, save_setting, setting
 
@@ -49,6 +60,7 @@ class Worker:
         self.thread = threading.Thread(target=self.run, daemon=True, name="jobbot-worker")
         self.on_exit = None
         self.next_housekeeping = 0
+        self.shortlist_cursor = 0
         self.pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="local-work")
         self.running = set()
         self.mail_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mail-sync")
@@ -81,6 +93,7 @@ class Worker:
             with self.store.tx() as db:
                 graph.expire(db)
                 network.retire_searches(db)
+                self.shortlist_cursor = shortlist.queue_automatic(db, self.shortlist_cursor)
         with self.store.tx(write=False) as db:
             if setting(db, "paused") or setting(db, "restored"):
                 return

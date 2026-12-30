@@ -3,7 +3,7 @@
 import json
 from urllib.parse import urlsplit
 
-from . import config, graph, jobs
+from . import applications, config, graph, jobs
 from .commands import tool
 from .db import Problem, dump, event, one, require, rows, save_setting, setting
 
@@ -19,6 +19,7 @@ def _rank(db, job_id):
     if not (
         type(rank.get("score")) is int
         and 0 <= rank["score"] <= 100
+        and type(rank.get("essential_gap")) is bool
         and isinstance(rank.get("run_id"), str)
         and isinstance(rank.get("reason"), str)
         and isinstance(rank.get("gaps"), list)
@@ -59,7 +60,7 @@ def _selection(db, job_id):
     job = jobs.normalize_job(jobs.job_data(db, job_id))
     from .intelligence import stamp
 
-    if rank.get("stamp") != stamp(db, job):
+    if rank.get("stamp") != stamp(db, job, job_id):
         return None
     if job.get("manual") or job.get("closed") or job.get("possible_repost"):
         return None
@@ -69,6 +70,14 @@ def _selection(db, job_id):
     ):
         return None
     return job, rank, _revision(db, job_id, job, rank)
+
+
+def _outside_target(db, run_id, job_id):
+    return one(
+        db,
+        "SELECT 1 FROM search_hits WHERE run_id=? AND job_id=? AND route='outside_target'",
+        (run_id, job_id),
+    )
 
 
 def authorized(db, job_id):
@@ -84,7 +93,18 @@ def authorized(db, job_id):
     approval = setting(db, "shortlist_approval:" + job_id)
     if approval is False:
         return False
-    return bool(approval == revision or setting(db, "automatic_applications", False) is True)
+    return approval == revision or _automatic(db, job_id, rank)
+
+
+def _automatic(db, job_id, rank):
+    return (
+        setting(db, "automatic_applications", False) is True
+        and rank.get("policy") == "compatible"
+        and isinstance(rank.get("evidence"), list)
+        and bool(rank["evidence"])
+        and all(isinstance(key, str) and key.strip() for key in rank["evidence"])
+        and not _outside_target(db, rank["run_id"], job_id)
+    )
 
 
 def _queue_issue(db, app, job, rank):
@@ -173,13 +193,12 @@ def _items(db, run_id=None):
         job, rank, revision = selection
         if run_id is not None and rank["run_id"] != run_id:
             continue
-        approved = setting(db, "shortlist_approval:" + job_id) == revision
-        if not approved and one(
-            db,
-            "SELECT 1 FROM search_hits WHERE run_id=? AND job_id=? AND route='outside_target'",
-            (rank["run_id"], job_id),
-        ):
+        approval = setting(db, "shortlist_approval:" + job_id)
+        approved = approval == revision
+        if not approved and _outside_target(db, rank["run_id"], job_id):
             continue
+        issue = _queue_issue(db, app, job, rank)
+        automatic = not issue and approval is not False and _automatic(db, job_id, rank)
         result.append(
             {
                 "job_id": job_id,
@@ -196,7 +215,7 @@ def _items(db, run_id=None):
                     if app["stage"] == "held"
                     or (rank["referral"] and rank["score"] >= 80 and not app["released"])
                     else "approved"
-                    if approved
+                    if approved or automatic
                     else "review"
                 ),
                 "posted_at": job.get("posted_at") or "",
@@ -210,7 +229,8 @@ def _items(db, run_id=None):
                 "stage": app["stage"],
                 "revision": revision,
                 "approved": approved,
-                "queue_issue": _queue_issue(db, app, job, rank),
+                "automatic": automatic,
+                "queue_issue": issue,
             }
         )
     result.sort(key=lambda item: item["posted_at"], reverse=True)
@@ -279,6 +299,51 @@ def _queue(db, items):
         finally:
             db.execute("RELEASE queue_shortlist")
     return {"queued": queued, "blocked": blocked}
+
+
+def queue_automatic(db, after=0):
+    """Revisit a bounded page of ranked openings without loading dashboard or contact history."""
+    if not guided(db) or setting(db, "automatic_applications") is not True or not config.authorized(db):
+        return 0
+    try:
+        graph.active(db)
+    except Problem:
+        return 0
+    limit = 20
+    candidates = rows(
+        db,
+        """SELECT a.rowid AS cursor,a.* FROM applications a
+           JOIN settings s ON s.name='rank:'||a.job_id
+           JOIN runs source ON source.id=json_extract(s.value,'$.run_id')
+           LEFT JOIN nodes n ON n.id=a.node_id LEFT JOIN runs r ON r.id=n.run_id
+           WHERE a.rowid>? AND a.stage='review' AND a.stopped=0 AND a.applied_at IS NULL
+             AND a.hold IS NULL AND a.review_required=0
+             AND source.control IN ('active','complete') AND (a.node_id IS NULL OR r.control='active')
+             AND NOT EXISTS (SELECT 1 FROM settings WHERE name='usage_pause:'||source.id)
+             AND NOT EXISTS (SELECT 1 FROM attempts WHERE job_id=a.job_id AND state<>'disproved')
+             AND NOT EXISTS (SELECT 1 FROM mail_messages WHERE job_id=a.job_id AND review=1)
+           ORDER BY a.rowid LIMIT ?""",
+        (after, limit),
+    )
+    prefs = config.preferences(db)
+    ready = []
+    for app in candidates:
+        job_id = app["job_id"]
+        rank = _rank(db, job_id)
+        if not rank or setting(db, "shortlist_approval:" + job_id) is False:
+            continue
+        app["queue_issue"] = _queue_issue(db, app, jobs.job_data(db, job_id), rank)
+        if app["queue_issue"]:
+            continue
+        try:
+            applications.limits(db, job_id, prefs)
+            resume = applications.selected_resume(db, job_id)
+        except Problem:
+            continue
+        if not app["resume_id"] or app["resume_id"] == resume["id"]:
+            ready.append(app)
+    _queue(db, ready)
+    return candidates[-1]["cursor"] if len(candidates) == limit else 0
 
 
 @tool(owner=True)

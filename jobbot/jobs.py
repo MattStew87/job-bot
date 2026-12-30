@@ -77,14 +77,28 @@ def evidence_scope(db, job_id, job):
     return fingerprint([job_id, terms(job), policy(db)])
 
 
-def evidence(db, job_id, scope):
+def evidence(db, job_id, scope, *, clarification=False):
     return dict(
         db.execute(
             """SELECT question,note FROM requirement_evidence
-           WHERE job_id=? AND scope=? AND retired IS NULL ORDER BY id""",
-            (job_id, scope),
+           WHERE job_id=? AND scope=? AND clarification=? AND retired IS NULL ORDER BY id""",
+            (job_id, scope, clarification),
         )
     )
+
+
+def opening_evidence(db, job_id, job):
+    scope = evidence_scope(db, job_id, job)
+    return {
+        f"opening-{job_id}-{i}": {"question": question, "note": note, "confirmation": not clarification}
+        for i, (question, note, clarification) in enumerate(
+            db.execute(
+                """SELECT question,note,clarification FROM requirement_evidence
+                WHERE job_id=? AND scope=? AND retired IS NULL ORDER BY id""",
+                (job_id, scope),
+            )
+        )
+    }
 
 
 def retire_posting_evidence(db, job_id):
@@ -100,7 +114,8 @@ def retire_posting_evidence(db, job_id):
 
 def assess(db, job, confirmed):
     prefs = preferences(db)
-    if setting(db, "guided", False) and not job.get("manual"):
+    guided = setting(db, "guided", False) and not job.get("manual")
+    if guided:
         # Codex compares duties with target roles. Keep explicit title exclusions.
         prefs["roles"] = []
         office = re.sub(r"\b(hybrid|on[- ]?site)\b", "", job.get("location", ""), flags=re.I)
@@ -113,7 +128,7 @@ def assess(db, job, confirmed):
             if place in prefs["locations"]
         ):
             prefs["arrangements"] = list(dict.fromkeys([*prefs["arrangements"], "onsite", "hybrid"]))
-    result = grade(job, setting(db, "profile", {}), prefs, confirmed=confirmed)
+    result = grade(job, setting(db, "profile", {}), prefs, confirmed=confirmed, guided=guided)
     if (job.get("expiry_unverified") or job.get("possible_repost")) and result["decision"] == "eligible":
         result.update(decision="insufficient", score=0)
         result["reasons"].append("Verify posting history or expiration before applying.")
@@ -127,15 +142,26 @@ def evaluate_job(db, job, job_id=None):
         from .intelligence import combine, stamp
 
         rank = setting(db, "rank:" + job_id)
-        if rank and rank.get("stamp") == stamp(db, job):
+        if rank and rank.get("stamp") == stamp(db, job, job_id):
             return combine(base, rank)
+        if (
+            not job.get("manual")
+            and base["decision"] != "unsuitable"
+            and (rank or opening_evidence(db, job_id, job))
+        ):
+            if base["decision"] == "eligible":
+                base["decision"] = "clarify"
+            base["assessment_pending"] = True
     return base
 
 
 def grade_inputs(db, job_id, job):
     scope = evidence_scope(db, job_id, job)
     facts = evidence(db, job_id, scope)
-    return fingerprint(["grade-v2", scope, facts]), frozenset(facts)
+    clarification = evidence(db, job_id, scope, clarification=True)
+    return fingerprint(
+        ["grade-v2", scope, facts, *([clarification] if clarification else [])]
+    ), frozenset(facts)
 
 
 def preview_grade(db, job, job_id):
@@ -412,9 +438,20 @@ def refresh_grade(db, job_id):
 
 
 @tool(owner=True)
-def reassess_job(store, job_id: str):
+def reassess_job(store, job_id: str, revision: str | None = None):
     with store.tx() as db:
         app = application(db, job_id)
+        if revision is not None:
+            from .review import editable_posting, return_for_review
+
+            app, job, _ = editable_posting(db, job_id, revision, False)
+            if app["stage"] != "review":
+                require(
+                    app["stage"] != "held" and evaluate_job(db, job, job_id).get("assessment_pending"),
+                    "No pending assessment for this opening.",
+                )
+                return_for_review(db, app)
+                app = application(db, job_id)
         require(
             app["stage"] == "review" and not app["stopped"] and not outstanding(db, job_id),
             "Reassess an unattempted posting.",
@@ -598,6 +635,10 @@ def release_hold(store, job_id: str):
         )
         if stage == "ready":
             graph.resume(db, a["node_id"], "waiting_person")
+        elif stage == "review":
+            from .discovery import schedule_opening
+
+            schedule_opening(db, job_id)
         event(db, "hold_released", job_id)
         return {"released": True}
 

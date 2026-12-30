@@ -87,6 +87,12 @@ After a matching fix, preview `recheck_rejections` on up to 50 pending reviews. 
 
 **Done** — Link each update to its source message locally and preserve earlier outcomes. A late receipt must stop any pending retry.
 
-## Guided exceptions
+## Guided mail decisions
 
-Routine checks and labels use no model. For a requested exception, use `review_ambiguous_mail` with the active review claim. This returns a suggestion from a shortened excerpt. Never use a suggestion as proof. Leave uncertain outcomes for review.
+With guided mode enabled, each sync checks new, verified job correspondence addressed to this mailbox. Clear receipts, alerts and verification messages stay local. A thank-you followed by a decision can still be a rejection. Signed-in Codex checks uncertain messages, including hiring-platform updates the local rules might miss. No API key is needed.
+
+Codex receives a redacted subject, up to 10,000 characters of current message text, sender domain, received date and up to 20 relevant applications with titles, employers, posting IDs, application dates and thread matches. Job Bot excludes known credentials, quoted history and unrelated mail. It keeps the 20% usage buffer. If a limit or provider error interrupts classification, the worker keeps unresolved messages visible for review and continues syncing. After the reported reset and at least five minutes, each successful sync retries up to three deferred messages. Only unchanged, unclaimed reviews from the same mailbox qualify. Owner decisions and older reviews stay untouched.
+
+An automatic outcome needs at least 90% confidence and independent agreement on the verified employer, a unique submitted application still marked Applied and the supporting role, posting or thread evidence. Conflicting details, truncated context and uncertain matches stay in review. A suggested job can appear in the review reason even when the employer domain is unconfirmed. Codex cannot prove submission, grant permissions or override an owner correction.
+
+For a requested exception, use `review_ambiguous_mail` with the active review claim. This returns a suggestion from a shortened excerpt. Leave uncertain outcomes for review.

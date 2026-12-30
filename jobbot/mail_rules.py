@@ -289,9 +289,21 @@ def _direct_text(subject, body):
     return subject + "\n" + "\n".join(line for line in sentences if not _HYPOTHETICAL.search(line))
 
 
+def financial_notice(subject, body):
+    text = subject + "\n" + body
+    return re.search(
+        r"\b(?:mortgage|loan|credit card|financing) (?:request|application|decision|statement|payment)\b"
+        r"|\bapplication for (?:an? |your )?(?:mortgage|loan|credit card|financing)\b",
+        text,
+        re.I,
+    ) and not re.search(
+        r"\b(?:role|position|job|interview|recruiter|hiring|candidacy|requisition)\b", text, re.I
+    )
+
+
 def possible_update(message: dict) -> bool:
     subject, body = _text(message)
-    if _AWAY.search(subject):
+    if _AWAY.search(subject) or financial_notice(subject, body):
         return False
     text = subject + "\n" + body
     if any(pattern.search(text) for _, pattern in _OUTCOMES):
@@ -336,7 +348,7 @@ def classify(message: dict) -> str:
     subject, body = _text(message)
     if message.get("verification") is True or contains_verification(subject, body):
         return "verification"
-    if _AWAY.search(subject):
+    if _AWAY.search(subject) or financial_notice(subject, body):
         return "other"
     interview_reply = re.match(r"^re\s*:.*\binterview\b", subject, re.I)
     if re.match(r"^(?:re|fwd?)\s*:", subject, re.I):
@@ -448,6 +460,10 @@ def _references(message, text, kind):
     for company, role in _COMPANY_ROLE.findall(remaining):
         companies.add(_key(company))
         roles.add(_key(role))
+    subject = re.sub(r"^(?:re\s*:\s*)+", "", message.get("subject", "").strip(), flags=re.I)
+    update = re.fullmatch(r"(?:your )?application update\s*[:–—-]\s*(.+)", subject, re.I)
+    if update:
+        roles.add(_key(update[1]))
     notices = _DECISION_NOTICE.findall(text)
     if notices:
         closing = _DECISION_ROLE.findall(clean)
@@ -455,17 +471,13 @@ def _references(message, text, kind):
             return None
         roles.update(_key(role) for role in closing)
         roles.update(_key(role) for role in _NAMED_POSITION.findall(text.partition("\n")[2]))
-        subject = message.get("subject", "").strip()
-        if update := re.fullmatch(r"(?:your )?application update\s*[:\-–—]\s*(.+)", subject, re.I):
-            roles.add(_key(update[1]))
-        elif greeting := re.fullmatch(r"thank(?:s| you) for your interest in (.+?)[.!]?", subject, re.I):
-            if not _ROLE.search(subject):
+        if not update and not _ROLE.search(subject):
+            if greeting := re.fullmatch(
+                r"thank(?:s| you) for your interest in (.+?)[.!]?", subject, re.I
+            ):
                 companies.add(_key(greeting[1]))
-        elif not _ROLE.search(subject) and _key(subject) not in {
-            "application update",
-            "your application",
-        }:
-            return None
+            elif _key(subject) not in {"application update", "your application"}:
+                return None
         employer = re.findall(r"more than one position at ([^,\n]{2,120}),", text, re.I)
         companies.update(_key(name) for name in employer)
     return reqs, companies, roles, bool(notices)
@@ -492,15 +504,43 @@ def _sender_supports(job, sender_domain, text, in_thread):
     )
 
 
-def correlate(message: dict, jobs: list[dict]) -> Correlation:
+def proposal_allowed(message, kind):
+    """Ambiguous decisions must not become model-derived labels or outcomes."""
+    text = "\n".join(_text(message))
+    if _DENIED.search(text) or opts_out(message):
+        return False
+    for sentence in re.split(r"(?<=[.!?])\s+|\n", text):
+        if _HYPOTHETICAL.search(sentence) and (
+            any(pattern.search(sentence) for _, pattern in _OUTCOMES)
+            or re.search(
+                r"\b(?:decision|proceed|forward|interview|selected|offer|reject|decline|finalist)\b",
+                sentence,
+                re.I,
+            )
+        ):
+            return False
+    direct = {label for label, pattern in _OUTCOMES if label != "receipt" and pattern.search(text)}
+    return not (direct - {kind} or kind == "rejection" and _ACTION_REQUEST.search(text))
+
+
+def correlate(message: dict, jobs: list[dict], *, kind: str | None = None) -> Correlation:
     """Identify correspondence separately from evidence about the current attempt."""
     sender_domain = _domain(message.get("sender", ""))
     received_at = message.get("received_at")
     if message.get("sender_verified") is not True or not sender_domain or type(received_at) is not int:
         return Correlation()
-    kind = classify(message)
+    proposed = kind is not None
+    local = classify(message)
+    kind = kind or local
     subject, body = _text(message)
     text = subject + "\n" + body
+    if proposed and (
+        kind == "receipt"
+        or local in {"alert", "verification"}
+        or _AWAY.search(subject)
+        or not proposal_allowed(message, kind)
+    ):
+        return Correlation()
     thread = message.get("thread_id")
     linked = {job["id"] for job in jobs if thread and thread in job.get("thread_ids", [])}
     if kind in {"alert", "verification"}:
@@ -511,11 +551,19 @@ def correlate(message: dict, jobs: list[dict]) -> Correlation:
     if references is None:
         return Correlation()
     reqs, companies, roles, scoped = references
+    if proposed:
+        heading = re.sub(r"^(?:re\s*:\s*)+", "", subject, flags=re.I)
+        if any(
+            _split_role_level(_key(j["title"]))[0] == _split_role_level(_key(heading))[0] for j in jobs
+        ):
+            roles.add(_key(heading))
     if len(reqs) > 1 or len(roles) > 1 or len(companies) > 1:
         return Correlation()
     if kind == "recruiter" and not (reqs or roles):
         return Correlation()
-    different_opening = reqs and roles and kind in {"interview", "recruiter", "assessment"}
+    different_opening = (
+        not proposed and reqs and roles and kind in {"interview", "recruiter", "assessment"}
+    )
     if len(linked) > 1 and not different_opening:
         return Correlation()
 

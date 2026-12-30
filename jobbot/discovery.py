@@ -9,6 +9,7 @@ from . import graph, intelligence, jobs, readers, scheduler, screening, sources
 from .commands import tool
 from .config import policy, preferences
 from .db import Problem, dump, event, now, one, require, rows, save_setting, setting
+from .db import key as new_key
 
 SAIC = {
     "kind": "saic",
@@ -329,7 +330,7 @@ def route(db, job_id, kind, params, already, trusted=True):
         kind == "daily"
         and setting(db, "guided", False)
         and row["decision"] == "eligible"
-        and setting(db, "rank:" + job_id, {}).get("stamp") != intelligence.stamp(db, job)
+        and setting(db, "rank:" + job_id, {}).get("stamp") != intelligence.stamp(db, job, job_id)
     ):
         return "pending"
     if row["decision"] != "eligible":
@@ -357,7 +358,7 @@ def record_hit(db, run, kind, params, listing, already):
     )
     if listing.rank and jobs.application(db, job_id)["stage"] == "review":
         saved = jobs.job_data(db, job_id)
-        if intelligence.stamp(db, saved) == listing.rank["stamp"]:
+        if intelligence.stamp(db, saved, job_id) == listing.rank["stamp"]:
             save_setting(db, "rank:" + job_id, listing.rank)
             jobs.refresh_grade(db, job_id)
     source = listing.job.get("source", "direct")
@@ -479,6 +480,18 @@ def rank(store, lease):
         raise paused
 
 
+def opening_assessment(db, job_id, job):
+    mark = intelligence.stamp(db, job, job_id)
+    trigger = job_id + ":" + mark
+    return one(
+        db,
+        """SELECT n.state,n.reason,r.control,r.id AS run_id FROM nodes n JOIN runs r ON r.id=n.run_id
+           WHERE r.kind='assessment' AND n.step='rank_opening' AND n.subject=?
+           AND (r.trigger_key=? OR r.trigger_key LIKE ?) ORDER BY r.rowid DESC LIMIT 1""",
+        (job_id, trigger, trigger + ":%"),
+    )
+
+
 def schedule_opening(db, job_id, search=None):
     if not setting(db, "guided", False):
         return
@@ -493,10 +506,29 @@ def schedule_opening(db, job_id, search=None):
         or job.get("possible_repost")
     ):
         return
-    mark = intelligence.stamp(db, job)
+    mark = intelligence.stamp(db, job, job_id)
     if setting(db, "rank:" + job_id, {}).get("stamp") == mark:
         return
-    run, fresh = graph.start(db, "assessment", job_id + ":" + mark, {"search": search})
+    previous = opening_assessment(db, job_id, job)
+    if (
+        previous
+        and previous["state"] not in graph.TERMINAL
+        and previous["control"] in {"active", "paused"}
+    ):
+        return
+    trigger = job_id + ":" + mark
+    if previous:
+        trigger += ":" + new_key()
+    if search is None:
+        origin = one(
+            db,
+            """SELECT h.run_id FROM search_hits h JOIN runs r ON r.id=h.run_id
+               WHERE h.job_id=? AND r.kind='daily' ORDER BY h.rowid DESC LIMIT 1""",
+            (job_id,),
+        )
+        if origin:
+            search = origin["run_id"]
+    run, fresh = graph.start(db, "assessment", trigger, {"search": search})
     if fresh:
         graph.add(db, run, "rank_opening", job_id, resource="ranking", payload={"search": search})
 
@@ -506,8 +538,9 @@ def rank_opening(store, lease):
     with store.tx(write=False) as db:
         graph.owned(db, lease["id"], lease["token"])
         job = jobs.normalize_job(jobs.job_data(db, job_id))
+        facts = jobs.evidence(db, job_id, jobs.evidence_scope(db, job_id, job))
         listing = Listing(
-            job, False, aliases=set(jobs.aliases(job)), grade=jobs.evaluate_job(db, job, job_id)
+            job, False, aliases=set(jobs.aliases(job)), grade=jobs.assess(db, job, frozenset(facts))
         )
     intelligence.rerank(store, lease, [listing])
     with store.tx() as db:
@@ -519,7 +552,7 @@ def rank_opening(store, lease):
             and app["stage"] == "review"
             and not app["stopped"]
             and not jobs.outstanding(db, job_id)
-            and intelligence.stamp(db, jobs.job_data(db, job_id)) == listing.rank["stamp"]
+            and intelligence.stamp(db, jobs.job_data(db, job_id), job_id) == listing.rank["stamp"]
         ):
             if search:
                 listing.rank["run_id"] = search
