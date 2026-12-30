@@ -169,6 +169,24 @@ def test_inbox_shows_matched_interview_by_default(realistic, dashboard):
     p.get_by_role("button", name="Inbox", exact=True).click()
     expect(p.get_by_label("Only messages needing review")).not_to_be_checked()
     expect(p.locator(".mail .badge.interview")).to_have_text("Follow-ups · Interview")
+    expect(p.locator(".mail:has(.badge.interview) .mail-reason")).to_have_count(0)
+
+
+def test_employer_scan_shows_saved_schedule_and_only_offers_enabled_actions(dashboard, store):
+    from jobbot import scheduler
+
+    p = dashboard
+    goto(p, "Applications")
+    p.get_by_role("button", name="SAIC", exact=True).click()
+    expect(p.get_by_text("Daily scan is off.", exact=False)).to_be_visible()
+    expect(p.get_by_role("button", name="Check today")).to_have_count(0)
+    p.get_by_role("button", name="Schedule", exact=True).click()
+    expect(p.get_by_label("SAIC employer review")).not_to_be_checked()
+    scheduler.save_schedules(store, scheduler.Schedules(saic=True, saic_time="13:20", saic_min_score=82))
+    goto(p, "Applications")
+    p.get_by_role("button", name="SAIC", exact=True).click()
+    expect(p.get_by_text("Daily scan at 13:20 ET · Minimum score 82/100")).to_be_visible()
+    expect(p.get_by_role("button", name="Check today")).to_be_enabled()
 
 
 def test_review_followup_preserves_the_application_link(realistic, dashboard, store):
@@ -571,10 +589,22 @@ def test_workflow_identification_and_cancellation_at_phone_width(workflow_job, d
 def repair_job(store):
     from factory import configured, posting
 
-    from jobbot import jobs
+    from jobbot import dashboard as api
+    from jobbot import jobs, review
 
     configured(store, active=False)
-    return jobs.import_job(store, posting(description=""))["job_id"]
+    job_id = jobs.import_job(store, posting(description=""))["job_id"]
+    review.correct_posting(
+        store,
+        job_id,
+        api.application_detail(store, job_id)["review"]["revision"],
+        review.PostingChanges(
+            apply_url="https://boards.example/jobs/347/apply",
+            description="Design simulation tooling. German fluency is mandatory.",
+        ),
+        True,
+    )
+    return job_id
 
 
 def test_repair_review_queue_and_withdrawal_in_dashboard(repair_job, dashboard, store):
@@ -584,15 +614,14 @@ def test_repair_review_queue_and_withdrawal_in_dashboard(repair_job, dashboard, 
     p.get_by_role("button", name="Roles to assess 1").click()
     p.get_by_role("button", name="Example Works", exact=False).click()
     dialog = p.get_by_role("dialog")
-    dialog.get_by_text("Correct posting details", exact=True).click()
-    link = "https://boards.example/jobs/347/apply"
-    dialog.get_by_label("Application URL").fill(link)
-    dialog.get_by_label("Posting description").fill(
-        "Design simulation tooling. German fluency is mandatory."
+    expect(dialog.get_by_role("link", name="Employer application")).to_have_attribute(
+        "href", "https://boards.example/jobs/347/apply"
     )
-    dialog.get_by_label("I verified the employer").check()
-    dialog.get_by_role("button", name="Save posting for review").click()
-    expect(dialog.get_by_role("link", name="Employer application")).to_have_attribute("href", link)
+    expect(dialog.get_by_text("Correct posting details", exact=True)).to_have_count(0)
+    expect(dialog.get_by_text("Record a manual submission", exact=True)).to_have_count(0)
+    expect(dialog.get_by_text("Verify the earlier attempt", exact=True)).to_have_count(0)
+    expect(dialog.get_by_role("button", name="Reassess fit")).to_be_enabled()
+    expect(dialog.get_by_role("button", name="Research contacts")).to_be_enabled()
     dialog.get_by_text("Confirm a requirement", exact=True).click()
     dialog.get_by_label("How you meet").fill("Synthetic note on professional fluency")
     dialog.get_by_label("I meet this specific").check()
@@ -616,6 +645,57 @@ def test_repair_review_queue_and_withdrawal_in_dashboard(repair_job, dashboard, 
     dialog.get_by_role("button", name="History", exact=True).click()
     expect(dialog.get_by_text("Posting corrections", exact=True)).to_be_visible()
     fits(p)
+
+
+@pytest.fixture(params=["reserved", "uncertain"])
+def pending_application(store, request):
+    from factory import configured, queued
+    from test_applications import claim, reserve
+
+    from jobbot import activation, applications
+
+    configured(store)
+    job_id = queued(store)
+    token = claim(store, job_id)
+    attempt_id = reserve(store, job_id, token)
+    if request.param == "uncertain":
+        applications.begin_dispatch(store, job_id, token, attempt_id)
+        applications.record_submission_evidence(store, attempt_id, "verification")
+    activation.disable_permission(store, "applications")
+    return job_id, request.param
+
+
+def test_pending_submission_verification_remains_accessible(pending_application, dashboard, store):
+    from jobbot import dashboard as api
+
+    job_id, state = pending_application
+    p = dashboard
+    p.get_by_role("button", name="Submissions to verify 1").click()
+    p.get_by_role("button", name="Example Works", exact=False).click()
+    dialog = p.get_by_role("dialog")
+    expect(dialog.get_by_text("Verify the earlier attempt", exact=True)).to_be_visible()
+    expect(dialog.get_by_text("Record a manual submission", exact=True)).to_have_count(0)
+    expect(dialog.get_by_text("Correct posting details", exact=True)).to_have_count(0)
+    result = dialog.get_by_label("Verified result")
+    expect(result).to_be_visible()
+    expect(result.locator('option[value="uncertain"]')).to_have_count(0)
+    outcome, evidence = (
+        ("not_submitted", "Employer verified the form was never submitted")
+        if state == "reserved"
+        else ("confirmed", "Employer confirmed test application receipt")
+    )
+    result.select_option(outcome)
+    dialog.get_by_label("Evidence or confirmation number").fill(evidence)
+    dialog.get_by_label("The earlier browser session has stopped").check()
+    if outcome == "not_submitted":
+        p.once("dialog", lambda d: d.accept())
+    dialog.get_by_role("button", name="Record evidence").click()
+    expect(dialog.get_by_text("Verify the earlier attempt", exact=True)).to_have_count(0)
+    expect(dialog.get_by_text("Record a manual submission", exact=True)).to_have_count(0)
+    dialog.get_by_role("button", name="History", exact=True).click()
+    expected_state = "disproved" if state == "reserved" else "confirmed"
+    expect(dialog.get_by_text(f"Attempt · {expected_state.capitalize()}", exact=False)).to_be_visible()
+    assert api.application_detail(store, job_id)["attempts"][0]["state"] == expected_state
 
 
 @pytest.fixture
@@ -672,6 +752,8 @@ def test_qualification_and_inbox_keep_manual_review_controls_on_mobile(
     p.get_by_role("button", name="Inbox matches to review 1").click()
     message = p.get_by_role("button", name="Interview invitation", exact=False)
     expect(message.get_by_text("Received", exact=False)).to_be_visible()
+    expect(message.locator(".mail-reason")).to_be_visible()
+    expect(message).to_have_attribute("aria-expanded", "false")
     message.click()
     expect(p.get_by_role("button", name="Review with selected evidence")).to_have_count(0)
     expect(p.get_by_role("button", name="Link to job")).to_be_visible()
