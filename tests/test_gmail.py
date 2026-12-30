@@ -101,6 +101,28 @@ def test_board_parent_authentication_only_counts_for_alert_labels(monkeypatch):
     assert not gmail.parse_message(raw).get("alert_verified")
 
 
+def test_quoted_spf_mailbox_does_not_hide_board_dmarc(monkeypatch):
+    monkeypatch.setattr(gmail, "_ALERT_PARENTS", {"hi.example.test": "example.test"})
+    raw = _message("abc", subject="Job alert", body="View more jobs")
+    headers = {h["name"]: h for h in raw["payload"]["headers"]}
+    headers["From"]["value"] = "jobs@hi.example.test"
+    result = headers["Authentication-Results"]
+    result["value"] = (
+        'mx.google.com; spf=pass smtp.mailfrom="bounce+team=123==@mailer.example.test"; '
+        "dmarc=pass (p=REJECT) header.from=example.test"
+    )
+    parsed = gmail.parse_message(raw)
+    assert not parsed["sender_verified"] and parsed.get("alert_verified")
+    for invalid in (
+        result["value"].replace("dmarc=pass", "dmarc=fail"),
+        result["value"].replace("bounce+team", "junk; dmarc=pass header.from=example.test"),
+        result["value"].replace("smtp.mailfrom", "unknown"),
+        result["value"] + "; dmarc=fail header.from=example.test",
+    ):
+        result["value"] = invalid
+        assert not gmail.parse_message(raw).get("alert_verified")
+
+
 def test_recent_alert_lookup_is_scoped_and_read_only():
     transport = FakeAPI(
         _profile(),
@@ -371,6 +393,31 @@ def _credentials(scope):
         "mailbox": ACCOUNT,
         "expiry": (datetime.now(UTC) + timedelta(hours=1)).isoformat().replace("+00:00", "Z"),
     }
+
+
+def test_sender_setup_reuses_only_the_desktop_client_for_new_consent(store, monkeypatch):
+    from jobbot import __main__ as cli
+    from jobbot import inbox, vault
+
+    args = cli.parser().parse_args(["--home", str(store.root), "connect-gmail", "send"])
+    monkeypatch.setattr(vault, "get", lambda root, name: _credentials(gmail.READ_SCOPE))
+
+    def consent(target, client, scope):
+        assert target.root == store.root
+        assert scope == gmail.SEND_SCOPE
+        assert client["installed"] == {
+            "client_id": "synthetic-client",
+            "client_secret": "fixture",
+            "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+            "token_uri": "https://oauth2.googleapis.com/token",
+        }
+        return "new-consent"
+
+    monkeypatch.setattr(inbox, "authorize", consent)
+    assert cli.run(args) == "new-consent"
+    monkeypatch.setattr(vault, "get", lambda root, name: None)
+    with pytest.raises(cli.Problem, match="desktop OAuth"):
+        cli.run(args)
 
 
 @pytest.mark.parametrize(

@@ -620,12 +620,13 @@ def test_repair_review_queue_and_withdrawal_in_dashboard(repair_job, dashboard, 
     expect(dialog.get_by_text("Correct posting details", exact=True)).to_have_count(0)
     expect(dialog.get_by_text("Record a manual submission", exact=True)).to_have_count(0)
     expect(dialog.get_by_text("Verify the earlier attempt", exact=True)).to_have_count(0)
-    expect(dialog.get_by_role("button", name="Reassess fit")).to_be_enabled()
-    expect(dialog.get_by_role("button", name="Research contacts")).to_be_enabled()
+    expect(dialog.get_by_role("button", name="Reassess fit")).to_have_count(0)
+    expect(dialog.get_by_role("button", name="Research contacts")).to_have_count(0)
+    expect(dialog.get_by_role("button", name="Skip job")).to_be_enabled()
     dialog.get_by_text("Confirm a requirement", exact=True).click()
     dialog.get_by_label("How you meet").fill("Synthetic note on professional fluency")
     dialog.get_by_label("I meet this specific").check()
-    dialog.get_by_role("button", name="Save confirmation").click()
+    dialog.get_by_role("button", name="Confirm and continue").click()
     expect(dialog.get_by_text("Confirmed for this opening", exact=True)).to_be_visible()
     p.once("dialog", lambda d: d.accept())
     dialog.get_by_role("button", name="Trust and queue").click()
@@ -645,6 +646,91 @@ def test_repair_review_queue_and_withdrawal_in_dashboard(repair_job, dashboard, 
     dialog.get_by_role("button", name="History", exact=True).click()
     expect(dialog.get_by_text("Posting corrections", exact=True)).to_be_visible()
     fits(p)
+
+
+@pytest.fixture
+def unknown_arrangement(store):
+    from factory import posting
+    from test_guided_ranking import setup
+
+    from jobbot import jobs
+
+    setup(store)
+    with store.tx() as db:
+        save_setting(db, "paused", True)
+        return jobs.record_job(db, posting(required_skills=["Rust"]), trusted=False)[0]
+
+
+def test_guided_missing_arrangement_then_confirm_skill(unknown_arrangement, dashboard, store):
+    from jobbot import dashboard as api
+
+    p = dashboard
+    p.set_viewport_size({"width": 390, "height": 844})
+    p.get_by_role("button", name="Roles to assess 1").click()
+    p.get_by_role("button", name="Example Works", exact=False).click()
+    dialog = p.get_by_role("dialog")
+    dialog.get_by_label("Verified on the original posting").select_option("remote")
+    dialog.get_by_role("button", name="Confirm arrangement").click()
+    dialog.get_by_text("Confirm a requirement", exact=True).click()
+    dialog.get_by_label("How you meet this requirement").fill("Built a parser in Rust.")
+    dialog.get_by_label("I meet this specific requirement.").check()
+    fits(p)
+    dialog.get_by_role("button", name="Confirm and continue").click()
+    expect(dialog.get_by_text("Confirmed for this opening", exact=True)).to_be_visible()
+    detail = api.application_detail(store, unknown_arrangement)
+    assert detail["posting"]["arrangement"] == "remote"
+    assert detail["application"]["review_required"]
+    assert detail["grade"]["assessment_pending"]
+
+
+@pytest.fixture
+def guided_review_job(store):
+    from factory import posting
+    from test_guided_ranking import response, setup
+
+    from jobbot import intelligence, jobs
+
+    setup(store)
+    gap = "Three years of simulation work are unverified."
+    with store.tx() as db:
+        job_id, _ = jobs.record_job(db, posting(arrangement="remote"), trusted=True)
+        result = response()["jobs"][0] | {"essential_gap": True, "gaps": [gap]}
+        _, _, tracks = intelligence.context(db)
+        assessment = intelligence.bind(
+            intelligence.Assessment.model_validate(result),
+            tracks,
+            "test",
+            jobs.job_data(db, job_id),
+            intelligence.stamp(db, jobs.job_data(db, job_id), job_id),
+            "",
+        )
+        save_setting(db, "rank:" + job_id, assessment)
+        jobs.refresh_grade(db, job_id)
+        save_setting(db, "paused", True)
+    return job_id, gap
+
+
+def test_guided_role_can_save_facts_and_skip(guided_review_job, dashboard, store):
+    from jobbot import dashboard as api
+
+    p = dashboard
+    job_id, gap = guided_review_job
+    p.get_by_role("button", name="Roles to assess 1").click()
+    p.get_by_role("button", name="Example Works", exact=False).click()
+    dialog = p.get_by_role("dialog")
+    question = dialog.get_by_role("listitem").filter(has_text=gap)
+    expect(question).to_be_visible()
+    question.get_by_text("Provide missing facts", exact=True).click()
+    dialog.get_by_label("Facts you can verify").fill("Four years of simulation projects.")
+    dialog.get_by_role("button", name="Save facts for review").click()
+    expect(dialog.get_by_text("Waiting for Codex to assess the updated facts.")).to_be_visible()
+    assert api.application_detail(store, job_id)["review"]["clarifications"] == {
+        gap: "Four years of simulation projects."
+    }
+    p.once("dialog", lambda d: d.accept())
+    dialog.get_by_role("button", name="Skip job").click()
+    expect(dialog.get_by_text("Skipped", exact=True)).to_be_visible()
+    assert api.application_detail(store, job_id)["application"]["stage"] == "skipped"
 
 
 @pytest.fixture(params=["reserved", "uncertain"])
@@ -744,7 +830,8 @@ def test_qualification_and_inbox_keep_manual_review_controls_on_mobile(
         "aria-pressed", "true"
     )
     p.get_by_role("button", name="Example Works", exact=False).click()
-    expect(p.get_by_role("button", name="Check your profile")).to_be_visible()
+    expect(p.get_by_text("Confirm a requirement", exact=True)).to_be_visible()
+    expect(p.get_by_role("button", name="Skip job", exact=True)).to_be_visible()
     expect(p.get_by_role("button", name="Review with selected evidence")).to_have_count(0)
     fits(p)
     p.keyboard.press("Escape")
@@ -805,6 +892,22 @@ def guided_recommendation(store, monkeypatch):
     monkeypatch.setattr(intelligence, "decide", response)
     discovery.start_daily_search(store)
     drain(store, lambda _: [posting()])
+
+
+@pytest.fixture
+def automatic_recommendation(store):
+    from test_shortlist import automatic
+
+    return automatic(store)
+
+
+def test_automatic_shortlist_does_not_request_approval(automatic_recommendation, dashboard):
+    p = dashboard
+    expect(p.get_by_text("Automatic applications", exact=True)).to_be_visible()
+    expect(p.get_by_text("Select all pending", exact=True)).to_have_count(0)
+    expect(p.get_by_role("checkbox", name="Select Systems Engineer at Example Works")).to_have_count(0)
+    p.get_by_role("button", name="Revoke", exact=True).click()
+    expect(p.get_by_role("checkbox", name="Select Systems Engineer at Example Works")).to_be_visible()
 
 
 def test_guided_shortlist_and_both_documents(guided_recommendation, dashboard, store):
