@@ -336,15 +336,18 @@ def _authenticated(headers: list[tuple[str, str]], sender: str, *, board=False) 
         return False
     for name, value in reversed(headers[:index]):
         if name == "received":
-            protocol = r"(?:ESMTPS?A?|SMTP|UTF8SMTPS)" if board else r"(?:ESMTPS?A?|SMTP)"
-            if not re.search(rf"\bby mx\.google\.com\s+with\s+{protocol}\b", value, re.I):
+            if not re.search(
+                r"\bby mx\.google\.com\s+with\s+(?:ESMTPS?A?|SMTPS?|UTF8SMTPS)\b", value, re.I
+            ):
                 return False
             break
         if name not in {"received-spf", "x-received"}:
             return False
     else:
         return False
-    without_comments = result
+    without_comments = re.sub(
+        r'(?i)(?<=\s)header\.b="[a-z0-9+/=]{1,128}"(?=\s|;|$)', "header.b=signature", result
+    )
     while (cleaned := re.sub(r"\([^()]*\)", " ", without_comments)) != without_comments:
         without_comments = cleaned
     if any(mark in without_comments for mark in ('"', "\\", "(", ")", "\r", "\n")):

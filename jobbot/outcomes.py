@@ -8,7 +8,7 @@ from .commands import tool
 from .db import event, key, now, one, require, rows
 
 Category = Literal[
-    "receipt", "assessment", "interview", "rejection", "offer", "recruiter", "alert", "other"
+    "receipt", "assessment", "interview", "followup", "rejection", "offer", "recruiter", "alert", "other"
 ]
 Interview = Literal["needs_scheduling", "scheduled", "awaiting_outcome"]
 STAGES = {

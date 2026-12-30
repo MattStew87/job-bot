@@ -154,6 +154,8 @@ def ingest(db, message):
     job_id = match.job_id
     needs_attempt = kind in outcomes.STAGES or kind in {"assessment", "receipt"}
     review = kind not in {"alert", "networking"} and (not job_id or needs_attempt and not match.current)
+    if kind == "followup":
+        review = mail_rules.followup_needs_reply(message)
     node = None
     if review:
         run, _ = graph.start(db, "mail_review", mid, {}, budget=3)
@@ -194,6 +196,71 @@ def ingest(db, message):
         mail_labels.enqueue(db, mid, label_kind)
     event(db, "mail_received", mid, category=kind, review=review)
     return True
+
+
+@tool()
+def recheck_rejections(store, apply: bool = False):
+    """Recheck up to 50 unresolved application messages against the original Gmail evidence."""
+    pending = """SELECT m.* FROM mail_messages m JOIN nodes n ON n.id=m.node_id JOIN runs r ON r.id=n.run_id
+        WHERE m.review=1 AND m.job_id IS NULL AND m.linked_by IS NULL AND m.conversation_id IS NULL
+        AND m.category IN ('rejection','receipt','recruiter','other') AND n.step='review_mail'
+        AND n.state='waiting_dot' AND r.control='active'
+        AND NOT EXISTS (SELECT 1 FROM networking_identities i JOIN networking_conversations c
+                        ON i.contact_id=c.contact_id WHERE i.identity='email:' || lower(m.sender))"""
+    with store.tx(write=False) as db:
+        graph.active(db)
+        account = setting(db, "mailbox")
+        require(account, "Connect Gmail first.")
+        saved = rows(db, pending + " ORDER BY m.received_at DESC LIMIT 50")
+    summary = {"checked": len(saved), "matched": 0, "corrected": 0}
+    if not saved:
+        return summary
+    client = connect(store)
+    require(client.mailbox == account, "Mailbox changed.")
+    fresh = [(item, client.get_message(item["id"])) for item in saved]
+    with store.tx(write=apply) as db:
+        graph.active(db)
+        require(setting(db, "mailbox") == account, "Mailbox changed.")
+        for item, msg in fresh:
+            mid = item["id"]
+            if not (
+                msg
+                and msg.get("sender_verified") is True
+                and recipient_matches(msg, account)
+                and all(
+                    msg.get(k) == item[k]
+                    for k in ("id", "thread_id", "sender", "received_at", "subject", "body")
+                )
+                and mail_rules.classify(msg) == "rejection"
+                and one(db, pending + " AND m.id=?", (mid,))
+            ):
+                continue
+            match = mail_rules.correlate(msg, history(db, msg["thread_id"]))
+            if not match.current or not match.job_id:
+                continue
+            app = jobs.application(db, match.job_id)
+            attempt = jobs.outstanding(db, match.job_id)
+            if (
+                not app["applied_at"]
+                or app["stage"] != "applied"
+                or (attempt and attempt["state"] != "confirmed")
+            ):
+                continue
+            summary["matched"] += 1
+            if not apply:
+                continue
+            db.execute(
+                "UPDATE mail_messages SET verified=1,matched_job_id=?,receipt_job_id=NULL WHERE id=?",
+                (match.job_id, mid),
+            )
+            outcomes.attach(db, match.job_id, mid, "rejection", "rules")
+            graph.transition(db, item["node_id"], "done", reason="Matched a verified rejection.")
+            db.execute("DELETE FROM pending_labels WHERE message_id=?", (mid,))
+            mail_labels.enqueue(db, mid, "rejection")
+            summary["corrected"] += 1
+        if summary["corrected"] and mail_labels.enabled(db):
+            save_setting(db, "mail_requested", True)
+    return summary
 
 
 @tool()

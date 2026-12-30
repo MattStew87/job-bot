@@ -52,8 +52,31 @@ _QUOTE_BOUNDARY = re.compile(
     r"Begin forwarded message:)\s*$",
     re.I,
 )
-_HYPOTHETICAL = re.compile(r"\b(?:if|may|might|could|should you|in the event)\b", re.I)
+_HYPOTHETICAL = re.compile(r"\b(?:if|may|might|could(?! you\b)|should you|in the event)\b", re.I)
+_ATS_NOTICE = re.compile(
+    r"\b(?:application (?:status|update|decision)|update (?:on|about|regarding) your application)\b",
+    re.I,
+)
+_ACTION_REQUEST = re.compile(
+    r"\b(?:(?:assessment|coding challenge|technical test) (?:deadline|reminder|due)|"
+    r"(?:share|provide|send|submit) (?:us )?your availability|"
+    r"(?:schedule|arrange|book) (?:a |an )?(?:quick |short |brief |phone |video )?"
+    r"(?:call|conversation|chat|screen)|invitation to (?:talk|chat|connect))\b",
+    re.I,
+)
+_UNCLEAR_FIT = re.compile(
+    r"\b(?:unfortunately|your (?:experience|background|qualifications|profile|skills))\b"
+    r"[^.!?]{0,100}\b(?:not|\w+n['’]t)\b[^.!?]{0,40}\b(?:fit|match|meet|align|qualify)\b",
+    re.I,
+)
+_PROMOTION = re.compile(r"\b(?:newsletter|webinar|(?:career|job|interview) tips|job alerts?)\b", re.I)
+_AWAY = re.compile(r"^(?:automatic reply|auto[- ]?reply|out of (?:the )?office)\b", re.I)
 _DENIED = re.compile(
+    r"\b(?:(?:not|no|never|awaiting|pending|haven['’]t|hasn['’]t)\s+(?:\w+\s+){0,5}"
+    r"interview confirmation|interview confirmation (?:is |was )?(?:pending|needed|required|missing|not received))\b|"
+    r"\b(?:not|never|cannot|unable|\w+n['’]t)\s+(?:(?:to|be)\s+)?"
+    r"(?:mov(?:e|ing) forward|proceed(?:ing)?|continu(?:e|ing))\b[^.!?]{0,100}"
+    r"\b(?:until|unless|pending|without)\b|"
     r"\b(?:not|never|cannot|unable|no longer|\w+n['’]t)\s+(?:[\w'-]+\s+){0,4}"
     r"(?:receiv(?:e|ed) your application|offer you (?:the (?:position|role)|employment|a (?:job|position))|"
     r"job offer|offer (?:letter|of employment)|(?:schedule|arrange|confirm) (?:an? )?interview)\b|"
@@ -79,8 +102,13 @@ _OUTCOMES = (
         "rejection",
         re.compile(
             r"\b(?:regret to inform|your application was (?:not selected|unsuccessful)|"
+            r"we (?:have |just )?hired someone (?:else )?for (?:this|the) (?:position|role)|"
+            r"(?:this|the) (?:position|role) (?:has been filled|is no longer available)|"
             r"(?:have )?decided not to (?:move forward|proceed|continue)|"
-            r"we (?:will not|won['’]t|are unable to) (?:be )?(?:mov\w+ forward|proceed\w*|continu\w*)|"
+            r"(?:we|and|unfortunately) (?:will not|won['’]t|cannot|can['’]t|are unable to) (?:be )?"
+            r"(?:mov(?:e|ing) forward|proceed(?:ing)?|continu(?:e|ing))|"
+            r"(?:we|unfortunately) (?:are going|(?:have )?decided to go) in "
+            r"(?:a (?:different|new) direction|a direction that better fits)|"
             r"(?:move|moved|moving|proceed|proceeded|proceeding) (?:ahead |forward )?with "
             r"(?:another|other|different) (?:candidates?|applicants?)|(?:were|have been) not selected|"
             r"no longer under consideration)\b",
@@ -98,7 +126,7 @@ _OUTCOMES = (
     (
         "interview",
         re.compile(
-            r"\b(?:interview (?:invitation|request|confirmed|scheduled)|invitation to interview|"
+            r"\b(?:interview (?:invitation|request|confirmation|confirmed|scheduled)|invitation to interview|"
             r"are you available for (?:an? )?(?:[^.\n]{0,30} )?interview|"
             r"(?:schedule|confirm|book|arrange|invite you to) (?:[^.\n]{0,45} )?interview|"
             r"invite you (?:to|for) (?:an? )?(?:[^.\n]{0,30} )?interview)\b",
@@ -168,8 +196,8 @@ _ROLE = re.compile(
     r"\b(?:application for|received your application for|thank(?:s| you) for applying (?:for|to)|"
     r"interest in|interview for|apply(?:ing)? for)\s+(?:the |our )?"
     r"([^\n:;!?]{2,120}?)(?:\s+(?:position|role|opening))?"
-    r"\s+(?:at|with)\s+([^\n;!?]{2,120}?)(?=\s*[,!.;?]|\s*$)",
-    re.I,
+    r"\s+(?:at|with)\s+([^\n;!?]{2,120}?)(?=[ \t]*[,!.;?]|[ \t]+and for\b|[ \t]*$)",
+    re.I | re.M,
 )
 _ROLE_ONLY = re.compile(
     r"\b(?:application for|thank(?:s| you) for applying (?:for|to)|interview for|for the)\s+(?:the |our )?"
@@ -245,11 +273,29 @@ def _linkedin_digest(message, subject, body):
     )
 
 
+def _direct_text(subject, body):
+    sentences = re.split(r"(?<=[.!?])\s+|\n", body)
+    return subject + "\n" + "\n".join(line for line in sentences if not _HYPOTHETICAL.search(line))
+
+
 def possible_update(message: dict) -> bool:
     subject, body = _text(message)
+    if _AWAY.search(subject):
+        return False
     text = subject + "\n" + body
-    return any(pattern.search(text) for _, pattern in _OUTCOMES) or bool(
-        _DENIED.search(text) and not _linkedin_digest(message, subject, body)
+    if any(pattern.search(text) for _, pattern in _OUTCOMES):
+        return True
+    if _DENIED.search(text) and not _linkedin_digest(message, subject, body):
+        return True
+    sender = _domain(message.get("sender", ""))
+    return bool(
+        any(_within(sender, domain) for domain in _ATS_DOMAINS)
+        and not _PROMOTION.search(subject)
+        and (
+            _ATS_NOTICE.search(text)
+            or _UNCLEAR_FIT.search(text)
+            or _ACTION_REQUEST.search(_direct_text(subject, body))
+        )
     )
 
 
@@ -270,25 +316,40 @@ def _board_alert(sender, subject, body):
     return False
 
 
+def followup_needs_reply(message):
+    _, body = _text(message)
+    return bool(_ACTION_REQUEST.search(body) or "?" in body)
+
+
 def classify(message: dict) -> str:
     subject, body = _text(message)
     if message.get("verification") is True or contains_verification(subject, body):
         return "verification"
+    if _AWAY.search(subject):
+        return "other"
+    interview_reply = re.match(r"^re\s*:.*\binterview\b", subject, re.I)
     if re.match(r"^(?:re|fwd?)\s*:", subject, re.I):
         subject = ""
     if _ALERT.search(subject):
         return "alert"
     if _DENIED.search(subject + "\n" + body):
         return "other"
-    sentences = re.split(r"(?<=[.!?])\s+|\n", body)
-    direct = subject + "\n" + "\n".join(line for line in sentences if not _HYPOTHETICAL.search(line))
+    direct = _direct_text(subject, body)
     outcomes = [category for category, pattern in _OUTCOMES if pattern.search(direct)]
-    if "rejection" in outcomes and any(
-        kind in outcomes for kind in ("offer", "interview", "assessment")
+    if "rejection" in outcomes and (
+        _ACTION_REQUEST.search(direct)
+        or any(kind in outcomes for kind in ("offer", "interview", "assessment"))
     ):
+        return "other"
+    if outcomes == ["receipt"] and (_UNCLEAR_FIT.search(direct) or _ACTION_REQUEST.search(direct)):
         return "other"
     if outcomes:
         return outcomes[0]
+    if interview_reply or (
+        not _PROMOTION.search(subject)
+        and re.search(r"\binterview (?:follow[- ]?up|scheduling|availability)\b", subject, re.I)
+    ):
+        return "followup"
     if _board_alert(_domain(message.get("sender", "")), subject, body):
         return "alert"
     text = subject + "\n" + body
@@ -358,10 +419,11 @@ def _references(message, text):
     clean = re.sub(r"(?<!\bSr)(?<!\bJr)\. +", "\n", clean)
     pairs = _ROLE.findall(clean)
     companies = {_key(company) for _, company in pairs}
-    roles = {_key(role) for role, _ in pairs} | {_key(role) for role in _ROLE_ONLY.findall(clean)}
-    roles |= {_key(role) for role in _BARE_ROLE.findall(_ROLE.sub("", clean))}
+    remaining = _ROLE.sub("", clean)
+    roles = {_key(role) for role, _ in pairs} | {_key(role) for role in _ROLE_ONLY.findall(remaining)}
+    roles |= {_key(role) for role in _BARE_ROLE.findall(remaining)}
     roles |= {_key(role) for role in _ROLE_LINE.findall(clean)}
-    for company, role in _COMPANY_ROLE.findall(clean):
+    for company, role in _COMPANY_ROLE.findall(remaining):
         companies.add(_key(company))
         roles.add(_key(role))
     return reqs, companies, roles
@@ -413,6 +475,7 @@ def correlate(message: dict, jobs: list[dict]) -> Correlation:
         return Correlation()
 
     matches = []
+    attempted = []
     for job in jobs:
         in_thread = job["id"] in linked
         if linked and not in_thread and not different_opening:
@@ -432,9 +495,14 @@ def correlate(message: dict, jobs: list[dict]) -> Correlation:
         current = bool(dates and max(dates) <= received_at)
         if in_thread or roles or reqs:
             proof = job["id"] if kind == "receipt" and current else None
-            matches.append(Correlation(job["id"], current, proof))
+            candidate = Correlation(job["id"], current, proof)
+            matches.append(candidate)
+            if dates:
+                attempted.append(candidate)
         elif kind == "receipt" and current and _named_in(job["company"], text):
             matches.append(Correlation(receipt_for=job["id"]))
+    if kind == "rejection" and companies and roles and len(attempted) == 1 and attempted[0].current:
+        return attempted[0]
     return matches[0] if len(matches) == 1 else Correlation()
 
 

@@ -37,3 +37,10 @@ See [the guided workflow](guided.md) for operating instructions. Account availab
 - [x] Prefer Playwright where supported and hand off interactive forms safely.
 - [x] Require a LinkedIn check before closing an otherwise suitable contact without a route.
 - [x] Rehearse the combined workflow with temporary data and verify the installed service with submissions and outreach off.
+
+## Correspondence and review
+
+- [x] Reproduce the classification, authentication and title matching failures using private checks and synthetic fixtures.
+- [x] Distinguish rejections from confirmations and reconcile only verified decisions against submitted applications.
+- [x] Expose fit checks in Applications, clarify inbox labels and keep permissions in Settings.
+- [x] Verify replay safety, inbox coverage, browser guidance and deployment.

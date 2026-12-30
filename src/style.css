@@ -506,6 +506,7 @@ dialog,
   background: #fff2d7;
 }
 .badge.rejected,
+.badge.rejection,
 .badge.failed {
   color: #a63643;
   background: #ffedef;
@@ -610,12 +611,9 @@ nav a[aria-current] {
   text-align: left;
   padding: 11px 13px;
 }
-.sidebar-foot .shield {
-  background: #f5f7fa;
-}
 .sidebar-foot small {
   font-size: 11px;
-  margin-top: 3px;
+  padding-inline: 13px;
 }
 .content {
   width: min(100%, 1320px);

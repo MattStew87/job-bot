@@ -33,6 +33,8 @@ A specific Dot connection, employer logins and access after power loss require c
 
 “Run my guided Job Bot day on Windows. Start or resume today's job search and networking. Research promising employers in parallel, check LinkedIn when email is unavailable, save drafts and show me one shortlist. Wait for my application approvals and keep outreach off.”
 
+Use Dot’s own browser first for public research. If the local Playwright worker hands off a form, prefer Dot’s browser when it has the required access. Keep private files and existing sessions on their original computer. Use a connected browser only when the task requires it. Never transfer cookies, sign-in codes or active forms. This preference guides the task. The worker enforces a single claim and destination checks but cannot select a remote browser.
+
 The shortlist is the ranked set of openings ready for your decision. Approving a selection applies only to that version of the job and résumé. The worker also checks live permission and allowed destinations. If a form needs help, Dot uses the [interactive browser workflow](../workflows/applications/interactive.md) after the local browser releases it.
 
 The [connected skill](../.agents/skills/job-bot/SKILL.md) assigns one research claim per agent. A repeat uses saved results. If one employer takes longer, finish the others. The [guided workflow](guided.md) explains approval and handoff boundaries.

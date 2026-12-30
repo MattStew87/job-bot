@@ -13,6 +13,8 @@ Read back `inspect_application`. Report the attempt separately from an applied d
 
 ## Connected browser controls
 
+For a handoff, prefer Dot’s own browser if it is available and can complete the authorized step. A staged local file, a required local session or a blocked cloud page can require the connected Windows browser. Decide before filling the form. If the browser must change, close the first one and recheck the claim and any previous attempt. Never copy a session or upload a document to a transfer service.
+
 When the local Playwright browser hands off a script-driven form, use the connected browser with its normal page scripts and supported semantic browser controls. The local browser has closed by this point. Start on the exact HTTPS application link returned by `claim_application`, using the saved posting link to check identity when needed. A different destination requires owner review before filling, uploading or submitting.
 
 1. Take a current DOM or accessibility snapshot after the initial form renders. Read the employer, title, requisition, application steps and terms. Restrict actions to this opening's form. Ignore adjacent recommendations, recruiter messages, profile edits and account settings.

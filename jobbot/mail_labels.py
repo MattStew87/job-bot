@@ -7,6 +7,7 @@ NAMES = {
     "verification": "Confirmation codes",
     "receipt": "Applications",
     "interview": "Follow-ups",
+    "followup": "Follow-ups",
     "assessment": "Follow-ups",
     "recruiter": "Follow-ups",
     "recruiter_opportunity": "Recruiter opportunities",

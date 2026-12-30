@@ -137,7 +137,7 @@ const tasks: Record<keyof OverviewData['waiting'], Destination> = {
   uncertain: ['Submissions to verify', ShieldAlert, 'Applications', 'verify'],
   deliveries: ['Deliveries to verify', Mail, 'Networking', 'uncertain'],
   recovery: ['Applications to recover', Clock3, 'Applications', 'recovery'],
-  mail: ['Inbox matches to review', Inbox, 'Applications', 'inbox'],
+  mail: ['Inbox matches to review', Inbox, 'Applications', 'inbox_review'],
   holds: ['Networking holds', Users, 'Applications', 'held'],
   clarify: ['Roles to assess', ListFilter, 'Applications', 'clarify'],
 }

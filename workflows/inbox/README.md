@@ -29,8 +29,8 @@ For missed alerts, `recover_recent_alerts` previews up to 50 inbox candidates fr
 
 | Gmail label | Message |
 | --- | --- |
-| Applications | Application receipt |
-| Follow-ups | Interview, assessment or linked recruiter message |
+| Applications | Employer confirmation that an application arrived |
+| Follow-ups | Interview, interview reply, assessment or linked recruiter message |
 | Recruiter opportunities | Recruiter outreach without a matched job |
 | Rejections | Rejection |
 | Confirmation codes | Recent verification from an approved issuer |
@@ -42,7 +42,7 @@ Only verified senders qualify. A message must be addressed to this mailbox or li
 
 Check **Settings → Connections** for label status and pending counts. The next successful inbox check retries pending additions. A failure to label mail does not undo inbox progress. Verification entries expire after 15 minutes. Reconnecting label access, disabling it or restoring a backup clears pending additions. An in-flight Google request may still finish.
 
-For missed alerts, `recover_recent_alerts` previews a targeted inbox search over the last 48 hours, up to 50 messages. With labeling enabled and repair requested, pass `{"apply":true}` to queue only new verified alerts. It preserves the normal sync position, existing history, read status and Inbox membership. Confirm the label queue clears with `inbox_status`.
+An interview thread can include simple acknowledgments. Job Bot saves those as follow-ups without counting a new interview. A scheduling question needs review even when the job is known. **Mark reviewed** keeps the job link. Automatic out-of-office replies do not establish an interview.
 
 To stop new writes, use **Settings → Permissions → Disable Gmail labels** or run `.\.venv\Scripts\python.exe -m jobbot disable labels`. To revoke account access, use Google's account controls.
 
@@ -77,7 +77,11 @@ flowchart TD
 
 **Matching** — Compare the authenticated sender, intended mailbox, posting, requisition and role. A generic follow-up needs an unambiguous thread. A recruiter can identify a separate opening inside that thread. Leave conflicting matches for review. Treat email text as evidence, never as permission to send or apply.
 
-**Receipts** — A message can belong to a job without proving a submission. Check the evidence notice on the message. Changing a link can retract the original proof. The new job needs its own matching evidence. A message from before the current attempt cannot confirm that attempt. Review a linked message lacking an attempt before applying again.
+**Application received** means the employer acknowledged an application. A rejection can begin with a thank-you. Check the whole message for a decision or a request to act. A message can belong to a job without proving a submission. Changing a link can retract the original proof. The new job needs its own matching evidence. A message from before the current attempt cannot confirm that attempt.
+
+**Applications → Inbox** shows all captured mail by default. **Overview → Inbox matches to review** opens the unresolved subset. A Gmail category and a job match are separate. An employer can reject an application without naming which opening they mean. Leave an ambiguous decision unlinked.
+
+After a matching fix, preview `recheck_rejections` on up to 50 pending reviews. With explicit correction instructions, use `{"apply":true}` to link verified rejections for unique submitted applications still marked Applied. The tool checks the original Gmail message again, respects owner decisions and adds the Rejections label when permitted. It never removes an existing Gmail label.
 
 **Recovery** — Save each result or pending review before advancing the mailbox position. Replay safely after downtime using message IDs. Keep verification codes out of logs and saved answers.
 

@@ -12,7 +12,6 @@ import {
   Play,
   RefreshCw,
   Settings2,
-  Tags,
   Users,
   X,
 } from 'lucide-react'
@@ -160,13 +159,7 @@ function Dashboard() {
 
   const offline = !!error || status.worker === 'offline'
   const running = !status.paused && !offline
-  const { applications, outreach, models, labels } = status.permissions
-  const permissionLabel =
-    applications || outreach || models
-      ? 'Permissions active'
-      : labels
-        ? 'Gmail labeling on'
-        : 'Live actions off'
+  const { applications, outreach, models } = status.permissions
   return (
     <Workspace.Provider value={{ status, go, inspect: setJob, tick, revision, changed }}>
       <div className="workspace">
@@ -184,17 +177,12 @@ function Dashboard() {
             })}
           </nav>
           <div className="sidebar-foot">
-            <button className="shield" onClick={() => go('Settings', 'permissions')}>
-              {labels && !applications && !outreach && !models ? <Tags size={16} /> : <Settings2 size={16} />}
-              <span>
-                {permissionLabel}
-                <small>
-                  {labels && !applications && !outreach && !models
-                    ? 'Applying and sending off'
-                    : 'Manage permissions'}
-                </small>
-              </span>
-            </button>
+            <small>
+              {applications || outreach
+                ? `Applying ${applications ? 'on' : 'off'} · Sending ${outreach ? 'on' : 'off'}`
+                : 'Applying and sending off'}
+              {models && ' · Paid API calls on'}
+            </small>
             <button className="quiet" onClick={() => control('logout')} disabled={pending}>
               <LockKeyhole size={15} />
               Lock dashboard

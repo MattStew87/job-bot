@@ -299,8 +299,20 @@ function EvidenceSelection({ target, data }: { target: Target; data: z.infer<typ
   )
 }
 
-export function Messages({ jobId }: { jobId?: string }) {
-  const [review, setReview] = useState(!jobId)
+const mailCategories: Record<string, string> = {
+  receipt: 'Applications · Application received',
+  interview: 'Follow-ups · Interview',
+  followup: 'Follow-ups',
+  assessment: 'Follow-ups · Assessment',
+  recruiter: 'Follow-ups · Recruiter',
+  rejection: 'Rejections',
+  offer: 'Offers',
+  alert: 'Job alerts',
+  other: 'Other correspondence',
+}
+
+export function Messages({ jobId, reviewOnly = false }: { jobId?: string; reviewOnly?: boolean }) {
+  const [review, setReview] = useState(reviewOnly)
   const [pages, setPages] = useState<number[]>([])
   const { data, error } = useQuery('list_mail', messages, { job_id: jobId, review, before: pages.at(-1) })
   const { status } = useApp()
@@ -360,6 +372,7 @@ function Message({ item: m, inJob }: { item: z.infer<typeof messages>[number]; i
   const [edit, setEdit] = useState(false)
   const action = useAction()
   const selected = m.job_id
+  const linkedFollowup = !!selected && !!m.review && m.category === 'followup'
   return (
     <section className="panel mail">
       <button className="line" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
@@ -371,7 +384,7 @@ function Message({ item: m, inJob }: { item: z.infer<typeof messages>[number]; i
           </small>
         </span>
         <Badge value={m.category}>
-          {m.category === 'recruiter' && !selected ? 'Recruiter opportunity' : undefined}
+          {m.category === 'recruiter' && !selected ? 'Recruiter opportunities' : mailCategories[m.category]}
         </Badge>
         <ChevronDown size={15} />
       </button>
@@ -389,7 +402,9 @@ function Message({ item: m, inJob }: { item: z.infer<typeof messages>[number]; i
           )}
           {selected && !!m.review && (
             <p>
-              Review this link before applying. Job Bot found no matching attempt at the time of this message.
+              {linkedFollowup
+                ? 'This follow-up may need a reply. Marking it reviewed will keep the job link.'
+                : 'Review this link before applying. Job Bot found no matching attempt at the time of this message.'}
             </p>
           )}
           {m.review_note && (
@@ -432,17 +447,18 @@ function Message({ item: m, inJob }: { item: z.infer<typeof messages>[number]; i
                 onClick={() => {
                   if (
                     selected &&
+                    !linkedFollowup &&
                     !confirm('Remove this message from the application and recalculate its status?')
                   )
                     return
                   void action.submit(
                     'link_message',
-                    { message_id: m.id, category: m.category, job_id: null },
+                    { message_id: m.id, category: m.category, job_id: linkedFollowup ? selected : null },
                     'Message reviewed',
                   )
                 }}
               >
-                {selected ? 'Unlink' : 'Dismiss'}
+                {linkedFollowup ? 'Mark reviewed' : selected ? 'Unlink' : 'Dismiss'}
               </button>
             </div>
           )}
@@ -480,7 +496,7 @@ function CorrectLink({ item, close }: { item: z.infer<typeof messages>[number]; 
         if (
           category === 'receipt' &&
           item.receipt_job_id === job &&
-          !confirm('Does this message positively confirm receipt for the selected opening?')
+          !confirm('Does this message confirm that the employer received your application for this opening?')
         )
           return
         if (
@@ -515,13 +531,11 @@ function CorrectLink({ item, close }: { item: z.infer<typeof messages>[number]; 
       <label>
         Category
         <select value={category} onChange={(e) => setCategory(e.target.value)}>
-          {['receipt', 'assessment', 'interview', 'rejection', 'offer', 'recruiter', 'alert', 'other'].map(
-            (v) => (
-              <option value={v} key={v}>
-                {pretty(v)}
-              </option>
-            ),
-          )}
+          {Object.entries(mailCategories).map(([v, name]) => (
+            <option value={v} key={v}>
+              {name}
+            </option>
+          ))}
         </select>
       </label>
       {category === 'receipt' && job && item.receipt_job_id !== job && (

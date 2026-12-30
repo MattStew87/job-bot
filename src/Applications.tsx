@@ -34,6 +34,7 @@ import { CorrectPosting, Requirement, editablePosting, reviewSchema } from './Po
 const tabs = {
   pipeline: 'Applications',
   interview: 'Interviews',
+  clarify: 'Needs review',
   questions: 'Needs answer',
   inbox: 'Inbox',
   saic: 'SAIC',
@@ -59,7 +60,7 @@ const shortcuts: Record<string, string> = {
   awaiting_confirmation: 'Awaiting confirmation',
   closed: 'Closed or skipped',
   recovery: 'Recovery',
-  clarify: 'Check fit',
+  clarify: tabs.clarify,
   unsuitable: 'Excluded',
   manual: 'Manual only',
   confirmed_today: 'Confirmed today',
@@ -176,8 +177,8 @@ export function Applications({ section }: { section?: string }) {
   const initial =
     section && (Object.hasOwn(views, section) || Object.hasOwn(shortcuts, section)) ? section : 'pipeline'
   const [view, setView] = useState(initial)
-  const current =
-    section === 'questions' || section === 'inbox' ? section : Object.hasOwn(tabs, view) ? view : 'pipeline'
+  const tab = section === 'inbox_review' ? 'inbox' : section
+  const current = tab === 'questions' || tab === 'inbox' ? tab : Object.hasOwn(tabs, view) ? view : 'pipeline'
   return (
     <div className="stack">
       <div className="between toolbar">
@@ -198,7 +199,7 @@ export function Applications({ section }: { section?: string }) {
       {current === 'questions' ? (
         <Questions />
       ) : current === 'inbox' ? (
-        <Messages />
+        <Messages reviewOnly={section === 'inbox_review'} />
       ) : (
         <History view={view} setView={setView} />
       )}
@@ -256,6 +257,11 @@ function History({ view, setView }: { view: string; setView: (choice: string) =>
   return (
     <>
       {view === 'saic' && <EmployerReview />}
+      {view === 'clarify' && (
+        <p>
+          These jobs have unconfirmed requirements. Open a role to see what’s missing before it can qualify.
+        </p>
+      )}
       <div className="filters">
         <Find
           label="Search jobs, employers or IDs"
@@ -356,6 +362,8 @@ function History({ view, setView }: { view: string; setView: (choice: string) =>
                   <span className="badges">
                     {interview ? (
                       <Badge value={job.interview_stage || 'interview'} />
+                    ) : view === 'clarify' ? (
+                      <Badge value={job.decision} />
                     ) : (
                       <Badge value={job.display_stage}>
                         {views[job.display_stage] || shortcuts[job.display_stage]}
@@ -841,14 +849,14 @@ function Reconcile({ jobId, pending }: { jobId: string; pending: boolean }) {
         }}
       >
         <p>
-          Check the employer portal and your inbox. A missing receipt can’t establish that an application
-          failed.
+          Check the employer portal and your inbox. An application may have gone through even if you never
+          received a confirmation.
         </p>
         <label>
           Verified result
           <select required value={outcome} onChange={(e) => setOutcome(e.target.value)}>
             <option value="">Choose a result</option>
-            <option value="confirmed">Employer confirmed receipt</option>
+            <option value="confirmed">Employer received the application</option>
             {pending ? (
               <option value="not_submitted">Employer confirmed no submission</option>
             ) : (
@@ -857,7 +865,7 @@ function Reconcile({ jobId, pending }: { jobId: string; pending: boolean }) {
           </select>
         </label>
         <label>
-          Evidence or receipt reference
+          Evidence or confirmation number
           <textarea
             minLength={10}
             maxLength={1500}
@@ -913,7 +921,7 @@ function Timeline({ data }: { data: Detail }) {
         </section>
       )}
       <h3>Submission evidence</h3>
-      {!data.proofs.length && <p>No confirmed receipt yet.</p>}
+      {!data.proofs.length && <p>No application confirmation yet.</p>}
       {data.proofs.map((proof) => (
         <div className="inset" key={proof.kind + proof.ref}>
           <div className="between">
