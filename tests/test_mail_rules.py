@@ -1,6 +1,6 @@
 import pytest
 
-from jobbot.mail_rules import alert_links, classify, match, verification_code
+from jobbot.mail_rules import alert_links, classify, correlate, match, possible_update, verification_code
 
 
 @pytest.fixture
@@ -35,6 +35,14 @@ def job():
     ("subject", "body", "kind"),
     [
         ("Application update", "We will not move forward with your application.", "rejection"),
+        (
+            "Update",
+            "Thank you for applying. Unfortunately we cannot move forward with your application.",
+            "rejection",
+        ),
+        ("Update", "We can't proceed without your response.", "other"),
+        ("Update", "We have not received your interview confirmation.", "other"),
+        ("Interview confirmation pending", "Check your portal.", "other"),
         ("Interview invitation", "Select a time.", "interview"),
         ("Next step", "Please complete the technical assessment.", "assessment"),
         ("Your job offer", "", "offer"),
@@ -57,6 +65,133 @@ def job():
 )
 def test_classifies_job_mail(subject, body, kind):
     assert classify({"subject": subject, "body": body}) == kind
+
+
+@pytest.mark.parametrize(
+    ("subject", "body", "expected"),
+    [
+        ("An update on your application", "Please visit our candidate portal.", True),
+        ("Candidate application status", "Your status has changed.", True),
+        ("Assessment deadline", "Your deadline is Friday.", True),
+        ("Next steps", "Can you share your availability for a call?", True),
+        ("Next steps", "We would like to schedule a conversation.", True),
+        ("Newsletter", "How to check your application status.", False),
+        ("Job tips", "Prepare before an assessment deadline.", False),
+        ("Your account", "Update your email preferences.", False),
+        ("Next steps", "If selected, we may schedule a call.", False),
+    ],
+)
+def test_unfamiliar_ats_updates_surface_only_for_review(msg, job, monkeypatch, subject, body, expected):
+    monkeypatch.setattr("jobbot.mail_rules._ATS_DOMAINS", ("board.example.test",))
+    notice = {**msg, "subject": subject, "body": body, "sender": "team@board.example.test"}
+    assert classify(notice) == "other"
+    assert possible_update(notice) is expected
+    assert match(notice, [job]) is None
+    assert not possible_update({**notice, "sender": "news@board.example.test.invalid"})
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "We reviewed your application and won’t be moving forward until you share your availability.",
+        "We have some questions and will not proceed until you reply.",
+        "We will not move forward with your application unless you reply.",
+        "We decided not to proceed without your references.",
+        "We won't be continuing, pending confirmation.",
+        "We would like to schedule a call.",
+        "We will not move forward. Please schedule a call to discuss a different position.",
+        "Could you send us your availability?",
+        "Reminder: your assessment deadline is tomorrow.",
+        "Unfortunately, your background isn’t quite the match we need.",
+    ],
+)
+def test_polite_intro_never_proves_a_conditional_or_unclear_decision(msg, job, monkeypatch, body):
+    monkeypatch.setattr("jobbot.mail_rules._ATS_DOMAINS", ("board.example.test",))
+    notice = {
+        **msg,
+        "sender": "jobs@board.example.test",
+        "subject": "Your application for Software Engineer at Example Labs",
+        "body": "Thanks for applying. " + body,
+    }
+    assert classify(notice) == "other"
+    assert possible_update(notice)
+    result = correlate(notice, [job])
+    assert not result.current and result.receipt_for is None
+
+
+def test_hypothetical_next_steps_do_not_override_application_confirmation(msg):
+    assert classify({**msg, "body": "If selected, we may schedule a quick call."}) == "receipt"
+    assert classify({**msg, "body": "Please complete the coding challenge."}) == "assessment"
+
+
+@pytest.mark.parametrize(
+    ("subject", "body", "category"),
+    [
+        (
+            "Your application for our Developer, Tools role at Example Labs",
+            "We considered your application and unfortunately are going in a direction that better fits our plans. Example Labs Recruiting",
+            "rejection",
+        ),
+        (
+            "Thanks for your interest",
+            "Thanks for applying. We reviewed your application and won’t be moving forward.",
+            "rejection",
+        ),
+        (
+            "Application received",
+            "We decided to go in a different direction.",
+            "rejection",
+        ),
+        (
+            "Application received",
+            "If we decide to go in a different direction, we will let you know.",
+            "receipt",
+        ),
+        (
+            "Your application",
+            "We reviewed it and won't be moving forward. We invite you to interview for another role.",
+            "other",
+        ),
+    ],
+)
+def test_hiring_decision_beats_opening_or_signoff(subject, body, category):
+    assert classify({"subject": subject, "body": body}) == category
+
+
+def test_rejection_with_comma_in_title_and_several_openings(msg, job):
+    notice = {
+        **msg,
+        "subject": "Your application for our Developer, Tools role at Example Labs",
+        "body": "We decided not to proceed.",
+    }
+    role = {**job, "title": "Developer, Tools"}
+    other = {**job, "id": "job2", "title": "Developer"}
+    assert match(notice, [role, other]) == "job1"
+    assert match(notice, [other]) is None
+    assert match({**notice, "sender_verified": False}, [role]) is None
+
+
+def test_only_a_named_rejection_can_prefer_one_submission_over_unattempted_duplicates(msg, job):
+    notice = {**msg, "body": "We decided not to move forward."}
+    duplicate = {**job, "id": "job2", "attempted_at": None}
+    assert match(notice, [duplicate, job]) == "job1"
+    assert match(notice, [duplicate, job, {**job, "id": "job3"}]) is None
+    assert match(msg, [duplicate, job]) is None
+    assert match({**notice, "subject": "Application for Software Engineer"}, [duplicate, job]) is None
+
+
+def test_application_title_precedes_a_second_thank_you_in_shared_ats_mail(msg, job, monkeypatch):
+    monkeypatch.setattr("jobbot.mail_rules._ATS_DOMAINS", ("board.example.test",))
+    notice = {
+        **msg,
+        "sender": "jobs@board.example.test",
+        "subject": "Thanks for your interest in Example Labs",
+        "body": "Thanks for applying to the Software Engineer role at Example Labs and for your time. We read your application and won't be moving forward.",
+    }
+    assert match(notice, [job]) == "job1"
+    assert match(notice, [job, {**job, "id": "job2"}]) is None
+    assert match(notice, [{**job, "company": "Other"}]) is None
+    assert match({**notice, "body": notice["body"] + " Application for Analyst role."}, [job]) is None
 
 
 @pytest.mark.parametrize(

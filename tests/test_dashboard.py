@@ -163,6 +163,30 @@ def test_application_view_is_ready_for_input_on_the_next_keystroke(realistic, da
     expect(status).to_have_value("pipeline")
 
 
+def test_inbox_shows_matched_interview_by_default(realistic, dashboard):
+    p = dashboard
+    goto(p, "Applications")
+    p.get_by_role("button", name="Inbox", exact=True).click()
+    expect(p.get_by_label("Only messages needing review")).not_to_be_checked()
+    expect(p.locator(".mail .badge.interview")).to_have_text("Follow-ups · Interview")
+
+
+def test_review_followup_preserves_the_application_link(realistic, dashboard, store):
+    from test_inbox import letter
+
+    from jobbot import inbox
+
+    with store.tx() as db:
+        inbox.ingest(db, letter(8, "Re: Engineering interview", "Could you send your availability?"))
+    goto(dashboard, "Applications")
+    dashboard.get_by_role("button", name="Inbox", exact=True).click()
+    dashboard.get_by_label("Only messages needing review").check()
+    dashboard.get_by_role("button", name="Re: Engineering interview", exact=False).click()
+    dashboard.get_by_role("button", name="Mark reviewed", exact=True).click()
+    expect(dashboard.get_by_text("No messages in this view")).to_be_visible()
+    assert inbox.list_mail(store, job_id=realistic["interview"])[0]["id"] == "m8"
+
+
 def test_interview_messages_and_correspondence_correction(realistic, dashboard, store):
     from jobbot import jobs
 
@@ -180,10 +204,17 @@ def test_interview_messages_and_correspondence_correction(realistic, dashboard, 
         assert jobs.application(db, realistic["interview"])["interview_stage"] == "scheduled"
     p.get_by_role("button", name="Messages (2)").click()
     expect(stage).to_have_count(0)
+    expect(p.locator("dialog .mail .badge.receipt")).to_have_text("Applications · Application received")
+    expect(p.locator("dialog .mail .badge.interview")).to_have_text("Follow-ups · Interview")
     expect(p.get_by_text("This message confirms the linked application.")).to_be_visible()
     expect(p.get_by_text("Please schedule an interview.")).to_be_visible()
     p.get_by_role("button", name="Correct link").first.click()
     expect(p.get_by_role("combobox", name="Opening", exact=True).locator("option")).to_have_count(5)
+    categories = p.get_by_role("combobox", name="Category", exact=True)
+    expect(categories.locator("option[value=receipt]")).to_have_text(
+        "Applications · Application received"
+    )
+    expect(categories.locator("option[value=rejection]")).to_have_text("Rejections")
     p.get_by_role("combobox", name="Opening", exact=True).select_option(realistic["interview"])
     p.get_by_role("combobox", name="Category", exact=True).select_option("recruiter")
     p.get_by_role("button", name="Save link").click()
@@ -484,6 +515,7 @@ def test_mixed_reply_review_and_daily_target_at_phone_width(inbox_question, dash
     p = dashboard
     p.set_viewport_size({"width": 390, "height": 844})
     p.get_by_role("button", name="Inbox matches to review 1").click()
+    expect(p.get_by_label("Only messages needing review")).to_be_checked()
     p.get_by_role("button", name=inbox_question["subject"], exact=False).click()
     expect(p.get_by_text("Check the role with the sender.", exact=False)).to_be_visible()
     p.get_by_role("button", name="Dismiss", exact=True).click(timeout=2500)
@@ -598,10 +630,26 @@ def ambiguous_records(store):
         store, posting(description="Build tools for simulations. German fluency is mandatory.")
     )
     with store.tx() as db:
+        save_setting(db, "permissions", {"labels": True})
         inbox.ingest(
             db,
             letter(1, "Interview invitation", "Please schedule an interview. Write to hr@example.test."),
         )
+
+
+def test_applications_links_to_unresolved_qualifications(ambiguous_records, dashboard):
+    p = dashboard
+    expect(p.get_by_role("button", name="Gmail labeling on")).to_have_count(0)
+    expect(p.get_by_text("Applying and sending off", exact=True)).to_be_visible()
+    goto(p, "Applications")
+    expect(p.locator("button.jobrow")).to_have_count(0)
+    review = p.get_by_role("button", name="Needs review", exact=True)
+    review.click()
+    expect(review).to_have_attribute("aria-pressed", "true")
+    expect(p.get_by_text("These jobs have unconfirmed requirements.", exact=False)).to_be_visible()
+    expect(p.get_by_role("button", name="Example Works", exact=False)).to_be_visible()
+    p.get_by_role("button", name="Applications", exact=True).click()
+    expect(p.locator("button.jobrow")).to_have_count(0)
 
 
 def test_qualification_and_inbox_keep_manual_review_controls_on_mobile(
@@ -612,6 +660,9 @@ def test_qualification_and_inbox_keep_manual_review_controls_on_mobile(
     p = dashboard
     p.set_viewport_size({"width": 390, "height": 844})
     p.get_by_role("button", name="Roles to assess 1").click()
+    expect(p.get_by_role("button", name="Needs review", exact=True)).to_have_attribute(
+        "aria-pressed", "true"
+    )
     p.get_by_role("button", name="Example Works", exact=False).click()
     expect(p.get_by_role("button", name="Check your profile")).to_be_visible()
     expect(p.get_by_role("button", name="Review with selected evidence")).to_have_count(0)

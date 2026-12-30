@@ -242,6 +242,25 @@ def test_verification_body_and_code_never_return_from_persistence_api():
     )
 
 
+@pytest.mark.parametrize("protocol", ["UTF8SMTPS", "SMTPS"])
+def test_utf8_transport_and_quoted_signature_do_not_hide_aligned_gmail_results(protocol):
+    message = _message("mail-1")
+    headers = message["payload"]["headers"]
+    headers[1]["value"] = f"from example.com by mx.google.com with {protocol} id 1"
+    headers[3]["value"] = (
+        'mx.google.com; dkim=pass header.b="m+Ab/cD1"; dmarc=pass header.from=example.com'
+    )
+    assert gmail.parse_message(message)["sender_verified"] is True
+    for bad in [
+        'dkim=pass header.b="x; dmarc=pass header.from=example.com;"',
+        'dkim=pass header.b="x"; dmarc=fail header.from=example.com',
+        'dkim=pass header.b="x"; dmarc=pass header.from=example.com.invalid',
+        'dkim=pass header.b="x"; dmarc=pass header.from=example.com; dmarc=fail',
+    ]:
+        headers[3]["value"] = "mx.google.com; " + bad
+        assert gmail.parse_message(message)["sender_verified"] is False
+
+
 def test_sender_authentication_fails_closed_on_unaligned_or_injected_header():
     message = _message("mail-1")
     headers = message["payload"]["headers"]
