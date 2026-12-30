@@ -217,6 +217,17 @@ def test_upgrade_reopens_an_unsupported_production_answer_without_losing_paid_ye
     from shutil import copyfile
 
     from jobbot import db as database
+    from jobbot import jobs
+
+    def evidence_v12(db, job_id, scope, *, clarification=False):
+        if clarification:
+            return {}
+        return dict(
+            db.execute(
+                "SELECT question,note FROM requirement_evidence WHERE job_id=? AND scope=? AND retired IS NULL",
+                (job_id, scope),
+            )
+        )
 
     earlier = tmp_path / "old"
     earlier.mkdir()
@@ -224,6 +235,7 @@ def test_upgrade_reopens_an_unsupported_production_answer_without_losing_paid_ye
         copyfile(script, earlier / script.name)
     with monkeypatch.context() as patch:
         patch.setattr(database, "MIGRATIONS", earlier)
+        patch.setattr(jobs, "evidence", evidence_v12)
         old = Store(tmp_path / "install")
         configured(old)
         production = Field(prompt="Years of production experience with Python")

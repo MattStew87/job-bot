@@ -70,6 +70,16 @@ def guided(store, monkeypatch):
                 "rank:" + job_id,
                 {
                     "run_id": "run-" + job_id,
+                    "stamp": intelligence.stamp(db, jobs.job_data(db, job_id), job_id),
+                    "score": 85,
+                    "essential_gap": False,
+                    "gaps": [],
+                    "policy": "compatible",
+                    "reason": "Relevant systems experience.",
+                    "referral": "",
+                    "networking_score": 60,
+                    "evidence": ["skills"],
+                    "resume_name": "Resume.pdf",
                     "resume_id": selected,
                     "resume_digest": row[0],
                 },
@@ -163,6 +173,9 @@ def test_generated_response_invalidated_by_candidate_evidence_edit(store, guided
     attempt = apps.reserve_submission(store, job, lease["token"], lease["job"]["url"], ["essay"], True)
     config.save_profile(store, config.Profile(name="Test Candidate", skills=["Python"]))
     enable(store)
+    with pytest.raises(Problem, match="eligibility"):
+        apps.begin_dispatch(store, job, lease["token"], attempt["attempt_id"])
+    rank(job)
     with pytest.raises(Problem, match="Answers changed"):
         apps.begin_dispatch(store, job, lease["token"], attempt["attempt_id"])
 
