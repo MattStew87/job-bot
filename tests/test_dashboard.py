@@ -1184,11 +1184,13 @@ def test_draft_decline_uses_in_app_confirmation_and_preserves_newer_edits(realis
     confirm.get_by_role("button", name="Keep draft").click()
     expect(confirm).to_have_count(0)
     decline.click()
+    expect(confirm).to_be_visible()
     d = next(d for d in outreach.get_outreach_review(store, state="review") if d["name"] == "Contact 0")
     outreach.edit_outreach(
         store, d["id"], d["digest"], "Would you be open to a quick call about Python?"
     )
-    expect(confirm).to_have_count(0, timeout=15000)
+    p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    expect(confirm).to_have_count(0)
     expect(row).to_contain_text("Would you be open to a quick call about Python?")
     assert len(outreach.get_outreach_review(store, state="review")) == 2
     decline.click()
