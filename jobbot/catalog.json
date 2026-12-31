@@ -228,9 +228,9 @@
     "enabled": true
   },
   {
-    "kind": "greenhouse",
+    "kind": "careers",
     "name": "Coursera",
-    "locator": "coursera",
+    "locator": "https://careers.coursera.com/jobs/search",
     "enabled": true
   },
   {

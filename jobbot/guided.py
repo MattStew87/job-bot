@@ -13,14 +13,6 @@ def merged(old, new):
     return list(dict.fromkeys([*old, *new]))
 
 
-def legacy_inputs(db):
-    return {
-        r["key"]: r["value"]
-        for (raw,) in db.execute("SELECT record FROM legacy_records WHERE category='preferences'")
-        if (r := json.loads(raw))
-    }
-
-
 def reviewed_tracks(db, ai_resume, general_resume):
     tracks = {"ai": ai_resume, "general": general_resume}
     for doc_id in tracks.values():
@@ -113,25 +105,7 @@ def configure_guided(
         networking["company_priorities"] = merged(networking.get("company_priorities", []), companies)
         save_setting(db, "preferences", config.Preferences.model_validate(prefs).model_dump())
         save_setting(db, "networking", network.Networking.model_validate(networking).model_dump())
-        legacy = legacy_inputs(db)
-        rules = {
-            k: legacy[k]
-            for k in (
-                "employment",
-                "meeting_flexibility",
-                "on_call",
-                "travel",
-                "earliest_hour",
-                "latest_hour",
-                "hours_confirmed",
-                "secondary",
-                "exclusions",
-                "review_roles",
-                "employer_exclusions",
-            )
-            if k in legacy
-        }
-        save_setting(db, "career_rules", rules)
+        rules = setting(db, "career_rules", {})
         save_setting(db, "resume_tracks", tracks)
         save_setting(db, "local_exceptions", local_exceptions)
         save_setting(db, "guided", True)

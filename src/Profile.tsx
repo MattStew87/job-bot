@@ -86,10 +86,7 @@ const knowledge = z.array(
     id: str,
     prompt: str,
     answer: str,
-    origin: str,
     scope: str,
-    active: num,
-    revision: num,
     created: num,
   }),
 )
@@ -157,7 +154,7 @@ export function Form({
     >
       {children}
       <Alert error={action.error} />
-      <div className="savebar between wrap">
+      <div className="savebar between wrap" data-dirty={dirty}>
         <small>{dirty ? 'Unsaved changes' : note}</small>
         <button className="primary" disabled={action.busy}>
           {button}
@@ -723,7 +720,7 @@ function Documents({ data }: { data: z.infer<typeof settings> }) {
   return (
     <div className="stack">
       <p>
-        Upload a PDF up to 10 MB. Review it before approval.{' '}
+        Upload PDFs up to 10 MB and review them before approval.{' '}
         {tracks
           ? 'Codex chooses the résumé for each opening.'
           : 'Choosing a résumé turns off application permission until you review it again.'}
@@ -763,7 +760,7 @@ function Documents({ data }: { data: z.infer<typeof settings> }) {
         </details>
       )}
       <form
-        className="inset stack"
+        className="inset stack pdf-upload"
         onSubmit={async (e) => {
           e.preventDefault()
           const form = e.currentTarget
@@ -789,12 +786,15 @@ function Documents({ data }: { data: z.infer<typeof settings> }) {
           PDF document
           <input type="file" name="file" required accept=".pdf,application/pdf" />
         </label>
-        <div className="between wrap">
-          <select name="kind" aria-label="Document type">
-            <option value="resume">Résumé</option>
-            <option value="attachment">Attachment</option>
-            <option value="evidence">Evidence</option>
-          </select>
+        <div className="between pdf-upload-actions">
+          <label>
+            Document type
+            <select name="kind">
+              <option value="resume">Résumé</option>
+              <option value="attachment">Attachment</option>
+              <option value="evidence">Evidence</option>
+            </select>
+          </label>
           <button className="primary" disabled={action.busy}>
             Upload PDF
           </button>
@@ -867,16 +867,11 @@ export function PersonalSettings({ section }: { section: string }) {
 export function Answers() {
   const [search, setSearch] = useState('')
   const [editing, setEditing] = useState('')
-  const [history, setHistory] = useState(false)
-  const { data, error } = useQuery(
-    'saved_answers',
-    knowledge,
-    { search: useDeferredValue(search), history },
-    false,
-  )
+  const { data, error } = useQuery('saved_answers', knowledge, { search: useDeferredValue(search) }, false)
   const action = useAction()
   return (
-    <div className="stack">
+    <div className="stack answers-view">
+      <Find label="Search saved answers" value={search} onChange={setSearch} />
       <details>
         <summary>Add a verified fact</summary>
         <form
@@ -902,51 +897,48 @@ export function Answers() {
           </button>
         </form>
       </details>
-      <Find label="Search saved answers" value={search} onChange={setSearch} />
-      <label className="check">
-        <input type="checkbox" checked={history} onChange={(e) => setHistory(e.target.checked)} />
-        Include previous revisions
-      </label>
       <Alert error={error || action.error} />
+      {!data && !error && <Loading />}
       {data && !data.length && <Empty title="No matching answers" />}
-      {data?.map((a) => (
-        <div className="stack tight row" key={a.id}>
-          <div className="between">
-            <h3>{a.prompt}</h3>
-            {!!a.active && (
-              <button className="text" onClick={() => setEditing(editing === a.id ? '' : a.id)}>
-                <PencilLine size={14} />
-                {editing === a.id ? 'Cancel' : 'Correct'}
-              </button>
-            )}
-          </div>
-          <small>
-            {pretty(a.scope.split(':')[0])} · {pretty(a.origin)} · v{a.revision} · {dateLabel(a.created)}
-            {!a.active ? ' · Superseded' : ''}
-          </small>
-          {editing === a.id && !!a.active ? (
-            <form
-              className="stack tight"
-              onSubmit={async (e) => {
-                e.preventDefault()
-                const value = field(new FormData(e.currentTarget), 'value')
-                if (await action.submit('correct_answer', { answer_id: a.id, value }, 'Correction saved'))
-                  setEditing('')
-              }}
-            >
-              <label>
-                Correct answer
-                <textarea name="value" defaultValue={a.answer} required maxLength={5000} />
-              </label>
-              <button className="primary" disabled={action.busy}>
-                Save correction
-              </button>
-            </form>
-          ) : (
-            <p className="prose">{a.answer}</p>
-          )}
+      {data?.length ? (
+        <div className="answers-list">
+          {data.map((a) => (
+            <div className="stack tight" key={a.id}>
+              <div className="between answer-heading">
+                <h3>{a.prompt}</h3>
+                <button className="text" onClick={() => setEditing(editing === a.id ? '' : a.id)}>
+                  <PencilLine size={14} />
+                  {editing === a.id ? 'Cancel' : 'Correct'}
+                </button>
+              </div>
+              <small>
+                {pretty(a.scope.split(':')[0])} · Updated {dateLabel(a.created)}
+              </small>
+              {editing === a.id ? (
+                <form
+                  className="stack tight"
+                  onSubmit={async (e) => {
+                    e.preventDefault()
+                    const value = field(new FormData(e.currentTarget), 'value')
+                    if (await action.submit('correct_answer', { answer_id: a.id, value }, 'Correction saved'))
+                      setEditing('')
+                  }}
+                >
+                  <label>
+                    Correct answer
+                    <textarea name="value" defaultValue={a.answer} required maxLength={5000} />
+                  </label>
+                  <button className="primary" disabled={action.busy}>
+                    Save correction
+                  </button>
+                </form>
+              ) : (
+                <p className="prose">{a.answer}</p>
+              )}
+            </div>
+          ))}
         </div>
-      ))}
+      ) : null}
     </div>
   )
 }

@@ -7,10 +7,12 @@ import ssl
 import threading
 import time
 from collections.abc import Callable
+from email.utils import parsedate_to_datetime
+from enum import StrEnum
 from ipaddress import ip_address, ip_network
 from pathlib import Path
 from queue import Empty, Queue
-from urllib.parse import urlencode, urljoin, urlsplit
+from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 from xml.etree import ElementTree
 
 import urllib3
@@ -61,10 +63,41 @@ class MissingPosting(ValueError):
     """An external reference was absent from a complete employer board."""
 
 
+class Issue(StrEnum):
+    TIMEOUT = "The public source timed out."
+    CONNECT = "Could not connect to the public server."
+    REDIRECT = "The source redirected to an unsupported destination."
+    BUDGET = "The source exceeded the public reader budget."
+    PARTIAL = "The server returned an incomplete response."
+    FORMAT = "The source returned invalid posting data."
+    COUNT = "The source job count does not match its postings."
+    LIMIT = "The career page exceeded its posting limit."
+    EMPTY = "The career page did not expose readable job postings."
+    DETAILS = "A linked page did not identify one unambiguous job posting."
+    PAGING = "The career page did not provide complete, readable pagination."
+
+
 class ReadError(ValueError):
-    def __init__(self, message: str, *, status: int | None = None):
+    def __init__(self, message: str, *, status: int | None = None, retry_after: int | None = None):
         super().__init__(message)
-        self.status = status
+        self.status = status if type(status) is int and 100 <= status <= 599 else None
+        self.retry_after = (retry_after if retry_after is not None else 60) if self.status == 429 else 0
+        self.reason = message.value if isinstance(message, Issue) else Issue.FORMAT.value
+        if self.status:
+            self.reason = f"Source returned HTTP {self.status}."
+
+
+def _retry_after(header: str | None) -> int:
+    value = (header or "").strip()
+    if value.isascii() and value.isdigit():
+        return int(value) if len(value) <= 10 else 10**10
+    try:
+        stamp = parsedate_to_datetime(value)
+        if stamp.tzinfo:
+            return max(0, int(stamp.timestamp()) - int(time.time()))
+    except (ValueError, OverflowError, OSError):
+        pass
+    return 60
 
 
 def _resolve(host: str) -> list[str]:
@@ -89,14 +122,14 @@ def _resolve(host: str) -> list[str]:
 def _network_read(url: str, deadline: float, endpoint: str) -> tuple[str, bytes]:
     for _ in range(MAX_REDIRECTS + 1):
         if time.monotonic() >= deadline:
-            raise ReadError("The reader request timed out")
+            raise ReadError(Issue.TIMEOUT)
         parts = urlsplit(url)
         host = parts.hostname
         addresses = _resolve(host)
         for address in addresses:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise ReadError("The reader request timed out")
+                raise ReadError(Issue.TIMEOUT)
             pool = urllib3.HTTPSConnectionPool(
                 address,
                 port=443,
@@ -127,13 +160,20 @@ def _network_read(url: str, deadline: float, endpoint: str) -> tuple[str, bytes]
                     location = response.get_redirect_location()
                     if not location or re.search(r"[\x00-\x20\x7f\\]", location):
                         raise ReadError("The redirect did not identify a destination")
-                    url = public_url(urljoin(url, location))
+                    try:
+                        url = public_url(urljoin(url, location))
+                    except ValueError:
+                        raise ReadError(Issue.REDIRECT) from None
                     if endpoint and canonical_url(url) != endpoint:
-                        raise ReadError("The API redirected away from the expected endpoint")
+                        raise ReadError(Issue.REDIRECT)
                     break
                 if response.status != 200:
                     raise ReadError(
-                        f"The public reader received HTTP {response.status}", status=response.status
+                        f"The public reader received HTTP {response.status}",
+                        status=response.status,
+                        retry_after=_retry_after(response.headers.get("Retry-After"))
+                        if response.status == 429
+                        else 0,
                     )
                 if response.headers.get("Content-Encoding", "identity").lower() != "identity":
                     raise ReadError("The reader received an unsupported content encoding")
@@ -144,20 +184,20 @@ def _network_read(url: str, deadline: float, endpoint: str) -> tuple[str, bytes]
                     or len(length) > 10
                     or int(length) > MAX_BYTES
                 ):
-                    raise ReadError("The reader response exceeds its size limit")
+                    raise ReadError(Issue.BUDGET)
                 if response.headers.get("Content-Range"):
-                    raise ReadError("The reader received a partial response")
+                    raise ReadError(Issue.PARTIAL)
                 output = bytearray()
                 for chunk in response.stream(65_536, decode_content=False):
                     output.extend(chunk)
                     if len(output) > MAX_BYTES or time.monotonic() > deadline:
-                        raise ReadError("The reader exhausted its response budget")
+                        raise ReadError(Issue.BUDGET)
                 return url, bytes(output)
             finally:
                 response.close()
                 pool.close()
         else:
-            raise ReadError("The reader could not connect to the public server")
+            raise ReadError(Issue.CONNECT)
     raise ReadError("The reader exceeded its redirect limit")
 
 
@@ -178,11 +218,11 @@ def _bounded_read(url: str, deadline: float, endpoint: str) -> tuple[str, bytes]
     try:
         result = output.get(timeout=max(0, deadline - time.monotonic()))
     except Empty:
-        raise ReadError("The reader request timed out") from None
+        raise ReadError(Issue.TIMEOUT) from None
     if isinstance(result, ValueError):
         raise result
     if isinstance(result, Exception):
-        raise ReadError("The public reader could not complete the request") from result
+        raise ReadError(Issue.CONNECT) from result
     return result
 
 
@@ -199,7 +239,7 @@ class _Session:
         endpoint = canonical_url(url) if same_endpoint else ""
         now = time.monotonic()
         if self.remaining <= 0 or now >= self.deadline:
-            raise ReadError("The public source exhausted its request budget")
+            raise ReadError(Issue.BUDGET)
         self.remaining -= 1
         if self.reader is None:
             final, payload = _bounded_read(url, min(now + MAX_REQUEST_SECONDS, self.deadline), endpoint)
@@ -208,16 +248,16 @@ class _Session:
             final, payload = result if isinstance(result, tuple) and len(result) == 2 else (url, result)
         final = public_url(final)
         if endpoint and canonical_url(final) != endpoint:
-            raise ReadError("The API redirected away from the expected endpoint")
+            raise ReadError(Issue.REDIRECT)
         if isinstance(payload, str):
             payload = payload.encode("utf-8")
         if not isinstance(payload, bytes) or len(payload) > MAX_BYTES:
             raise ReadError("The reader received an invalid or oversized response")
         self.remaining_bytes -= len(payload)
         if self.remaining_bytes < 0:
-            raise ReadError("The public source exhausted its response size budget")
+            raise ReadError(Issue.BUDGET)
         if time.monotonic() > self.deadline:
-            raise ReadError("The public source exhausted its deadline")
+            raise ReadError(Issue.TIMEOUT)
         return final, payload
 
     def json(self, url: str) -> object:
@@ -246,7 +286,7 @@ def _optional(value: object) -> dict:
 
 def _count(value: object, actual: int) -> None:
     if value is not None and (type(value) is not int or value != actual):
-        raise ValueError("The source job count does not match its postings")
+        raise ReadError(Issue.COUNT)
 
 
 def _identifier(value: object, pattern: str) -> str:
@@ -256,6 +296,21 @@ def _identifier(value: object, pattern: str) -> str:
 
 
 _ATS = {"greenhouse", "greenhouse_eu", "ashby", "lever", "lever_eu"}
+
+
+def _greenhouse_url(url: str, kind: str, board: str, number: str) -> str:
+    if isinstance(url, str) and url.startswith("http://"):
+        # Some employer-hosted boards still publish HTTP links with a Greenhouse ID.
+        url = public_url("https://" + url[7:])
+        if parse_qs(urlsplit(url).query, keep_blank_values=True).get("gh_jid") != [number]:
+            raise ReadError(Issue.FORMAT)
+    canonical = canonical_url(url)
+    redirect = ats_posting(canonical)
+    if redirect and (
+        redirect[0] != kind or redirect[1].casefold() != board.casefold() or redirect[2] != number
+    ):
+        raise ValueError("Greenhouse returned a different posting URL")
+    return canonical
 
 
 def _ats(session: _Session, kind: str, board: str, company: str) -> list[dict]:
@@ -301,17 +356,11 @@ def _ats(session: _Session, kind: str, board: str, company: str) -> list[dict]:
             number = _identifier(row.get("id"), r"[0-9]{1,20}")
             req = row.get("requisition_id")
             req = str(req) if type(req) in {int, str} and ID.fullmatch(str(req)) else ""
-            redirect = ats_posting(canonical_url(row.get("absolute_url")))
-            if redirect and (
-                redirect[0] != kind
-                or redirect[1].casefold() != board.casefold()
-                or redirect[2] != number
-            ):
-                raise ValueError("Greenhouse returned a different posting URL")
+            target = _greenhouse_url(row.get("absolute_url"), kind, board, number)
             job = job_record(
                 company,
                 row.get("title"),
-                row.get("absolute_url"),
+                target,
                 source,
                 apply_url=f"https://job-boards{region}.greenhouse.io/embed/job_app?for={board}&token={number}",
                 requisition=req,
@@ -436,6 +485,31 @@ def _remotive(session: _Session, category: str) -> list[dict]:
     return jobs
 
 
+def _job_xml(root: ElementTree.Element, locator: str) -> list[dict]:
+    jobs = {}
+    locations = {}
+    for node in root.findall("job"):
+        remote = text(node.findtext("remotetype")).casefold() == "fully remote"
+        job = job_record(
+            node.findtext("company"),
+            node.findtext("title"),
+            node.findtext("url"),
+            f"rss:{locator}",
+            description=plain(node.findtext("description")),
+            arrangement="remote" if remote else "unknown",
+            posted_at=node.findtext("date"),
+            requisition=text(node.findtext("requisitionid")),
+        )
+        url = job["url"]
+        if not job["description"] or jobs.setdefault(url, job) != job:
+            raise ReadError(Issue.FORMAT)
+        place = [text(node.findtext(k)) for k in ("city", "state", "country")]
+        locations.setdefault(url, {})[", ".join(filter(None, place))] = None
+    if not jobs:
+        raise ReadError(Issue.EMPTY)
+    return [{**job, "location": " · ".join(filter(None, locations[key]))} for key, job in jobs.items()]
+
+
 def _rss(session: _Session, locator: str, name: str) -> list[dict]:
     final, payload = session.read(locator)
     try:
@@ -446,6 +520,8 @@ def _rss(session: _Session, locator: str, name: str) -> list[dict]:
     except (UnicodeError, ElementTree.ParseError):
         raise ValueError("The reader received an invalid UTF-8 job feed") from None
     format_name = root.tag.rsplit("}", 1)[-1].lower()
+    if root.tag == "source":
+        return _job_xml(root, locator)
     if format_name not in {"rss", "feed", "rdf"}:
         raise ValueError("The document is not an RSS or Atom feed")
     jobs = []
@@ -534,6 +610,97 @@ def _career_links(page: Page, base: str, selector: str = "") -> list[str]:
     return links
 
 
+class _CareerPage(Page):
+    def handle_starttag(self, tag, attrs):
+        super().handle_starttag(tag, attrs)
+        if tag == "h1" or tag == "article" and "data-careers-role" in dict(attrs):
+            self.handle_endtag(tag)
+            self._active[tag] = (dict(attrs), [])
+
+    def handle_data(self, data):
+        if "script" in self._active:
+            self._active["script"][1].append(data)
+        else:
+            super().handle_data(data)
+
+
+def _role_panels(page, urls, name, source):
+    panels = {}
+    for attrs, body in page.nodes.get("article", []):
+        key = attrs.get("id")
+        if not key or key in panels or not body or not attrs.get("data-title"):
+            raise ReadError(Issue.DETAILS)
+        panels[key] = attrs["data-title"], body
+    jobs = {}
+    for url in urls:
+        key = urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1]
+        if key not in panels:
+            raise ReadError(Issue.DETAILS)
+        title, description = panels.pop(key)
+        jobs[url] = job_record(name, title, url, source, description=description)
+    if panels:
+        raise ReadError(Issue.DETAILS)
+    return jobs
+
+
+def _career_detail(page, payload, final, company, source):
+    nodes = page.job_nodes()
+    if nodes:
+        if len(nodes) == 1 and (link := linked_url(final, nodes[0].get("url"))):
+            # Some employer pages identify the same posting on their bare domain.
+            target, actual = urlsplit(canonical_url(link)), urlsplit(canonical_url(final))
+            if target.netloc != actual.netloc and target._replace(
+                netloc=target.netloc.removeprefix("www.")
+            ) == actual._replace(netloc=actual.netloc.removeprefix("www.")):
+                return posting_data(nodes[0], final, company, source, document_url=final)
+        return posting_from_page(final, page, company, source)
+
+    headings = page.nodes.get("h1", [])
+    if len(headings) != 1 or not (title := text(headings[0][1])):
+        raise ReadError(Issue.DETAILS)
+    body = plain(re.sub(r"</(?:strong|b|span)>", " ", payload.decode("utf-8-sig"), flags=re.I))
+    if title not in body.splitlines():
+        raise ReadError(Issue.DETAILS)
+    if "hiring round is closed." in body.casefold() or title.casefold() == "open application":
+        return None
+    description = body[("\n" + body + "\n").index("\n" + title + "\n") :]
+    if not re.search(
+        r"\b(?:responsibilities|qualifications|what we need|requirements)\b", description, re.I
+    ) or not re.search(
+        r"\b(?:to apply|apply for this role|interested applicants should submit)\b", description, re.I
+    ):
+        raise ReadError(Issue.DETAILS)
+    location = re.search(r"^Location:\s*([^\n]+)", description, re.M)
+    return job_record(
+        company,
+        title,
+        final,
+        source,
+        location=location[1] if location else "",
+        description=description.split("\nApply for This Role\n", 1)[0],
+    )
+
+
+def _empty_job_search(page: Page, body: str) -> bool:
+    if "No results found" not in body.splitlines() or not any(
+        (attrs.get("href") or "").startswith("#jobs_search_results_")
+        and label == "Skip to jobs search results"
+        for attrs, label in page.links()
+    ):
+        return False
+    expected = {"department_uids[]": "-Departments-", "country_codes[]": "-Countries-"}
+    for attrs, options in page.nodes.get("select", []):
+        if (name := attrs.get("name")) in expected:
+            labels = [line.strip() for line in options.splitlines() if line.strip()]
+            if (
+                len(labels) < 2
+                or labels[0] != expected.pop(name)
+                or not all(line.endswith(" (0)") for line in labels[1:])
+            ):
+                return False
+    return not expected
+
+
 def _careers(session: _Session, locator: str, name: str, source: dict) -> list[dict]:
     locator = public_url(locator)
     provenance = f"careers:{locator}"
@@ -542,9 +709,12 @@ def _careers(session: _Session, locator: str, name: str, source: dict) -> list[d
         raise ValueError("The career link selector must be text")
     limit = source.get("max_postings", 60)
     if type(limit) is not int or not 1 <= limit <= 120:
-        raise ValueError("The career page exceeded its posting limit")
+        raise ReadError(Issue.LIMIT)
+    review_only = source.get("trusted") is False
     requested = locator
     pages = set()
+    expected = None
+    body = ""
     jobs = {}
     links = {}
     for _ in range(10):
@@ -552,51 +722,206 @@ def _careers(session: _Session, locator: str, name: str, source: dict) -> list[d
         page = _html(payload)
         index = canonical_url(final)
         if index in pages:
-            raise ValueError("The career listing repeated a page")
+            raise ReadError(Issue.PAGING)
+        if not pages and review_only and not selector:
+            body = plain(payload.decode("utf-8-sig"))
+            declared = re.search(r"^Open roles \((\d{1,6})\)$", body, re.I | re.M)
+            expected = int(declared[1]) if declared else None
         pages.add(index)
         for node in page.job_nodes():
             url = linked_url(final, node.get("url") or node.get("@id"))
-            if not url or not specific_link(url):
-                continue
-            if urlsplit(url).hostname == urlsplit(final).hostname or ats_posting(url):
-                job = posting_data(node, url, name, provenance, document_url=final)
-                jobs.setdefault(job["url"], job)
-        for url in _career_links(page, final, selector):
-            links.setdefault(canonical_url(url), url)
+            if (
+                not url
+                or not specific_link(url)
+                or (urlsplit(url).hostname != urlsplit(final).hostname and not ats_posting(url))
+            ):
+                raise ReadError(Issue.DETAILS)
+            job = posting_data(node, url, name, provenance, document_url=final)
+            jobs.setdefault(job["url"], job)
+        current = {canonical_url(url): url for url in _career_links(page, final, selector)}
+        links.update(current)
         if len(jobs.keys() | links.keys()) > limit:
-            raise ValueError("The career page exceeded its posting limit")
+            raise ReadError(Issue.LIMIT)
+        if review_only and selector == "a[data-careers-tab]":
+            jobs.update(_role_panels(page, current, name, provenance))
         next_pages = {}
         for attrs, _ in page.nodes.get("link", []) + page.links():
             if "next" not in (attrs.get("rel") or "").lower().split():
                 continue
             url = linked_url(final, attrs.get("href"))
             if not url or urlsplit(url).hostname != urlsplit(final).hostname:
-                raise ValueError("The career listing supplied an out-of-scope next page")
+                raise ReadError(Issue.PAGING)
             next_pages[canonical_url(url)] = url
         if not next_pages:
             break
         if len(next_pages) != 1 or pages.intersection(next_pages):
-            raise ValueError("The career listing supplied ambiguous pagination")
+            raise ReadError(Issue.PAGING)
         requested = next(iter(next_pages.values()))
     else:
-        raise ValueError("The career listing exceeded its page limit")
+        raise ReadError(Issue.PAGING)
     for key, link in links.items():
         if key not in jobs:
-            job = _import_posting(session, link, name)
-            jobs.setdefault(job["url"], {**job, "source": provenance})
-    if not jobs:
-        raise ValueError("The career page did not expose readable job postings")
+            try:
+                job = _import_posting(session, link, name, review_only=review_only)
+            except ReadError:
+                raise
+            except ValueError:
+                raise ReadError(Issue.DETAILS) from None
+            if job:
+                jobs.setdefault(job["url"], {**job, "source": provenance})
+    _count(expected, len(jobs))
+    if not jobs and not links:
+        if (
+            len(pages) == 1
+            and review_only
+            and not selector
+            and (
+                re.search(r"(?im)^No open roles right now\.?$", body)
+                or not urlsplit(final).query
+                and _empty_job_search(page, body)
+            )
+        ):
+            return []
+        raise ReadError(Issue.EMPTY)
     return list(jobs.values())
+
+
+_BUILTIN = "https://builtin.com/jobs/washington-dc"
+_VENTUREFIZZ = "https://venturefizz.com/jobs"
+_LEIDOS = "https://careers.leidos.com/en/search-jobs"
+LISTING_PAGES = frozenset({_BUILTIN, _VENTUREFIZZ, _LEIDOS})
+
+
+def _listing_links(board: str, html: str, page: Page) -> list[str]:
+    if board == _BUILTIN:
+        lists = []
+        for attrs, body in page.nodes.get("script", []):
+            if attrs.get("type") == "application/ld+json":
+                graph = _optional(json.loads(body)).get("@graph", [])
+                lists.extend(item for item in _rows(graph) if item.get("@type") == "ItemList")
+        if len(lists) != 1:
+            raise ReadError(Issue.EMPTY)
+        entries = _rows(lists[0].get("itemListElement"))
+        expected = lists[0].get("numberOfItems")
+        _count(expected, len(entries))
+        links = [linked_url(board, item.get("url")) for item in entries]
+        pattern = r"/job/[^/]+/[0-9]+"
+    elif board == _VENTUREFIZZ:
+        count = re.search(r"Showing 1 [–-] ([0-9]+) of [0-9,]+ results", plain(html))
+        if not count:
+            raise ReadError(Issue.EMPTY)
+        expected = int(count[1])
+        links = _career_links(page, board, "a[rel=bookmark]")
+        pattern = r"/job/[^/]+"
+    else:
+        count = re.search(
+            r'<section id="search-results"[^>]*data-total-job-results="([0-9]+)"'
+            r'[^>]*data-current-page="1"[^>]*data-records-per-page="([0-9]+)"',
+            html,
+        )
+        if not count:
+            raise ReadError(Issue.EMPTY)
+        expected = min(int(count[1]), int(count[2]))
+        links = [
+            url
+            for attrs, label in page.links()
+            if label
+            and (number := text(attrs.get("data-job-id")))
+            and (url := linked_url(board, attrs.get("href")))
+            and urlsplit(url).path.endswith("/" + number)
+            and "job-list__job-link" not in text(attrs.get("class")).split()
+        ]
+        pattern = r"/en/job/[^/]+/[^/]+/[0-9]+/[0-9]+"
+    roles = {
+        canonical_url(url): url
+        for url in links
+        if urlsplit(url).hostname == urlsplit(board).hostname
+        and re.fullmatch(pattern, urlsplit(url).path.rstrip("/"))
+        and specific_link(url)
+    }
+    if not roles or expected is None:
+        raise ReadError(Issue.EMPTY)
+    _count(expected, len(roles))
+    if len(roles) > 60:
+        raise ReadError(Issue.LIMIT)
+    return list(roles.values())
+
+
+def _leidos_job(page: Page, html: str, url: str, source: str) -> dict:
+    ids = {
+        attrs.get("data-job-id")
+        for attrs, _ in page.links()
+        if "job-apply" in text(attrs.get("class")).split()
+    }
+    _, start, content = html.partition('<h2 class="job-description__heading">')
+    content, end, _ = content.partition('<div class="job-description__buttons bottom">')
+    title, _, details = content.partition("</h2>")
+    facts, _, body = details.partition('<div class="ats-description">')
+    facts = plain(facts)
+    req = re.search(r"^Job ID:\s*(R-[0-9]+)$", facts, re.M)
+    place = re.search(r"^Location:\s*([^\n]+)", facts, re.M)
+    if ids != {url.rsplit("/", 1)[-1]} or not (start and end and req and place and plain(body)):
+        raise ReadError(Issue.DETAILS)
+    return job_record(
+        "Leidos",
+        plain(title),
+        url,
+        source,
+        requisition=req[1],
+        location=place[1],
+        description=plain(details),
+        employer_domain="leidos.com",
+    )
+
+
+def _first_listing_page(session: _Session, locator: str) -> list[dict]:
+    board = public_url(locator).removesuffix("/")
+    if board not in LISTING_PAGES:
+        raise ValueError("Unsupported listing page")
+    source = f"listing_page:{locator}"
+
+    def read(url):
+        final, payload = session.read(url, same_endpoint=True)
+        if url == locator and final.removesuffix("/") != board:
+            raise ReadError(Issue.REDIRECT)
+        html = payload.decode("utf-8-sig")
+        if "</html>" not in html.lower():
+            raise ReadError(Issue.PARTIAL)
+        return html, _CareerPage(html)
+
+    html, page = read(locator)
+    try:
+        links = _listing_links(board, html, page)
+    except ReadError:
+        raise
+    except (ValueError, RecursionError):
+        raise ReadError(Issue.FORMAT) from None
+    jobs = []
+    for url in links:
+        html, page = read(url)
+        try:
+            if board == _LEIDOS:
+                job = _leidos_job(page, html, url, source)
+            else:
+                job = posting_from_page(url, page, "", source)
+                if not job["description"]:
+                    raise ReadError(Issue.DETAILS)
+                if job["employer_domain"] == urlsplit(board).hostname:
+                    job["employer_domain"] = ""
+        except ValueError:
+            raise ReadError(Issue.DETAILS) from None
+        jobs.append(job)
+    return jobs
 
 
 def _html(payload: bytes) -> Page:
     try:
-        return Page(payload.decode("utf-8-sig"))
+        return _CareerPage(payload.decode("utf-8-sig"))
     except UnicodeError:
         raise ValueError("The reader received an invalid UTF-8 career page") from None
 
 
-def _import_posting(session: _Session, url: str, company: str) -> dict:
+def _import_posting(session: _Session, url: str, company: str, *, review_only=False) -> dict | None:
     from . import saic
 
     requested = public_url(url)
@@ -614,18 +939,12 @@ def _import_posting(session: _Session, url: str, company: str) -> dict:
             if _identifier(row.get("id"), r"[0-9]{1,20}") != number:
                 raise ValueError("Greenhouse returned a different posting")
             title = company or text(row.get("company_name")) or board
-            redirect = ats_posting(canonical_url(row.get("absolute_url") or url))
-            if redirect and (
-                redirect[0] != kind
-                or redirect[1].casefold() != board.casefold()
-                or redirect[2] != number
-            ):
-                raise ValueError("Greenhouse returned a different posting URL")
+            target = _greenhouse_url(row.get("absolute_url") or url, kind, board, number)
             req = row.get("requisition_id")
             return job_record(
                 title,
                 row.get("title"),
-                row.get("absolute_url") or url,
+                target,
                 f"{kind}:{board}",
                 apply_url=f"https://job-boards{region}.greenhouse.io/embed/job_app?for={board}&token={number}",
                 requisition=str(req) if type(req) in {int, str} and ID.fullmatch(str(req)) else "",
@@ -642,6 +961,8 @@ def _import_posting(session: _Session, url: str, company: str) -> dict:
     initial_platform = [key for key in identities({"url": url}) if not key.startswith("url:")]
     if initial_platform and not set(initial_platform).intersection(identities({"url": final})):
         raise ValueError("The source redirected to a different posting")
+    if review_only and canonical_url(final) == url and not saic.is_posting(url):
+        return _career_detail(_html(payload), payload, final, company, f"posting:{url}")
     job = posting_from_page(final, _html(payload), company, f"posting:{url}")
     if saic.is_posting(url) or saic.is_posting(final):
         job.update(saic.manual_fields(job["description"]))
@@ -741,6 +1062,10 @@ def fetch_source(source: dict, *, reader: Reader | None = None) -> list[dict]:
         return saic.scan(session.json)
     if kind == "careers":
         return _careers(session, locator, name, source)
+    if kind == "listing_page":
+        if source.get("trusted") is not False:
+            raise ValueError("Listing pages are for review only")
+        return _first_listing_page(session, locator)
     if kind in {"posting", "employer_posting"}:
         return [_import_posting(session, locator, name)]
     raise ValueError("Unsupported public source type")

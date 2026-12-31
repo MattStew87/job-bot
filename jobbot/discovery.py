@@ -19,15 +19,25 @@ SAIC = {
     "enabled": True,
     "trusted": True,
 }
+MAX_SOURCE_RETRY_SECONDS = 900
 QUALIFIED = {"ready", "held", "review", "manual"}
 
 
-def start_search(db, kind, date):
+def start_search(db, kind, date, *, manual=False):
     graph.active(db)
     cfg = scheduler.schedule(db)
     prefs = preferences(db)
     require(prefs["roles"], "Save at least one target role before searching.")
-    require(kind == "daily" or kind == "saic" and cfg.saic, "Enable the separate employer review first.")
+    require(
+        kind == "daily" or kind == "saic" and (cfg.saic or manual),
+        "Enable the separate employer review first.",
+    )
+    trigger = date
+    if kind == "saic" and manual:
+        latest = latest_saic_attempt(db)
+        if latest and latest["status"] in {"queued", "checking"}:
+            return {"id": latest["id"], "created": False, "date": latest["date"]}
+        trigger = date + ":manual:" + new_key()
     params = {
         "target": prefs["daily_target"],
         "max_grades": prefs["max_grades"],
@@ -39,7 +49,7 @@ def start_search(db, kind, date):
         if kind == "saic"
         else sources.select_sources(db, None if guided else prefs["max_sources"])
     )
-    run, fresh = graph.start(db, kind, date, params, budget=len(boards) * 3 + 5)
+    run, fresh = graph.start(db, kind, trigger, params, budget=len(boards) * 3 + 5)
     if fresh:
         children = []
         for board in boards:
@@ -95,6 +105,13 @@ def start_saic_review(store):
     return launch(store, "saic")
 
 
+@tool(owner=True)
+def check_saic_now(store):
+    with store.tx() as db:
+        date = scheduler.local_time(scheduler.schedule(db), "saic").date().isoformat()
+        return start_search(db, "saic", date, manual=True)
+
+
 def claim_search(store, owner):
     with store.tx() as db:
         return graph.claim(db, owner, steps=["fetch_source", "rank_search", "rank_opening"], ttl=900)
@@ -102,9 +119,10 @@ def claim_search(store, owner):
 
 def fetch_batch(store, lease, fetch):
     src = lease["payload"]
-    if src["kind"] != "saic":
-        with store.tx(write=False) as db:
-            graph.owned(db, lease["id"], lease["token"])
+    with store.tx(write=False) as db:
+        graph.owned(db, lease["id"], lease["token"])
+        sources.cooldown(db, src["id"])
+        if src["kind"] != "saic":
             active = one(db, "SELECT enabled FROM sources WHERE id=?", (src["id"],))
             require(active and active[0], "Source disabled.")
     items = fetch({**src, "link_selector": src.get("selector", "")})
@@ -391,7 +409,7 @@ def rank(store, lease):
     run = lease["run_id"]
     with store.tx(write=False) as db:
         graph.owned(db, lease["id"], lease["token"])
-        row = one(db, "SELECT kind,params,trigger_key FROM runs WHERE id=?", (run,))
+        row = one(db, "SELECT kind,params,trigger_key,rowid AS position FROM runs WHERE id=?", (run,))
         kind, params = row["kind"], json.loads(row["params"])
         before = policy(db)
         stats = Counter({"succeeded": 0, "duplicates": 0, "truncated": 0, "invalid": 0, "received": 0})
@@ -406,7 +424,7 @@ def rank(store, lease):
             reconcile_openings(store, lease, updates)
         try:
             intelligence.rerank(store, lease, ranked, target=params["target"])
-        except intelligence.Deferred as exc:
+        except (intelligence.Deferred, intelligence.DecisionFailure) as exc:
             paused = exc
         stats["assessed"] = sum(bool(item.rank) for item in ranked)
         stats["deferred"] = len(ranked) - stats["assessed"]
@@ -415,8 +433,8 @@ def rank(store, lease):
         graph.owned(db, lease["id"], lease["token"])
         if kind == "saic" and one(
             db,
-            "SELECT 1 FROM runs WHERE id=? AND trigger_key>?",
-            (setting(db, "latest_saic"), row["trigger_key"]),
+            "SELECT 1 FROM runs WHERE id=? AND (substr(trigger_key,1,10),rowid)>(?,?)",
+            (setting(db, "latest_saic"), row["trigger_key"][:10], row["position"]),
         ):
             stats["status"] = "superseded"
             db.execute("UPDATE runs SET result=? WHERE id=?", (dump(stats), run))
@@ -490,6 +508,43 @@ def opening_assessment(db, job_id, job):
            AND (r.trigger_key=? OR r.trigger_key LIKE ?) ORDER BY r.rowid DESC LIMIT 1""",
         (job_id, trigger, trigger + ":%"),
     )
+
+
+def refresh_reviews(db, after=0):
+    if not setting(db, "guided", False) or setting(db, "paused") or setting(db, "restored"):
+        return 0
+    page = rows(
+        db,
+        """SELECT j.id,j.rowid AS cursor FROM jobs j JOIN applications a ON a.job_id=j.id
+           LEFT JOIN settings s ON s.name='rank:'||j.id
+           LEFT JOIN runs r ON r.id=json_extract(s.value,'$.run_id')
+           WHERE j.rowid>? AND j.manual=0 AND a.stage='review' AND a.stopped=0
+             AND j.decision IN ('insufficient','clarify','eligible') AND a.hold IS NULL AND a.applied_at IS NULL
+             AND (s.name IS NULL OR r.control IN ('active','complete'))
+             AND coalesce(json_extract(r.result,'$.status'),'')<>'waiting'
+             AND NOT EXISTS (
+                SELECT 1 FROM search_hits h JOIN runs pending ON pending.id=h.run_id
+                WHERE h.job_id=j.id AND pending.kind='daily'
+                  AND (pending.control='paused' OR (pending.control='active'
+                      AND json_extract(pending.result,'$.status')='waiting')))
+             AND NOT coalesce(json_extract(j.grade,'$.imported'),0)
+             AND NOT EXISTS (SELECT 1 FROM settings WHERE name='usage_pause:'||r.id)
+             AND NOT EXISTS (SELECT 1 FROM attempts WHERE job_id=j.id AND state<>'disproved')
+           ORDER BY j.rowid LIMIT 10""",
+        (after,),
+    )
+    for row in page:
+        job_id = row["id"]
+        job = jobs.normalize_job(jobs.job_data(db, job_id))
+        if job.get("closed") or job.get("possible_repost"):
+            continue
+        if setting(db, "rank:" + job_id, {}).get("stamp") == intelligence.stamp(db, job, job_id):
+            continue
+        previous = opening_assessment(db, job_id, job)
+        if not previous or previous["state"] == "done" and previous["control"] == "complete":
+            if jobs.refresh_grade(db, job_id)["decision"] != "unsuitable":
+                schedule_opening(db, job_id)
+    return page[-1]["cursor"] if len(page) == 10 else 0
 
 
 def schedule_opening(db, job_id, search=None):
@@ -583,15 +638,19 @@ def process(store, lease, *, fetch=None):
         else:
             rank(store, lease)
     except (ValueError, OSError, TimeoutError) as exc:
+        retry_after = 0
         if isinstance(exc, Problem):
             reason = str(exc)
         elif lease["step"] == "fetch_source":
-            status = getattr(exc, "status", None)
-            reason = (
-                f"Source returned HTTP {status}."
-                if status
-                else "A complete source read was unavailable."
-            )
+            if isinstance(exc, readers.ReadError):
+                reason = exc.reason
+                retry_after = exc.retry_after
+            elif isinstance(exc, OSError):
+                reason = (
+                    readers.Issue.TIMEOUT if isinstance(exc, TimeoutError) else readers.Issue.CONNECT
+                )
+            else:
+                reason = readers.Issue.FORMAT
         else:
             reason = "Posting data could not be validated."
         with store.tx() as db:
@@ -599,6 +658,14 @@ def process(store, lease, *, fetch=None):
                 node = graph.owned(db, lease["id"], lease["token"], check_active=False)
             except Problem:
                 return
+            if (
+                node["step"] == "fetch_source"
+                and isinstance(exc, readers.ReadError)
+                and exc.status == 429
+            ):
+                sources.defer_source(db, node["subject"], retry_after)
+                if node["max_failures"] == 1 and retry_after <= MAX_SOURCE_RETRY_SECONDS:
+                    db.execute("UPDATE nodes SET max_failures=2 WHERE id=?", (node["id"],))
             if node["control"] != "active" or setting(db, "paused"):
                 graph.transition(db, node["id"], "ready", reason="Paused during read.")
                 return
@@ -619,7 +686,14 @@ def process(store, lease, *, fetch=None):
                 return
             if node["step"] == "fetch_source":
                 db.execute("UPDATE sources SET failure=? WHERE id=?", (reason, node["subject"]))
-            graph.advance(db, node["id"], lease["token"], state="retry", reason=reason)
+            graph.advance(
+                db,
+                node["id"],
+                lease["token"],
+                state="failed" if retry_after > MAX_SOURCE_RETRY_SECONDS else "retry",
+                reason=reason,
+                retry_after=retry_after,
+            )
 
 
 @tool()
@@ -665,7 +739,7 @@ def results(db, run, limit, *, manual_only=False):
     return {
         "id": run,
         "kind": row["kind"],
-        "date": row["trigger_key"],
+        "date": row["trigger_key"][:10] if row["kind"] == "saic" else row["trigger_key"],
         "status": stats.get("status", "failed" if row["control"] == "complete" else row["control"]),
         **stats,
         "target": params["target"] if shortfall is not None else None,
@@ -691,11 +765,56 @@ def get_search_results(store, run_id: str | None = None, limit: int = 40):
         return results(db, run_id, limit)
 
 
+def latest_saic_attempt(db):
+    run = one(
+        db,
+        """SELECT id,trigger_key,control,result FROM runs WHERE kind='saic'
+           ORDER BY substr(trigger_key,1,10) DESC,rowid DESC LIMIT 1""",
+    )
+    if not run:
+        return None
+    status = run["control"]
+    reason = None
+    retry_at = None
+    if status == "active":
+        running = one(
+            db,
+            "SELECT 1 FROM nodes WHERE run_id=? AND state='running' AND expires>?",
+            (run["id"], now()),
+        )
+        status = "checking" if running else "queued"
+        if not running:
+            retry_at = one(
+                db,
+                "SELECT min(due) FROM nodes WHERE run_id=? AND state='retry' AND due>?",
+                (run["id"], now()),
+            )[0]
+    elif status == "complete":
+        status = json.loads(run["result"]).get("status", "failed")
+        if status == "failed":
+            failed = one(
+                db,
+                "SELECT reason FROM nodes WHERE run_id=? AND state='failed' ORDER BY rowid LIMIT 1",
+                (run["id"],),
+            )
+            reason = failed["reason"] if failed else None
+    return {
+        "id": run["id"],
+        "date": run["trigger_key"][:10],
+        "status": status,
+        "reason": reason,
+        "retry_at": retry_at,
+    }
+
+
 @tool()
 def get_saic_review(store, limit: int = 5000):
     require(0 <= limit <= 5000, "Limit manual results to 0–5000.")
     with store.tx(write=False) as db:
         latest = setting(db, "latest_saic")
-        if not latest:
-            return {"status": "not_started", "jobs": []}
-        return results(db, latest, limit, manual_only=True)
+        published = (
+            results(db, latest, limit, manual_only=True)
+            if latest
+            else {"status": "not_started", "jobs": []}
+        )
+        return {**published, "attempt": latest_saic_attempt(db)}

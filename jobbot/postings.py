@@ -338,7 +338,7 @@ class Page(HTMLParser):
         self.close()
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag not in {"a", "script", "link"}:
+        if tag not in {"a", "script", "link", "select"}:
             return
         self._count += 1
         if self._count > 20_000:
@@ -352,7 +352,8 @@ class Page(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if entry := self._active.pop(tag, None):
             attrs, pieces = entry
-            self.nodes.setdefault(tag, []).append((attrs, " ".join(pieces).strip()))
+            separator = "\n" if tag == "select" else " "
+            self.nodes.setdefault(tag, []).append((attrs, separator.join(pieces).strip()))
 
     def handle_data(self, data: str) -> None:
         for _, pieces in self._active.values():

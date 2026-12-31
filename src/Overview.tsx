@@ -23,7 +23,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { z } from 'zod'
-import { dateLabel, pretty, read } from './client'
+import { dateLabel, pretty, read, taskReason } from './client'
 import { Alert, Empty, Loading, useAction, useApp, useQuery, type Page } from './ui'
 
 const num = z.number()
@@ -135,7 +135,7 @@ const metrics: Record<'evaluated' | 'confirmed' | 'drafts' | 'interviews', Desti
 const tasks: Record<keyof OverviewData['waiting'], Destination> = {
   questions: ['Application questions', CircleHelp, 'Applications', 'questions'],
   drafts: ['Messages to approve', Send, 'Networking', 'review'],
-  uncertain: ['Submissions to verify', ShieldAlert, 'Applications', 'verify'],
+  uncertain: ['Awaiting confirmation', ShieldAlert, 'Applications', 'verify'],
   deliveries: ['Deliveries to verify', Mail, 'Networking', 'uncertain'],
   recovery: ['Applications to recover', Clock3, 'Applications', 'recovery'],
   mail: ['Inbox matches to review', Inbox, 'Applications', 'inbox_review'],
@@ -272,6 +272,7 @@ function Progress({ data }: { data: OverviewData }) {
   const action = useAction()
   const { search, work, mail, networking } = data
   const active = search?.status === 'active'
+  const queued = Math.max(0, work.queued - work.setup)
   const ready = status.connections['gmail-read']
   const state = !ready
     ? 'Disconnected'
@@ -295,7 +296,9 @@ function Progress({ data }: { data: OverviewData }) {
           <h3>Daily search</h3>
           {search ? (
             <strong>
-              {search.qualified} / {search.target} matches
+              {search.status === 'waiting'
+                ? 'Scoring paused'
+                : `${search.qualified} / ${search.target} matches`}
             </strong>
           ) : (
             <button
@@ -310,7 +313,9 @@ function Progress({ data }: { data: OverviewData }) {
             </button>
           )}
         </div>
-        {search && <progress max={search.target} value={search.qualified} aria-label="Daily search goal" />}
+        {search && search.status !== 'waiting' && (
+          <progress max={search.target} value={search.qualified} aria-label="Daily search goal" />
+        )}
         <p>
           {!search
             ? 'No search started today.'
@@ -327,12 +332,14 @@ function Progress({ data }: { data: OverviewData }) {
         </p>
         <Alert error={action.error} />
       </div>
-      {work.applying + work.queued > 0 && (
+      {work.applying + queued > 0 && (
         <button className="line" onClick={() => go('Applications', 'in_progress')}>
           <BriefcaseBusiness size={17} />
           <span>Applications</span>
           <small>
-            {work.applying} active · {Math.max(0, work.queued - work.setup)} queued
+            {[work.applying && `${work.applying} active`, queued && `${queued} queued`]
+              .filter(Boolean)
+              .join(' · ')}
           </small>
         </button>
       )}
@@ -367,7 +374,12 @@ function Progress({ data }: { data: OverviewData }) {
           <Clock3 size={17} />
           <span>Task queue</span>
           <small>
-            {work.waiting_dot === 50 ? '50+' : work.waiting_dot} for Dot · {work.blocked} blocked
+            {[
+              work.waiting_dot && `${work.waiting_dot === 50 ? '50+' : work.waiting_dot} for Dot`,
+              work.blocked && `${work.blocked} blocked`,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
           </small>
         </button>
       )}
@@ -412,19 +424,28 @@ function Shortlist({ data }: { data: z.infer<typeof shortlistSchema> }) {
     <section className="panel shortlist">
       <div className="panel-head">
         <h2>Application shortlist</h2>
-        <small>{status.automatic ? 'Automatic applications' : `${pending.length} for approval`}</small>
+        <small>
+          {status.automatic
+            ? 'Automatic applications'
+            : pause && !pending.length
+              ? 'Saved search'
+              : `${pending.length} for approval`}
+        </small>
       </div>
       {pause && (
         <div className="pad stack">
           <div className="notice inline wrap">
             <Clock3 size={17} />
             <span>
-              {pause.overridden ? 'Usage limit override is active for this run.' : pause.reason}
+              {pause.overridden ? 'Usage limit override is active for this run.' : taskReason(pause.reason)}
               {!pause.overridden && pause.resets_at ? ` · Resets ${dateLabel(pause.resets_at)}` : ''}
+              {status.automatic && (pause.retryable || pause.overridable) && (
+                <small>Eligible applications can start automatically after scoring.</small>
+              )}
             </span>
             {pause.retryable && (
               <button
-                disabled={action.busy}
+                disabled={action.busy || status.paused}
                 onClick={() =>
                   void action.submit('retry_assessment', { run_id: pause.run_id }, 'Retry queued')
                 }
@@ -560,7 +581,7 @@ function Shortlist({ data }: { data: z.infer<typeof shortlistSchema> }) {
             </article>
           ))}
         </>
-      ) : (
+      ) : pause ? null : (
         <Empty title="No openings to review" icon={ListFilter}>
           <p>Review the best matches here and choose which jobs to apply for.</p>
         </Empty>

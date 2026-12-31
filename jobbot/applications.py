@@ -112,8 +112,7 @@ def gate(db, job_id, reservation=None, *, preview=False):
     require(not unanswered(db, job_id), "Answer all outstanding questions first.")
     grade = jobs.preview_grade(db, job, job_id) if preview else jobs.evaluate_job(db, job, job_id)
     require(
-        grade["decision"] == "eligible"
-        and grade["score"] >= jobs.fit_floor(db, job, prefs["min_score"]),
+        jobs.meets_fit(db, job, grade, prefs["min_score"]),
         "Review posting eligibility again.",
     )
     require(
@@ -347,7 +346,7 @@ def retry_application(store, job_id: str, previous_browser_stopped: bool):
         )
         grade = jobs.refresh_grade(db, job_id)
         require(
-            grade["decision"] == "eligible" and grade["score"] >= preferences(db)["min_score"],
+            jobs.meets_fit(db, jobs.job_data(db, job_id), grade, preferences(db)["min_score"]),
             "Check the changed requirements before retrying.",
         )
         stage = "needs_answer" if unanswered(db, job_id) else "ready"

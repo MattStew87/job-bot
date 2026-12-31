@@ -2,7 +2,7 @@ import pytest
 from factory import configured
 from test_inbox import Mailbox, letter, uncertain
 
-from jobbot import applications, inbox, mail_rules, outcomes, signed_codex
+from jobbot import applications, inbox, mail_labels, mail_rules, outcomes, signed_codex
 from jobbot.db import Problem, one, save_setting, setting
 
 
@@ -41,6 +41,107 @@ def decisions(store, monkeypatch):
 
     monkeypatch.setattr(signed_codex, "ask", ask)
     return job, calls, result
+
+
+@pytest.mark.parametrize("action", ["access", "get back to"])
+def test_assessment_messages_on_new_threads_are_private_followups(store, decisions, monkeypatch, action):
+    job, calls, _ = decisions
+    monkeypatch.setattr(mail_labels, "flush", lambda *args: None)
+    with store.tx() as db:
+        save_setting(db, "permissions", {"labels": True})
+    monkeypatch.setattr(mail_rules, "_ASSESSMENT_DOMAIN", "assessment.test")
+    sender = "notifications@assessment.test"
+    messages = [
+        letter(1, "Assessment invitation", "Please take your assessment.", sender=sender),
+        letter(
+            2,
+            "Test Recovery Link" if action == "get back to" else "Test Link",
+            f"Please use your link to {action} your test. https://example.test/private-path",
+            sender=sender,
+            thread_id="test",
+        ),
+        letter(
+            3,
+            "Thank you for completing the assessment for Example Works",
+            "Our team is reviewing your submission.",
+            sender=sender,
+            thread_id="completion",
+        ),
+    ]
+    assert receive(store, *messages)["received"] == 3
+    assert receive(store, *messages)["received"] == 0
+    assert not calls
+    assert {m["id"]: m["category"] for m in inbox.list_mail(store, review=True)} == {
+        "m1": "assessment",
+        "m2": "assessment",
+        "m3": "assessment",
+    }
+    with store.tx(write=False) as db:
+        assert "private-path" not in "\n".join(db.iterdump())
+        assert {
+            mid: mail_labels.NAMES[k]
+            for mid, k in db.execute("SELECT message_id,category FROM pending_labels")
+        } == dict.fromkeys(("m1", "m2", "m3"), "Follow-ups")
+    assert not applications.inspect_application(store, job)["proofs"]
+
+
+def test_ambiguous_assessment_needs_verified_hiring_context(store, decisions, monkeypatch):
+    _, calls, result = decisions
+    result.update(category="assessment", candidate=None)
+    monkeypatch.setattr(mail_rules, "_ASSESSMENT_DOMAIN", "assessment.test")
+    sender = "notifications@assessment.test"
+    link = letter(1, "Test Link", "Use your link to access your test.", sender=sender)
+    receive(
+        store,
+        {**link, "sender": "notify@assessment.test.invalid"},
+        {**link, "id": "m2", "sender_verified": False},
+        {**link, "id": "m3", "recipient": "other@example.test"},
+        letter(4, "Thank you for completing the assessment", "Your health results are ready."),
+        letter(5, "Assessment newsletter", "Your assessment tips.", sender=sender),
+        letter(6, "Your assessment window changed", "See assessment.test/private-path", sender=sender),
+        letter(7, "Next steps", "Your technical assessment window has changed."),
+        letter(8, "Thanks for completing the coding challenge", "We are reviewing it."),
+    )
+    assert len(calls) == 2
+    assert {m["id"]: m["category"] for m in inbox.list_mail(store)} == {
+        "m6": "assessment",
+        "m7": "assessment",
+        "m8": "assessment",
+    }
+    with store.tx(write=False) as db:
+        assert "private-path" not in "\n".join(db.iterdump()) + "".join(calls)
+
+
+@pytest.mark.parametrize("guided", [True, False])
+def test_assessment_secrets_and_application_proof_stay_separate(store, decisions, guided):
+    job, calls, _ = decisions
+    with store.tx() as db:
+        save_setting(db, "guided", guided)
+    before = applications.inspect_application(store, job)["stage"]
+    receive(
+        store,
+        letter(
+            1,
+            "Thanks for completing the technical assessment",
+            "Thank you for applying. Requisition 347. Your passphrase is hidden-phrase.",
+        ),
+        letter(
+            2, "Assessment invitation", "Please take your assessment. Use https://example.test/start"
+        ),
+        letter(3, "Your technical assessment", "Test code: blue-word"),
+        letter(4, "Your technical assessment", "Your verification code is 548729."),
+    )
+    assert not calls
+    assert {m["id"]: m["category"] for m in inbox.list_mail(store)} == {
+        "m1": "assessment",
+        "m2": "assessment",
+        "m3": "other",
+    }
+    with store.tx(write=False) as db:
+        dump = "\n".join(db.iterdump())
+        assert not any(s in dump for s in ("hidden-phrase", "example.test/start", "blue-word", "548729"))
+    app = applications.inspect_application(store, job)
+    assert not app["proofs"] and app["stage"] == before
 
 
 def test_guided_sync_catches_indirect_rejection_once_and_respects_owner(store, decisions):

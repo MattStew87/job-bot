@@ -2,7 +2,7 @@
 
 import json
 import re
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, ValidationError
 
@@ -14,6 +14,12 @@ from .db import Problem, dump, event, now, require, rows, save_setting, setting
 
 class DecisionFailure(Problem):
     """The saved batch needs attention before another model turn."""
+
+
+class InvalidAssessments(DecisionFailure):
+    def __init__(self, reason, verified=None):
+        super().__init__(reason)
+        self.verified = verified or {}
 
 
 class Deferred(Problem):
@@ -56,7 +62,7 @@ class Assessment(Input):
     score: int = Field(ge=0, le=100)
     reason: str = Field(min_length=1, max_length=400)
     resume: Literal["general", "ai"]
-    gaps: list[str] = Field(max_length=8)
+    gaps: list[Annotated[str, Field(min_length=1, max_length=300)]] = Field(max_length=8)
     interest: int = Field(ge=0, le=50)
     experience: int = Field(ge=0, le=35)
     company: int = Field(ge=0, le=15)
@@ -165,7 +171,27 @@ SCOPED_INSTRUCTIONS = (
 )
 
 
+def assessment_schema(keys):
+    schema = Batch.model_json_schema()
+    jobs = schema["properties"]["jobs"]
+    jobs["minItems"] = jobs["maxItems"] = len(keys)
+    groups = {}
+    for index, allowed in enumerate(keys):
+        groups.setdefault(tuple(sorted(allowed)), []).append(index)
+    variants = []
+    for allowed, indices in groups.items():
+        item = Assessment.model_json_schema()
+        item["properties"]["index"]["enum"] = indices
+        item["properties"]["evidence"]["items"]["enum"] = list(allowed)
+        variants.append(item)
+    schema["$defs"]["Assessment"] = variants[0] if len(variants) == 1 else {"anyOf": variants}
+    return schema
+
+
 def request(store, run, batch, evidence, criteria):
+    from . import signed_codex
+
+    keys = [set(evidence) | set(item.get("opening_evidence", {})) for _, item in batch]
     payload = {
         "evidence": evidence,
         "criteria": criteria,
@@ -174,21 +200,44 @@ def request(store, run, batch, evidence, criteria):
     scoped_instructions = (
         SCOPED_INSTRUCTIONS if any(item.get("opening_evidence") for _, item in batch) else ""
     )
-    reply = decide(
-        store, run, INSTRUCTIONS + scoped_instructions + dump(redact(payload)), Batch.model_json_schema()
-    )
+    rejected = False
     try:
-        answers = Batch.model_validate(reply).jobs
-    except ValidationError as exc:
-        raise Problem("Invalid job assessment. No result saved.") from exc
-    require(sorted(a.index for a in answers) == list(range(len(batch))), "Missing job assessment.")
-    for a in answers:
-        require(
-            set(a.evidence) <= set(evidence) | set(batch[a.index][1].get("opening_evidence", {}))
-            and all(0 < len(g) <= 300 for g in a.gaps),
-            "Unverified assessment.",
+        reply = decide(
+            store,
+            run,
+            INSTRUCTIONS + scoped_instructions + dump(redact(payload)),
+            assessment_schema(keys),
         )
-    return {batch[a.index][0]: a for a in answers}
+    except signed_codex.InvalidDecision as exc:
+        rejected = True
+        reply = exc.value
+    if (
+        not isinstance(reply, dict)
+        or reply.keys() != {"jobs"}
+        or not isinstance(reply["jobs"], list)
+        or len(reply["jobs"]) > len(batch)
+    ):
+        raise InvalidAssessments("Codex returned an invalid assessment format.")
+    verified = {}
+    reason = "Codex omitted or repeated a job assessment."
+    for index, (key, _) in enumerate(batch):
+        matches = [r for r in reply["jobs"] if isinstance(r, dict) and r.get("index") == index]
+        if len(matches) != 1:
+            continue
+        try:
+            answer = Assessment.model_validate(matches[0])
+        except ValidationError:
+            reason = "Codex returned invalid assessment fields."
+            continue
+        if not set(answer.evidence) <= keys[index]:
+            reason = "Unverified evidence in a Codex assessment."
+            continue
+        verified[key] = answer
+    if len(verified) != len(batch):
+        raise InvalidAssessments(reason, verified)
+    if rejected:
+        raise InvalidAssessments("Codex returned an invalid assessment format.")
+    return verified
 
 
 def bind(assessment, tracks, run, job, stamp, referral):
@@ -233,6 +282,14 @@ def combine(base, rank):
             questions=list(dict.fromkeys([*base["questions"], *gaps])),
             model_questions=[gap for gap in gaps if gap not in base["questions"]],
         )
+    if (
+        result["decision"] == "clarify"
+        and rank.get("policy") in {"compatible", "review"}
+        and base["decision"] in {"eligible", "clarify"}
+        and set(base["questions"]) <= set(base.get("fit_questions", []))
+    ):
+        result["fit_warning"] = True
+        result["preference_review"] = rank["policy"] == "review"
     return result
 
 
@@ -266,6 +323,38 @@ def stamp(db, job, job_id=None):
             *([SCOPED_INSTRUCTIONS, facts] if facts else []),
         ]
     )
+
+
+def _complete_batch(store, lease, missing, evidence, criteria, answers):
+    from . import signed_codex
+
+    for attempt in range(2):
+        with store.tx() as db:
+            graph.owned(db, lease["id"], lease["token"])
+            db.execute("UPDATE nodes SET expires=? WHERE id=?", (now() + 900, lease["id"]))
+        failure = None
+        try:
+            fresh = request(store, lease["run_id"], missing, evidence, criteria)
+        except InvalidAssessments as exc:
+            fresh = exc.verified
+            failure = exc
+        except Deferred:
+            raise
+        except signed_codex.DecisionError as exc:
+            raise DecisionFailure(str(exc)) from exc
+        except Problem as exc:
+            raise DecisionFailure("Codex assessment service unavailable. The search is saved.") from exc
+        with store.tx() as db:
+            graph.owned(db, lease["id"], lease["token"])
+            require(setting(db, "guided", False), "Signed-in decisions disabled.")
+            for key, value in fresh.items():
+                save_setting(db, key, value.model_dump())
+        answers.update(fresh)
+        if not failure:
+            return
+        if attempt:
+            raise failure
+        missing = [(key, item) for key, item in missing if key not in answers]
 
 
 def rerank(store, lease, ranked, *, target=None):
@@ -321,27 +410,18 @@ def rerank(store, lease, ranked, *, target=None):
             records.append((listing, cache, stamp(db, job, known)))
         answers = {k: Assessment.model_validate(v) for k in requests if (v := setting(db, k))}
     qualified = 0
+    paused = None
     for start in range(0, len(records), 4):
         batch = records[start : start + 4]
         missing = [(key, requests[key]) for _, key, _ in batch if key not in answers]
-        with store.tx() as db:
-            graph.owned(db, lease["id"], lease["token"])
-            db.execute("UPDATE nodes SET expires=? WHERE id=?", (now() + 900, lease["id"]))
         if missing:
             try:
-                fresh = request(store, run, missing, evidence, criteria)
-            except Deferred:
-                raise
-            except Problem as exc:
-                raise DecisionFailure(
-                    "Codex could not return a verified assessment. The search is saved."
-                ) from exc
-            with store.tx() as db:
-                graph.owned(db, lease["id"], lease["token"])
-                for k, value in fresh.items():
-                    save_setting(db, k, value.model_dump())
-            answers.update(fresh)
+                _complete_batch(store, lease, missing, evidence, criteria, answers)
+            except (Deferred, DecisionFailure) as exc:
+                paused = exc
         for listing, cache, mark in batch:
+            if cache not in answers:
+                continue
             job = listing.job
             employer = jobs.employer_id(job["company"])
             referral = notes.get(employer, "Known employer referral") if employer in referrals else ""
@@ -350,7 +430,9 @@ def rerank(store, lease, ranked, *, target=None):
             floor = max(prefs["min_score"], floors.get(employer, 0))
             if listing.grade["decision"] == "eligible" and listing.grade["score"] >= floor:
                 qualified += 1
-        if target is not None and qualified >= target:
+        if paused or (target is not None and qualified >= target):
             break
     ranked.sort(key=lambda x: x.job.get("posted_at", ""), reverse=True)
     ranked.sort(key=lambda x: x.grade["score"] if x.grade else -1, reverse=True)
+    if paused:
+        raise paused

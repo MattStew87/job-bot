@@ -16,6 +16,7 @@ from . import (
     scheduler,
     vault,
 )
+from . import history as application_paths
 from .commands import tool
 from .config import active_channels, fingerprint
 from .db import Problem, dump, event, key, now, one, require, rows, save_setting, setting
@@ -69,13 +70,15 @@ def application_history(db, *, attempts_only=False):
         db,
         """
         SELECT a.job_id id, a.applied_at, coalesce(a.attempted_at,t.latest) attempted_at,
+             origin.applied_at origin_applied_at,
              c.name company,j.title,json_extract(j.data,'$.url') url,
              json_extract(j.data,'$.requisition') requisition,
              json_extract(j.data,'$.employer_domain') employer_domain
         FROM applications a JOIN jobs j ON j.id=a.job_id JOIN companies c ON c.id=j.employer
+        LEFT JOIN applications origin ON origin.job_id=a.origin_job_id
         LEFT JOIN (SELECT job_id,max(dispatched) latest FROM attempts
                    WHERE dispatched IS NOT NULL GROUP BY job_id) t ON t.job_id=a.job_id
-        WHERE NOT ? OR coalesce(a.applied_at,a.attempted_at,t.latest) IS NOT NULL
+        WHERE NOT ? OR coalesce(a.applied_at,a.attempted_at,t.latest,origin.applied_at) IS NOT NULL
     """,
         (attempts_only,),
     )
@@ -165,6 +168,8 @@ def ingest(db, message, *, advice=None):
     trusted = message.get("sender_verified") is True
     mailbox = setting(db, "mailbox")
     addressed = recipient_matches(message, mailbox)
+    if not addressed and mail_rules.assessment_notice(message, *mail_rules._text(message)):
+        return False
     group = mailbox and message.get("group_recipient") == message.get("delivered_to") == mailbox
     check_reply = trusted and (addressed or group)
     reply = outreach.match_reply(db, message) if check_reply else None
@@ -195,6 +200,23 @@ def ingest(db, message, *, advice=None):
     if trusted and addressed and not conflict and not redacted and kind not in {"alert", "networking"}:
         candidates = history(db, thread)
         match = mail_rules.correlate(message, candidates)
+        if kind == "followup" and not match.job_id and not any(j.get("thread_ids") for j in candidates):
+            prior = rows(
+                db,
+                """SELECT DISTINCT job_id FROM mail_messages WHERE linked_by='career_desk'
+                   AND thread_id=? AND sender=? AND verified AND NOT review AND job_id IS NOT NULL
+                   AND received_at<=?""",
+                (mail_rules.legacy_mail_id(thread), message["sender"], at),
+            )
+            if len(prior) == 1:
+                prior_jobs = [
+                    {**candidate, "thread_ids": [thread]}
+                    for candidate in candidates
+                    if candidate["id"] == prior[0]["job_id"]
+                ]
+                match = mail_rules.correlate(message, prior_jobs)
+                if match.job_id:
+                    source = "followup"
         ambiguous_receipt = advice is not None and kind == "receipt"
         if ambiguous_receipt:
             kind, match = "other", mail_rules.Correlation()
@@ -205,6 +227,13 @@ def ingest(db, message, *, advice=None):
                 match = mail_intelligence.supported(db, message, candidates, advice)
             elif kind == "other":
                 match = mail_rules.Correlation()
+    if kind == "assessment" or (
+        kind != "alert"
+        and mail_rules._ASSESSMENT_TOPIC.search(message["subject"] + "\n" + message["body"])
+    ):
+        safe = mail_intelligence.safe_assessment_text(*mail_rules._text(message))
+        subject, body = safe or ("Assessment message (details withheld)", "")
+        message = {**message, "subject": subject, "body": body, "links": []}
     job_id = match.job_id
     needs_attempt = kind in outcomes.STAGES or kind in {"assessment", "receipt"}
     review = kind not in {"alert", "networking"} and (not job_id or needs_attempt and not match.current)
@@ -243,7 +272,7 @@ def ingest(db, message, *, advice=None):
             review,
             node,
             match.receipt_for,
-            job_id,
+            None if source == "followup" else job_id,
         ),
     )
     if job_id:
@@ -624,6 +653,8 @@ def check_inbox(store):
 @tool(owner=True)
 def list_mail(store, review: bool = False, job_id: str | None = None, before: int | None = None):
     with store.tx(write=False) as db:
+        if job_id:
+            job_id = application_paths.current_job(db, job_id)
         items = rows(
             db,
             """SELECT rowid position,*,
@@ -633,16 +664,25 @@ def list_mail(store, review: bool = False, job_id: str | None = None, before: in
                  WHERE n.id=mail_messages.node_id AND n.step='review_mail' AND n.state='done') review_note,
                 EXISTS(SELECT 1 FROM proofs p WHERE p.kind='gmail'
                  AND p.ref=mail_messages.id AND p.job_id=mail_messages.job_id) receipt_proven FROM mail_messages
-             WHERE (NOT ? OR review) AND (? IS NULL OR job_id=?) AND
+             WHERE (NOT ? OR review) AND (? IS NULL OR job_id=? OR
+                    job_id=(SELECT origin_job_id FROM applications WHERE job_id=?)) AND
                    (? IS NULL OR (received_at,rowid)<(SELECT received_at,rowid FROM mail_messages WHERE rowid=?))
              ORDER BY received_at DESC,rowid DESC LIMIT 100""",
-            (review, job_id, job_id, before, before),
+            (review, job_id, job_id, job_id, before, before),
         )
         pending = any(item["review"] for item in items)
         attempts = application_history(db, attempts_only=True) if pending else []
         for item in items:
+            if item["linked_by"] == "career_desk" and (not item["sender"] or not item["subject"]):
+                item["subject"] = {
+                    "receipt": "Application confirmation",
+                    "interview": "Interview correspondence",
+                    "rejection": "Application decision",
+                    "assessment": "Assessment",
+                }.get(item["category"], "Application correspondence")
             item["links"] = json.loads(item["links"])
             item["review_reason"] = mail_rules.review_reason(item, attempts) if item["review"] else None
+            item["can_acknowledge"] = bool(item["review"] and outcomes.can_acknowledge(db, item))
             suggestion = item.pop("suggested_job")
             if item["review"] and suggestion:
                 job = next((j for j in attempts if j["id"] == suggestion), None)

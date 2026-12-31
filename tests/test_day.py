@@ -11,7 +11,7 @@ from factory import configured, enable, posting
 from test_inbox import ACCOUNT, Mailbox, letter
 from test_network import candidate
 
-from jobbot import db, delivery, discovery, gmail, inbox, scheduler
+from jobbot import db, delivery, discovery, gmail, inbox, outcomes, scheduler
 from jobbot.commands import dispatch
 from jobbot.db import Problem, Store, save_setting
 
@@ -278,7 +278,7 @@ def test_synthetic_day_from_shared_trigger_to_reconciled_recap(store, monkeypatc
     with pytest.raises(Problem):
         delivery.deliver_email(store, draft["id"], client=sender)
     assert len(sent) == 1
-    call("link_message", as_owner=True, message_id=false_receipt["id"], job_id=None, category="other")
+    outcomes.link_message(store, false_receipt["id"], None, "other")
     corrected = inspect(second)
     assert corrected["stage"] == "awaiting_confirmation" and not corrected["applied_at"]
     assert [proof["kind"] for proof in corrected["proofs"]] == ["retracted"]

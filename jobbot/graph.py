@@ -120,14 +120,18 @@ def active(db):
     require(not stopping or setting(db, "worker", {}).get("id") != stopping, "Worker stopping.")
 
 
-def _failure(db, node, reason):
+def _failure(db, node, reason, retry_after=0):
     count = node["failures"] + 1
     db.execute("UPDATE nodes SET failures=? WHERE id=?", (count, node["id"]))
     if count >= node["max_failures"]:
         transition(db, node["id"], "failed", reason=reason)
     else:
         transition(
-            db, node["id"], "retry", reason=reason, due=now() + min(300, 5 * 2 ** min(count - 1, 6))
+            db,
+            node["id"],
+            "retry",
+            reason=reason,
+            due=now() + max(retry_after, min(300, 5 * 2 ** min(count - 1, 6))),
         )
 
 
@@ -220,10 +224,10 @@ def owned(db, node_id, token, *, check_active=True):
     return node
 
 
-def advance(db, node_id, token, *, state="done", checkpoint=None, reason=""):
+def advance(db, node_id, token, *, state="done", checkpoint=None, reason="", retry_after=0):
     node = owned(db, node_id, token)
     if state == "retry":
-        _failure(db, node, reason)
+        _failure(db, node, reason, retry_after)
         return
     require(state in WAIT | TERMINAL | set(READY.values()), "Invalid transition.")
     transition(db, node_id, state, checkpoint=checkpoint, reason=reason)
@@ -391,11 +395,14 @@ def _workflow_rows(db, scope, paused_first, limit, offset):
             count(*) FILTER (WHERE n.state='blocked') AS blocked,
             j.id AS job_id,j.title,c.name AS company,
             CASE WHEN r.kind IN ('daily','saic','supplement')
-                AND date(r.trigger_key, '+0 days')=r.trigger_key
-                THEN r.trigger_key END AS search_date
+                AND date(r.trigger_key, '+0 days')=r.trigger_key THEN r.trigger_key
+                WHEN r.kind='saic' AND substr(r.trigger_key,11,8)=':manual:'
+                AND date(substr(r.trigger_key,1,10), '+0 days')=substr(r.trigger_key,1,10)
+                THEN substr(r.trigger_key,1,10) END AS search_date
         FROM page r LEFT JOIN nodes n ON n.run_id=r.id
         LEFT JOIN networking_searches s ON r.kind='networking' AND s.id=json_extract(r.params,'$.search_id')
-        LEFT JOIN jobs j ON j.id=CASE WHEN r.kind='application' THEN r.trigger_key ELSE s.job_id END
+        LEFT JOIN jobs j ON j.id=CASE WHEN r.kind='application' THEN r.trigger_key
+            WHEN r.kind='assessment' AND n.step='rank_opening' THEN n.subject ELSE s.job_id END
         LEFT JOIN companies c ON c.id=j.employer
         GROUP BY r.id ORDER BY {order}""",
         (limit, offset),
@@ -404,6 +411,8 @@ def _workflow_rows(db, scope, paused_first, limit, offset):
 
 @tool(owner=True)
 def workflow_page(store, view: Literal["open", "history"] = "open", offset: int = 0, limit: int = 20):
+    from .mail_rules import address
+
     require(
         view in {"open", "history"} and 1 <= limit <= 100 and 0 <= offset < 2**31,
         "Use a valid workflow page.",
@@ -414,8 +423,38 @@ def workflow_page(store, view: Literal["open", "history"] = "open", offset: int 
         total = one(db, f"SELECT count(*) FROM runs WHERE {scope}")[0]
         if offset >= total:
             offset = (max(0, total - 1) // limit) * limit
-        return {
-            "items": _workflow_rows(db, scope, open_runs, limit, offset),
-            "total": total,
-            "offset": offset,
-        }
+        items = _workflow_rows(db, scope, open_runs, limit, offset)
+        for run in items:
+            run["mail_category"] = run["sender_domain"] = None
+            if run["kind"] == "mail_review":
+                mail = one(
+                    db,
+                    """SELECT m.category,m.sender FROM mail_messages m JOIN runs r
+                    ON r.trigger_key=m.id WHERE r.id=?""",
+                    (run["id"],),
+                )
+                if mail:
+                    run["mail_category"] = mail["category"]
+                    run["sender_domain"] = address(mail["sender"]).rpartition("@")[2] or None
+            run["steps"] = rows(
+                db,
+                """SELECT n.id,n.step,n.state,n.route,n.due,
+                    CASE n.step
+                        WHEN 'fetch_source' THEN coalesce(s.name,
+                            CASE WHEN json_type(n.payload,'$.name')='text' THEN json_extract(n.payload,'$.name') END,
+                            CASE WHEN n.subject='saic' THEN 'SAIC' ELSE 'Job board' END)
+                        WHEN 'supplement' THEN n.subject
+                    END AS name,
+                    CASE WHEN n.step<>'review_mail' AND n.state IN
+                        ('failed','blocked','waiting_service','waiting_person','retry','waiting_dot','waiting_receipt')
+                        THEN n.reason ELSE '' END AS reason,
+                    CASE WHEN n.step='fetch_source' AND n.state='failed'
+                        AND json_type(n.checkpoint,'$.recheck')='text'
+                        THEN json_extract(n.checkpoint,'$.recheck') END AS recheck
+                FROM nodes n
+                LEFT JOIN sources s ON n.step='fetch_source' AND s.id=n.subject
+                WHERE n.run_id=? AND n.state NOT IN ('done','cancelled')
+                ORDER BY (n.state='failed'), n.rowid""",
+                (run["id"],),
+            )
+        return {"items": items, "total": total, "offset": offset}

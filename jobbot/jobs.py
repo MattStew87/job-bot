@@ -123,9 +123,10 @@ def assess(db, job, confirmed):
             re.sub(r"[^a-z0-9]", "", part) for part in re.split(r"\s+or\s+|[·;|/]", office.casefold())
         } - {""}
         if any(
-            re.sub(r"[^a-z0-9]", "", place.casefold()) in offices
+            re.sub(r"[^a-z0-9]", "", variant.casefold()) in offices
             for place in setting(db, "local_exceptions", [])
             if place in prefs["locations"]
+            for variant in (place, place.split(",")[0])
         ):
             prefs["arrangements"] = list(dict.fromkeys([*prefs["arrangements"], "onsite", "hybrid"]))
     result = grade(job, setting(db, "profile", {}), prefs, confirmed=confirmed, guided=guided)
@@ -143,7 +144,12 @@ def evaluate_job(db, job, job_id=None):
 
         rank = setting(db, "rank:" + job_id)
         if rank and rank.get("stamp") == stamp(db, job, job_id):
-            return combine(base, rank)
+            result = combine(base, rank)
+            if result.get("fit_warning"):
+                from .shortlist import warning_accepted
+
+                result["fit_accepted"] = warning_accepted(db, job_id, job, rank)
+            return result
         if (
             not job.get("manual")
             and base["decision"] != "unsuitable"
@@ -464,17 +470,16 @@ def reassess_job(store, job_id: str, revision: str | None = None):
         return result
 
 
-@tool(owner=True)
-def import_url(store, url: str, company: str = ""):
-    from .readers import import_posting
-
-    return import_job(store, import_posting(url, company=company))
-
-
 def fit_floor(db, job, default):
     if not setting(db, "guided", False) or job.get("manual"):
         return default
     return max(default, setting(db, "employer_floors", {}).get(employer_id(job["company"]), 0))
+
+
+def meets_fit(db, job, grade, minimum):
+    if grade.get("fit_accepted"):
+        return grade["score"] >= setting(db, "employer_floors", {}).get(employer_id(job["company"]), 0)
+    return grade["decision"] == "eligible" and grade["score"] >= fit_floor(db, job, minimum)
 
 
 def hold_reason(job, result, prefs):
@@ -511,7 +516,7 @@ def queue_application(db, job_id):
     prefs = preferences(db)
     result = refresh_grade(db, job_id)
     require(
-        result["decision"] == "eligible" and result["score"] >= fit_floor(db, job, prefs["min_score"]),
+        meets_fit(db, job, result, prefs["min_score"]),
         "Check eligibility and score.",
     )
     route = strategy(job, prefs)
@@ -644,9 +649,22 @@ def release_hold(store, job_id: str):
 
 
 @tool(owner=True)
-def skip_job(store, job_id: str):
+def skip_job(store, job_id: str, revision: str | None = None):
+    from .review import context
+
     with store.tx() as db:
         a = application(db, job_id)
+        require(
+            not a["stopped"]
+            and a["stage"]
+            in {"review", "ready", "needs_answer", "verification", "held", "in_progress", "recovery"},
+            "This application is no longer open.",
+        )
+        if revision is not None:
+            require(
+                context(db, a, job_data(db, job_id))["revision"] == revision,
+                "This opening changed. Review it again.",
+            )
         require(
             not a["applied_at"] and not outstanding(db, job_id),
             "Reconcile the previous submission first.",

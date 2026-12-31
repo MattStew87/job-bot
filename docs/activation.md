@@ -16,7 +16,6 @@ Check for an online worker, integrity `ok`, no restore warning and no unexpected
 
 ## 2. Prepare private information
 
-- [ ] If bringing over Career Desk, stop the worker and follow [export, preview and import](legacy-export.md). Start with a complete offline backup. Inspect the dry run and warnings before choosing to apply it. Compare history and review imported records before any live action.
 - [ ] In **Settings → Personal profile**, enter the facts you want to use. Keep coding, professional and production experience separate. For each tool, count live systems work within paid time, and paid time within the total. Leave unknowns blank. Enter zero only when you know you have no experience in that category. Check the work-status reuse choice.
 - [ ] In **Documents**, select and approve the right PDF résumé. Check **Saved answers** for old or employer-specific claims.
 - [ ] In **Job preferences**, set roles, locations, work arrangements, salary, exclusions, referral priorities, holds and limits. Begin with a small daily target. Leave permitted hosts empty for discovery alone.

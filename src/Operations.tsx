@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { Archive, CalendarClock, RotateCw } from 'lucide-react'
+import { Archive, CalendarClock } from 'lucide-react'
 import { z } from 'zod'
-import { dateLabel, pretty, read } from './client'
+import { dateLabel, pretty, read, taskReason } from './client'
 import { Alert, Badge, Dialog, Empty, Loading, Pager, Tabs, useAction, useApp, useQuery } from './ui'
 import { Form, NumberInput, field } from './Profile'
 
@@ -44,6 +44,16 @@ const metrics = z.object({
     z.object({ value: nullable, unit: text, numerator: nullable, denominator: nullable }),
   ),
 })
+const workflowStep = z.object({
+  id: text,
+  step: text,
+  state: text,
+  route: text,
+  due: num,
+  name: text.nullable(),
+  reason: text,
+  recheck: text.nullable(),
+})
 const runSummary = z.object({
   id: text,
   kind: text,
@@ -57,6 +67,9 @@ const runSummary = z.object({
   title: text.nullable(),
   company: text.nullable(),
   search_date: text.nullable(),
+  mail_category: text.nullable(),
+  sender_domain: text.nullable(),
+  steps: z.array(workflowStep),
 })
 const workflowPage = z.object({ items: z.array(runSummary), total: num, offset: num })
 const workflowViews = { open: 'Open workflows', history: 'History' }
@@ -67,10 +80,8 @@ const workflowKinds: Record<string, string> = {
   gmail: 'Gmail sync',
   mail_review: 'Inbox review',
   networking: 'Contact research',
+  assessment: 'Job assessment',
 }
-const issues = z.array(
-  z.object({ id: text, step: text, state: text, reason: text, updated: num, kind: text }),
-)
 const purposes = {
   answer_draft: 'Answer drafts',
   qualification: 'Qualification advice',
@@ -271,36 +282,40 @@ export function Usage() {
   )
 }
 
+const workflowStepNames: Record<string, string> = {
+  fetch_source: 'Job board',
+  rank_search: 'Rank jobs',
+  rank_opening: 'Assess this job',
+  sync_inbox: 'Gmail sync',
+  review_mail: 'Match mail to application',
+  research: 'Contact research',
+  apply: 'Apply',
+}
+
+function workflowStepState(step: z.infer<typeof workflowStep>) {
+  const ranking = step.step === 'rank_search' || step.step === 'rank_opening'
+  if (ranking && step.state === 'waiting_person') return 'Waiting for Codex retry'
+  if (step.state === 'retry') return (ranking ? 'Codex retry at ' : 'Retry at ') + dateLabel(step.due)
+  if (step.state === 'waiting_dot') return 'Waiting for Dot'
+  if (step.state === 'waiting_person') return 'Needs input'
+  if (step.state === 'waiting_model') return 'Waiting for Codex'
+  if (step.state === 'waiting_service') return 'Waiting for service'
+  if (step.state === 'waiting_receipt') return 'Awaiting confirmation'
+  if (step.state === 'ready') return 'Queued'
+  return pretty(step.state)
+}
+
 export function Workflows() {
   const [view, setView] = useState('open')
   const [offset, setOffset] = useState(0)
   const [cancellation, setCancellation] = useState<{ id: string; label: string; kind: string }>()
   const limit = 20
   const { data, error } = useQuery('workflow_page', workflowPage, { view, offset, limit })
-  const problems = useQuery('work_issues', issues)
   const action = useAction()
   const { go, inspect } = useApp()
   return (
     <>
-      <Alert error={(!cancellation && action.error) || problems.error} />
-      {problems.data?.map((x) => (
-        <div className="notice stack tight" key={x.id}>
-          <strong>
-            {pretty(x.step)} · {pretty(x.state)}
-          </strong>
-          <p>{x.reason}</p>
-          {x.step === 'apply' ? (
-            <button onClick={() => go('Applications', 'recovery')}>Review applications</button>
-          ) : (
-            x.state === 'blocked' && (
-              <button onClick={() => action.submit('resume_research', { node_id: x.id }, 'Task reopened')}>
-                <RotateCw size={14} />
-                Reopen task
-              </button>
-            )
-          )}
-        </div>
-      ))}
+      <Alert error={cancellation ? undefined : action.error} />
       <Tabs
         items={workflowViews}
         current={view}
@@ -318,32 +333,98 @@ export function Workflows() {
       {data?.items.map((run) => {
         const kind = workflowKinds[run.kind] ?? pretty(run.kind)
         const title = run.title || kind
-        const label = run.company ? title + ' at ' + run.company : title
+        const mail = [run.mail_category && pretty(run.mail_category), run.sender_domain]
+          .filter(Boolean)
+          .join(' · ')
+        const label = run.company ? title + ' at ' + run.company : mail ? title + ' · ' + mail : title
         const job = run.job_id
+        const states = [
+          ...new Set(run.steps.filter((step) => step.state !== 'failed').map(workflowStepState)),
+        ]
+        const active = run.control === 'active'
+        const scoringPaused = run.steps.some(
+          (step) => ['rank_opening', 'rank_search'].includes(step.step) && step.state === 'waiting_person',
+        )
+        const rechecked = run.steps.filter((step) => step.recheck).length
+        const summary = [
+          run.total > 1 ? `${run.completed} of ${run.total} steps done` : '',
+          run.failed ? `${run.failed} failed` : '',
+          rechecked ? `${rechecked} rechecked` : '',
+          run.blocked ? `${run.blocked} blocked` : '',
+        ].filter(Boolean)
         return (
-          <article className="row stack tight" aria-label={label} key={run.id}>
+          <article className="row stack tight workflow-run" aria-label={label} key={run.id}>
             <div className="between">
               <strong>{title}</strong>
-              <Badge value={run.control} />
+              <Badge value={run.control}>
+                {active && states.length === 1 ? states[0] : pretty(run.control)}
+              </Badge>
             </div>
             {run.company && (
               <small>
                 {run.company} · {kind}
               </small>
             )}
+            {mail && <small>{mail}</small>}
+            {active && states.length > 1 && <small className="workflow-state">{states.join(' · ')}</small>}
             {run.search_date && (
               <small>Search date · {dateLabel(run.search_date + 'T12:00:00', false)}</small>
             )}
-            <small>
-              {dateLabel(run.created)} · {run.completed} of {run.total} steps done · {run.failed} failed ·{' '}
-              {run.blocked} blocked
-            </small>
-            <small>Run ID · {run.id}</small>
+            <small>{[dateLabel(run.created), ...summary].join(' · ')}</small>
+            {run.steps.length > 0 &&
+              (run.steps.length > 1 ||
+                run.steps[0].reason ||
+                run.steps[0].name ||
+                run.steps[0].recheck ||
+                run.steps[0].state === 'blocked') && (
+                <details className="workflow-details">
+                  <summary>
+                    {run.steps.length} {run.steps.length === 1 ? 'step detail' : 'step details'}
+                  </summary>
+                  <ul>
+                    {run.steps.map((step) => (
+                      <li key={step.id}>
+                        <div className="inline wrap">
+                          <strong>{step.name || workflowStepNames[step.step] || pretty(step.step)}</strong>
+                          <Badge value={step.state}>{workflowStepState(step)}</Badge>
+                        </div>
+                        {step.reason &&
+                          !(step.recheck && step.reason === 'A complete source read was unavailable.') && (
+                            <p>{taskReason(step.reason)}</p>
+                          )}
+                        {step.recheck && <p>Recheck · {step.recheck}</p>}
+                        {active &&
+                          step.state === 'blocked' &&
+                          (step.step === 'apply' ? (
+                            <button onClick={() => go('Applications', 'recovery')}>
+                              Review applications
+                            </button>
+                          ) : step.route === 'dot' &&
+                            ['research', 'supplement', 'review_mail', 'investigate'].includes(step.step) ? (
+                            <button
+                              disabled={action.busy}
+                              onClick={() =>
+                                action.submit('resume_research', { node_id: step.id }, 'Task reopened')
+                              }
+                            >
+                              Reopen task
+                            </button>
+                          ) : null)}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
             <div className="inline wrap">
               {job && <button onClick={() => inspect(job)}>Open application</button>}
+              {active && scoringPaused && <button onClick={() => go('Overview')}>Open shortlist</button>}
+              {run.kind === 'mail_review' && (
+                <button onClick={() => go('Applications', 'inbox_review')}>Review inbox</button>
+              )}
               {view === 'open' && (
                 <>
                   <button
+                    aria-label={run.control === 'paused' ? 'Resume workflow' : 'Pause workflow'}
                     disabled={action.busy}
                     onClick={() =>
                       action.submit(
@@ -353,14 +434,15 @@ export function Workflows() {
                       )
                     }
                   >
-                    {run.control === 'paused' ? 'Resume workflow' : 'Pause workflow'}
+                    {run.control === 'paused' ? 'Resume' : 'Pause'}
                   </button>
                   <button
-                    className="danger"
+                    aria-label="Cancel workflow"
+                    className="quiet"
                     disabled={action.busy}
                     onClick={() => setCancellation({ id: run.id, label, kind: run.kind })}
                   >
-                    Cancel workflow
+                    Cancel
                   </button>
                 </>
               )}

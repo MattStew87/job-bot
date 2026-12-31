@@ -13,7 +13,6 @@ Use [activation](activation.md) for a private first run and [evaluation](evaluat
 | [Gmail](../workflows/inbox/README.md) | Mock authorization, incremental sync, catch-up, mixed threads, receipts, interviews, rejection and manual correction. | Grant read access and verify one real mailbox. Optional [Gmail labels](../workflows/inbox/README.md#optional-gmail-labels) and sending each require separate authorization. |
 | [Networking](../workflows/networking/README.md) | Bounded search, contact evidence, job holds, draft approval, simulated provider acknowledgements and replies. | Confirm browser access and recipient routes. Each contact and follow-up requires exact review before delivery. |
 | [Advisory models](models.md) | Local evidence selection, handoffs, structured fake replies, pricing and retry limits. | Choose whether to use an API. No live provider, model quality or actual charge was tested. |
-| [Career Desk](legacy-export.md) | Synthetic snapshot export, import preview, transaction rollback, review and repeat import. | Choose the private backup, check the preview and authorize any real import. |
 | [Cloud and GitHub](cloud.md) | Published private environment with one repository, package-manager access and no VPN. A fresh task fetched main and ran the Linux suite. Windows SSH published source changes and GitHub Actions checked both platforms. | Restricted cloud push probes returned HTTP 403. Keep credentials on Windows. Use the documented patch workflow if needed. |
 
 ## Critical scenarios

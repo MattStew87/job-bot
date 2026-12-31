@@ -14,7 +14,7 @@ Use Python 3.12, Node 22.12 or later, PowerShell and Chrome. Open PowerShell in 
 
 **Open** launches a single-use local sign-in link. The dashboard binds to `127.0.0.1:8787`. Keep it on loopback. Production applications, sending and schedules start disabled.
 
-Follow [the activation checklist](docs/activation.md) for a first day with live permissions off. To preserve Career Desk records, [preview a private import](docs/legacy-export.md) before starting live work. See [Windows operations](docs/windows.md) for restart, backup and recovery.
+Follow [the activation checklist](docs/activation.md) for a first day with live permissions off. See [Windows operations](docs/windows.md) for restart, backup and recovery.
 
 Use `-Python` with the path to Python 3.12 on first install if the launcher is unavailable. Use `-DataDir` with the same private directory on each command to override `%LOCALAPPDATA%\JobBot`.
 
@@ -60,4 +60,4 @@ Use synthetic examples. Keep profiles, résumés, answers, contact lists, mail, 
 
 ## Development reference
 
-The [Career Desk source snapshot](https://github.com/MattStew87/career-desk/tree/0cd6856bf8d42744b4c7edea657a04c2aea8fab0) provided the public discovery catalog and reference workflows. The [migration inventory](docs/migration.md) records what was reused, redesigned and removed.
+The [reference snapshot](https://github.com/MattStew87/career-desk/tree/0cd6856bf8d42744b4c7edea657a04c2aea8fab0) provided the public discovery catalog and reference workflows. The [migration inventory](docs/migration.md) records what was reused, redesigned and removed.

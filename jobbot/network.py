@@ -860,7 +860,7 @@ def _record_candidate(db, search, query_id, position, candidate):
 def save_contact_research(
     store, search_id: str, query_id: str, candidates: list[ContactResearch], token: str
 ):
-    """Complete one planned query. Include unsuccessful candidates and draft a message for each usable contact."""
+    """Complete one planned query. Include unsuccessful candidates and draft a personal request for a quick call for each usable contact."""
     require(len(candidates) <= 100, "Record at most 100 candidates per query.")
     for candidate in candidates:
         require(

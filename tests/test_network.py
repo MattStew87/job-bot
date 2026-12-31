@@ -289,6 +289,8 @@ def test_migration_preserves_previous_networking_query_replay_and_draft(store):
     with store.tx() as db:
         db.execute("ALTER TABLE networking_candidates DROP COLUMN linkedin_check")
         db.execute("ALTER TABLE requirement_evidence DROP COLUMN clarification")
+        db.execute("DROP INDEX interview_origin")
+        db.execute("ALTER TABLE applications DROP COLUMN origin_job_id")
         db.execute("PRAGMA user_version=14")
     store = Store(store.root)
     after = network.save_contact_research(

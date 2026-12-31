@@ -10,7 +10,7 @@ The [assignment](../IMPLEMENTATION_PLAN.md) defines the acceptance criteria. Che
 - [x] 5. [Gmail](../workflows/inbox/README.md) sync, reconciliation, interviews and outcomes. Mocked OAuth and mail only.
 - [x] 6. [Networking](../workflows/networking/README.md), research, holds, exact approvals and [delivery](../workflows/networking/delivery.md). Verified with isolated browser menus, fake Gmail and synthetic receipts.
 - [x] 7. Dashboard interactions, [operational metrics](metrics.md), Chrome checks at 1440 and 390 pixels and automated accessibility checks on the four main views.
-- [x] 8. [Offline migration](legacy-export.md), frozen [evaluations](evaluation.md), [Windows](windows.md) install and restart, private [Cloud and CI](cloud.md) verification.
+- [x] 8. One-time offline transfer (retired), frozen [evaluations](evaluation.md), [Windows](windows.md) install and restart, private [Cloud and CI](cloud.md) verification.
 - [x] 9. [Isolated daily run](evaluation.md#isolated-daily-run), [20 critical scenarios](features.md#critical-scenarios), privacy checks, synchronized commits and [activation guide](activation.md).
 
 Production schedules, real applications, paid model calls and outbound communications stay off during development. The [readiness guide](features.md#what-runs-where) separates the completed implementation from real account, sign-in and owner approval checks.
@@ -45,8 +45,12 @@ See [the guided workflow](guided.md) for operating instructions. Account availab
 - [x] Expose fit checks in Applications, clarify inbox labels and keep permissions in Settings.
 - [x] Verify replay safety, inbox coverage, browser guidance and deployment.
 - [x] Check explicit role names in rejection footers and explain unresolved matches on the inbox row.
-- [x] Remove routine posting edits and manual submission entry while retaining verification of uncertain attempts.
-- [x] Show the saved SAIC schedule and only offer a scan when enabled.
+- [x] Remove routine posting edits and manual submission entry. Keep possible submissions visible and protected from duplicates.
+- [x] Show the SAIC schedule, allow manual checks at any time and keep previous results visible during a scan.
 - [x] Restore signed-in review of ambiguous hiring mail and retry deferred decisions after quota resets. Verify matching, private exclusions, duplicate protection and Gmail label authentication with synthetic messages.
 - [x] Connect missing facts, opening-specific evidence, fresh rankings and skip actions in the dashboard.
 - [x] Queue trusted qualified applications automatically when authorized. Recheck the daily target, referral holds, prior attempts, résumé, destination and permission. Keep outreach approvals separate.
+- [x] Retire the one-time transfer path. Keep application history, correspondence, interview origins and duplicate protection together.
+- [x] Distinguish complete boards from listing pages, report source failures and rechecks, and preserve valid assessments across retries.
+- [x] Show manual scan progress independently of the SAIC schedule. Support selecting filtered drafts across pages for review with exact-text approvals.
+- [x] Verify the simplified application, inbox, networking and settings views from phone to desktop.

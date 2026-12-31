@@ -52,3 +52,69 @@ def test_workflow_pages_keep_old_pauses_and_full_history_accessible(store):
     assert (cancelled["id"], cancelled["control"]) == (active, "cancelled")
     with pytest.raises(Problem, match="restricted tool"):
         dispatch(store, "workflow_page", {})
+
+
+def test_workflow_pages_describe_rechecks_waits_and_mail_without_payloads(store):
+    with store.tx() as db:
+        db.execute(
+            "INSERT INTO sources(id,name,kind,locator,origin,enabled,trusted) VALUES(?,?,?,?,?,?,?)",
+            ("board-id", "Example Labs", "greenhouse", "example", "private", 1, 1),
+        )
+        daily, _ = graph.start(db, "daily", "2026-12-29", {})
+        fetch = graph.add(db, daily, "fetch_source", "board-id", payload={"private": "SECRET"})
+        rank = graph.add(db, daily, "rank_search", daily, needs=[fetch])
+        graph.transition(
+            db,
+            fetch,
+            "failed",
+            reason="Public server timed out.",
+            checkpoint={"recheck": "Later recheck succeeded.", "private": "SECRET"},
+        )
+        graph.transition(db, rank, "retry", reason="Waiting for Codex usage.", due=2000000000)
+
+        manual, _ = graph.start(db, "saic", "2026-12-29:manual:example", {})
+        fetch_saic = graph.add(db, manual, "fetch_source", "saic")
+        graph.transition(db, fetch_saic, "failed", reason="Could not connect.")
+
+        mail, _ = graph.start(db, "mail_review", "mail-id", {})
+        node = graph.add(db, mail, "review_mail", "mail-id", route="dot")
+        db.execute("INSERT INTO mail_threads VALUES('thread-id',1,1)")
+        db.execute(
+            """INSERT INTO mail_messages(id,thread_id,sender,verified,received_at,subject,body,links,
+            category,review,node_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                "mail-id",
+                "thread-id",
+                "private@example.test",
+                1,
+                1,
+                "SECRET SUBJECT",
+                "SECRET BODY",
+                "[]",
+                "rejection",
+                1,
+                node,
+            ),
+        )
+
+    items = {run["id"]: run for run in graph.workflow_page(store)["items"]}
+    assert items[daily]["failed"] == 1 and items[daily]["total"] == 2
+    [ranking, source] = items[daily]["steps"]
+    assert (source["name"], source["reason"], source["recheck"]) == (
+        "Example Labs",
+        "Public server timed out.",
+        "Later recheck succeeded.",
+    )
+    assert (ranking["state"], ranking["due"]) == ("retry", 2000000000)
+    assert items[mail]["mail_category"] == "rejection"
+    assert items[mail]["sender_domain"] == "example.test"
+    assert items[mail]["steps"][0]["state"] == "waiting_dot"
+    assert "private@example.test" not in repr(items)
+    assert "SECRET" not in repr(items)
+    assert "steps" not in graph.workflow_status(store)[0]
+
+    [historical] = graph.workflow_page(store, view="history")["items"]
+    assert historical["id"] == manual
+    assert historical["search_date"] == "2026-12-29"
+    assert historical["steps"][0]["name"] == "SAIC"
+    assert historical["steps"][0]["reason"] == "Could not connect."

@@ -8,7 +8,6 @@ import {
   FileText,
   Filter,
   Globe2,
-  History,
   KeyRound,
   LockKeyhole,
   LogOut,
@@ -20,7 +19,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { z } from 'zod'
-import { call, dateLabel, pretty } from './client'
+import { call, dateLabel, pretty, taskReason } from './client'
 import { Alert, Badge, Empty, Find, Loading, Pager, useAction, useApp, useQuery } from './ui'
 import {
   Answers,
@@ -32,7 +31,6 @@ import {
   lines,
   numberValue,
 } from './Profile'
-import { ImportedHistory } from './ImportedHistory'
 import { Budget, Usage, Workflows } from './Operations'
 
 type Sections = Record<string, [string, LucideIcon]>
@@ -50,7 +48,6 @@ const advanced: Sections = {
   sources: ['Discovery sources', Globe2],
   models: ['Models and costs', WalletCards],
   usage: ['Usage and backups', Archive],
-  imports: ['Imported history', History],
   runs: ['Background tasks', Clock3],
 }
 const pages = { ...main, ...advanced }
@@ -103,7 +100,6 @@ export function Settings({ section }: { section?: string }) {
         {choice === 'permissions' && <Permissions />}
         {choice === 'models' && <Budget />}
         {choice === 'usage' && <Usage />}
-        {choice === 'imports' && <ImportedHistory />}
         {choice === 'runs' && <Workflows />}
       </section>
     </div>
@@ -154,7 +150,7 @@ const sourceList = z.array(
 
 function Schedules() {
   const { data: s, error } = useQuery('get_schedules', schedule, {}, false)
-  const { go } = useApp()
+  const { go, status } = useApp()
   if (!s) return <Loading error={error} />
   return (
     <Form
@@ -179,25 +175,32 @@ function Schedules() {
       })}
     >
       <p>
-        Schedules use the local worker. If a start time has already passed, saving may start today’s run. Live
-        actions require separate permissions.
+        Job Bot runs while this computer is on and you’re signed in. If today’s start time has passed, saving
+        may start the task now.
       </p>
       <label>
         Time zone
         <input name="timezone" required defaultValue={s.timezone} placeholder="local or America/New_York" />
       </label>
       <div className="schedule-row">
-        <label className="check">
-          <input type="checkbox" name="daily" defaultChecked={s.daily} />
-          Daily search
-        </label>
+        <div className="schedule-task">
+          <label className="check">
+            <input type="checkbox" name="daily" defaultChecked={s.daily} />
+            Daily search
+          </label>
+          <small>
+            {status.automatic
+              ? 'Finds and scores jobs. Job Bot can apply automatically on approved sites.'
+              : 'Finds and scores openings for your shortlist.'}
+          </small>
+        </div>
         <label>
           Search time
           <input type="time" name="daily_time" required defaultValue={s.daily_time} />
         </label>
       </div>
       <fieldset className="inline wrap">
-        <legend>Supplement with Dot</legend>
+        <legend>Extra searches for Dot</legend>
         {['linkedin', 'indeed', 'wellfound', 'handshake'].map((key, i) => (
           <label className="check" key={key}>
             <input name="platforms" type="checkbox" value={key} defaultChecked={s.platforms.includes(key)} />
@@ -206,20 +209,30 @@ function Schedules() {
         ))}
       </fieldset>
       <div className="schedule-row">
-        <label className="check">
-          <input type="checkbox" name="networking" defaultChecked={s.networking} />
-          Networking research
-        </label>
+        <div className="schedule-task">
+          <label className="check">
+            <input type="checkbox" name="networking" defaultChecked={s.networking} />
+            Networking research
+          </label>
+          <small>Queues contact research for Dot. You approve messages before sending.</small>
+        </div>
         <label>
           Research time
           <input type="time" name="networking_time" required defaultValue={s.networking_time} />
         </label>
       </div>
       <div className="schedule-row">
-        <label className="check">
-          <input type="checkbox" name="inbox" defaultChecked={s.inbox} />
-          Monitor Gmail
-        </label>
+        <div className="schedule-task">
+          <label className="check">
+            <input type="checkbox" name="inbox" defaultChecked={s.inbox} />
+            Monitor Gmail
+          </label>
+          <small>
+            {status.permissions.labels
+              ? 'Checks for job updates and adds Gmail labels. Messages stay in your inbox.'
+              : 'Checks for job updates and matches them to applications.'}
+          </small>
+        </div>
         <NumberInput
           title="Check every (minutes)"
           name="inbox_minutes"
@@ -238,9 +251,7 @@ function Schedules() {
             View matches <ChevronRight size={14} />
           </button>
         </div>
-        <p>
-          Keep a separate list for manual applications. Only a complete scan replaces the previous results.
-        </p>
+        <p>Matches appear in Applications → SAIC. Applications are always manual.</p>
         <div className="form-grid">
           <label>
             Eastern time
@@ -352,6 +363,16 @@ const connectionNames: Record<string, string> = {
   openai: 'OpenAI API',
 }
 
+const mailStates: Record<string, string> = {
+  idle: 'Waiting',
+  reading: 'Checking',
+  catching_up: 'Catching up',
+  ok: 'Up to date',
+  auth_required: 'Reconnect Gmail',
+  retry: 'Retry pending',
+  off: 'Off',
+}
+
 function Connections() {
   const { status } = useApp()
   const action = useAction()
@@ -359,22 +380,21 @@ function Connections() {
   const issuers = useQuery('issuer_rules', rules, {}, false)
   return (
     <>
-      <p>
-        Credentials stay in your Windows account. A saved credential may need reconnection if its
-        authorization expires.
-      </p>
+      <p>Credentials are stored in your Windows account. Reconnect if authorization expires.</p>
       {status.guided && (
         <p>Job fit and written answers use your Codex sign-in. Job Bot pauses at 20% remaining.</p>
       )}
-      {Object.entries(status.connections)
-        .filter(([key]) => !status.guided || key !== 'openai')
-        .map(([k, on]) => (
-          <div className="between row" key={k}>
-            <strong>{connectionNames[k] ?? k}</strong>
-            <Badge value={on ? 'applied' : 'off'}>{on ? 'Saved' : 'Not connected'}</Badge>
-          </div>
-        ))}
-      <details>
+      <div className="connection-list">
+        {Object.entries(status.connections)
+          .filter(([key]) => !status.guided || key !== 'openai')
+          .map(([k, on]) => (
+            <div className="between" key={k}>
+              <strong>{connectionNames[k] ?? k}</strong>
+              <Badge value={on ? 'applied' : 'off'}>{on ? 'Saved' : 'Not connected'}</Badge>
+            </div>
+          ))}
+      </div>
+      <details className="connection-help">
         <summary>How to connect</summary>
         <div className="stack">
           <p>
@@ -403,69 +423,122 @@ function Connections() {
           </p>
         </div>
       </details>
-      <h3>Inbox monitor</h3>
-      {data && (
-        <div className="stack tight">
-          <p>
-            {pretty(data.state)} · {data.pending} awaiting review
-          </p>
-          <small>
-            Gmail labels · {pretty(data.label_state)} · {data.label_pending} pending
-          </small>
-          <small>Last successful check · {dateLabel(data.last_success)}</small>
-          <small>{data.scheduled ? 'Next check · ' + dateLabel(data.next_check) : 'Polling is off'}</small>
+      <div className="connection-section stack tight">
+        <div className="between wrap">
+          <h3>Inbox monitor</h3>
+          <button
+            disabled={action.busy || !status.connections['gmail-read'] || status.paused}
+            onClick={() => action.submit('check_inbox', {}, 'Inbox check requested')}
+          >
+            Check now
+          </button>
         </div>
-      )}
-      <button
-        disabled={action.busy || !status.connections['gmail-read'] || status.paused}
-        onClick={() => action.submit('check_inbox', {}, 'Inbox check requested')}
-      >
-        Check now
-      </button>
-      <h3>Verification issuers</h3>
-      <p>
-        Approve only independently verified senders and domains for an employer. A matching recipient and a
-        unique recent application are also required.
-      </p>
-      {issuers.data &&
-        Object.entries(issuers.data).map(([company, values]) => (
-          <div className="between row" key={company}>
+        <p>Checks Gmail for application updates and other job-related mail.</p>
+        {data ? (
+          <dl className="inset monitor-details">
             <div>
-              <strong>{company}</strong>
-              <small>{values.join(', ')}</small>
+              <dt>Inbox status</dt>
+              <dd>
+                {status.connections['gmail-read']
+                  ? (mailStates[data.state] ?? pretty(data.state))
+                  : 'Not connected'}
+              </dd>
             </div>
-            <button onClick={() => action.submit('set_issuers', { company, issuers: [] }, 'Issuer removed')}>
-              Remove
-            </button>
+            <div>
+              <dt>Messages awaiting review</dt>
+              <dd>{data.pending}</dd>
+            </div>
+            <div>
+              <dt>Last successful check</dt>
+              <dd>{data.last_success ? dateLabel(data.last_success) : 'Never'}</dd>
+            </div>
+            <div>
+              <dt>Next check</dt>
+              <dd>
+                {!data.scheduled
+                  ? 'Polling is off'
+                  : data.next_check
+                    ? dateLabel(data.next_check)
+                    : 'Not scheduled yet'}
+              </dd>
+            </div>
+            <div>
+              <dt>Label status</dt>
+              <dd>{mailStates[data.label_state] ?? pretty(data.label_state)}</dd>
+            </div>
+            <div>
+              <dt>Labels pending</dt>
+              <dd>{data.label_pending}</dd>
+            </div>
+          </dl>
+        ) : (
+          <Loading error={error} />
+        )}
+      </div>
+      <div className="connection-section stack tight">
+        <h3>Verification issuers</h3>
+        <p>
+          Approve verified employer email addresses or domains that may send verification codes. Job Bot also
+          checks the recipient and matches the code to a single recent application.
+        </p>
+        {!issuers.data ? (
+          <Loading error={issuers.error} />
+        ) : Object.keys(issuers.data).length ? (
+          <div className="connection-list">
+            {Object.entries(issuers.data).map(([company, values]) => (
+              <div className="between" key={company}>
+                <div>
+                  <strong>{company}</strong>
+                  {values.map((value) => (
+                    <small key={value}>{value}</small>
+                  ))}
+                </div>
+                <button
+                  disabled={action.busy}
+                  onClick={() => action.submit('set_issuers', { company, issuers: [] }, 'Issuer removed')}
+                >
+                  Remove
+                </button>
+              </div>
+            ))}
           </div>
-        ))}
-      <form
-        className="stack"
-        onSubmit={async (e) => {
-          e.preventDefault()
-          const form = e.currentTarget
-          const f = new FormData(form)
-          if (
-            await action.submit(
-              'set_issuers',
-              { company: field(f, 'company'), issuers: lines(field(f, 'issuers')) },
-              'Issuers saved',
-            )
-          )
-            form.reset()
-        }}
-      >
-        <label>
-          Employer name
-          <input name="company" required />
-        </label>
-        <label>
-          Approved senders or domains
-          <textarea name="issuers" required placeholder="One per line. Replaces this employer’s list." />
-        </label>
-        <button disabled={action.busy}>Save issuers</button>
-      </form>
-      <Alert error={error || issuers.error || action.error} />
+        ) : (
+          <p>No approved senders.</p>
+        )}
+        <details className="connection-help">
+          <summary>Add or update approved senders</summary>
+          <form
+            className="stack"
+            onSubmit={async (e) => {
+              e.preventDefault()
+              const form = e.currentTarget
+              const f = new FormData(form)
+              if (
+                await action.submit(
+                  'set_issuers',
+                  { company: field(f, 'company'), issuers: lines(field(f, 'issuers')) },
+                  'Issuers saved',
+                )
+              )
+                form.reset()
+            }}
+          >
+            <label>
+              Employer name
+              <input name="company" required />
+            </label>
+            <label>
+              Approved email addresses or domains
+              <textarea name="issuers" required rows={3} placeholder="One per line" />
+              <small>Saving replaces this employer’s existing list.</small>
+            </label>
+            <button className="primary" disabled={action.busy}>
+              Save issuers
+            </button>
+          </form>
+        </details>
+      </div>
+      <Alert error={action.error} />
     </>
   )
 }
@@ -479,6 +552,7 @@ const kinds = [
   'remotive',
   'rss',
   'careers',
+  'listing_page',
   'hn',
   'posting',
 ]
@@ -631,10 +705,11 @@ function Sources() {
             <div>
               <strong>{x.name}</strong>
               <small>
-                {pretty(x.kind)} · {x.trusted ? 'Trusted' : 'For review'} ·{' '}
+                {x.kind === 'listing_page' ? 'First page' : pretty(x.kind)} ·{' '}
+                {x.trusted ? 'Trusted' : 'For review'} ·{' '}
                 {x.last_success ? dateLabel(x.last_success) + ' · ' + x.received + ' jobs' : 'No check yet'}
               </small>
-              {x.failure && <small className="danger">{x.failure}</small>}
+              {x.failure && <small className="danger">{taskReason(x.failure)}</small>}
             </div>
             <Badge value={x.enabled ? 'eligible' : 'off'}>{x.enabled ? 'On' : 'Off'}</Badge>
             <button

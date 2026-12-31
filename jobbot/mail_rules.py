@@ -15,6 +15,26 @@ _ADDRESS = re.compile(
     re.ASCII | re.I,
 )
 _ATS_DOMAINS = ("greenhouse-mail.io", "ashbyhq.com", "lever.co", "myworkday.com", "smartrecruiters.com")
+_ASSESSMENT_DOMAIN = "canditech.io"
+_ASSESSMENT_TOPIC = re.compile(
+    r"\b(?:assessment|coding challenge|technical test|test link|your test|take[- ]home (?:test|exercise|assignment))\b",
+    re.I,
+)
+_ASSESSMENT_CONTEXT = re.compile(
+    r"\b(?:hiring|recruitment|job application|your candidacy|(?:role|position) at|"
+    r"assessment for (?:the |our )?[^.!?\n]{1,70} (?:role|position)|"
+    r"(?:technical|coding|pre[- ]employment|candidate) assessment|coding challenge|technical test|"
+    r"take[- ]home (?:test|exercise|assignment))\b",
+    re.I,
+)
+_ASSESSMENT_COMPLETE = re.compile(
+    r"\b(?:thank(?:s| you) for (?:completing|submitting|taking)|you(?: have|['’]ve)? "
+    r"(?:successfully )?(?:completed|submitted)|we(?: have|['’]ve)? received) "
+    r"(?:(?:the|your|our) )?(?:technical |coding |online )?"
+    r"(?:assessment|coding challenge|(?:technical )?test|take[- ]home (?:test|exercise|assignment))\b|"
+    r"\b(?:assessment|coding challenge|technical test) (?:was |has been )?(?:completed|submitted|received)\b",
+    re.I,
+)
 _LINKEDIN_DOMAIN = "linkedin.com"
 _WELLFOUND_DOMAIN = "wellfound.com"
 _HANDSHAKE_DOMAIN = "joinhandshake.com"
@@ -301,12 +321,42 @@ def financial_notice(subject, body):
     )
 
 
+def assessment_notice(message, subject, body):
+    """Use an assessment provider for context only, never as an employer or ATS."""
+    if (
+        message.get("sender_verified") is not True
+        or _PROMOTION.search(subject)
+        or not _ASSESSMENT_TOPIC.search(subject + "\n" + body)
+    ):
+        return None
+    domain = _domain(message.get("sender", ""))
+    provider = _within(domain, _ASSESSMENT_DOMAIN)
+    text = _direct_text(subject, body)
+    if not _ASSESSMENT_TOPIC.search(text):
+        return None
+    if not (
+        provider or _ASSESSMENT_CONTEXT.search(text) or any(_within(domain, d) for d in _ATS_DOMAINS)
+    ):
+        return None
+    if _ASSESSMENT_COMPLETE.search(text) or (
+        provider
+        and re.fullmatch(r"(?:your )?test (?:recovery )?link", subject, re.I)
+        and re.search(
+            r"\b(?:access|start|take|resume|return to|get back to) (?:your|the) test\b", text, re.I
+        )
+    ):
+        return "assessment"
+    return "other"
+
+
 def possible_update(message: dict) -> bool:
     subject, body = _text(message)
     if _AWAY.search(subject) or financial_notice(subject, body):
         return False
     text = subject + "\n" + body
-    if any(pattern.search(text) for _, pattern in _OUTCOMES):
+    if assessment_notice(message, subject, body) or any(
+        pattern.search(text) for _, pattern in _OUTCOMES
+    ):
         return True
     if _DENIED.search(text) and not _linkedin_digest(message, subject, body):
         return True
@@ -359,6 +409,9 @@ def classify(message: dict) -> str:
         return "other"
     direct = _direct_text(subject, body)
     outcomes = [category for category, pattern in _OUTCOMES if pattern.search(direct)]
+    assessment = assessment_notice(message, subject, body)
+    if assessment and (not outcomes or outcomes == ["receipt"]):
+        return assessment
     if "rejection" in outcomes and (
         _ACTION_REQUEST.search(direct)
         or any(kind in outcomes for kind in ("offer", "interview", "assessment"))
@@ -585,7 +638,9 @@ def correlate(message: dict, jobs: list[dict], *, kind: str | None = None) -> Co
         if not _sender_supports(job, sender_domain, text, in_thread):
             continue
         dates = [t for t in (job.get("attempted_at"), job.get("applied_at")) if type(t) is int]
-        if scoped and not job.get("applied_at"):
+        if kind != "receipt" and job.get("origin_applied_at"):
+            dates.append(job["origin_applied_at"])
+        if scoped and not (job.get("applied_at") or kind != "receipt" and job.get("origin_applied_at")):
             if dates:
                 return Correlation()
             continue

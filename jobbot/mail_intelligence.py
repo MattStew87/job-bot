@@ -15,6 +15,8 @@ _PRIVATE = re.compile(
     r"passport|meeting id|magic link|sign[ -]?in link|login link)\b",
     re.I,
 )
+_ACCESS = re.compile(r"\b(?:code|passcode|passphrase|otp|access key)\b", re.I)
+_LINK = re.compile(r"https?://\S+|\b(?:[\w-]+\.)+[\w-]+/\S+", re.I)
 _HIRING = re.compile(
     r"\b(?:your candidacy|job application|job interview|"
     r"your interview|hiring (?:team|manager|process)|other (?:applicants|candidates)|"
@@ -76,10 +78,18 @@ class Request(NamedTuple):
         return Advice(decision.category, self.ids[index] if index is not None else None)
 
 
+def safe_assessment_text(subject, body):
+    subject, body = _LINK.sub("[link]", subject), _LINK.sub("[link]", body)
+    text = subject + "\n" + body
+    if _PRIVATE.search(text) or VERIFICATION.search(text) or _ACCESS.search(text):
+        return None
+    return subject, body
+
+
 def prepare(db, message, history):
     """The caller has verified the sender, intended mailbox and message identity."""
     kind = mail_rules.classify(message)
-    if kind in {"alert", "verification", "followup"}:
+    if kind in {"alert", "verification", "followup", "assessment"}:
         return None
     subject, body = mail_rules._text(message)
     text = subject + "\n" + body
@@ -121,8 +131,10 @@ def prepare(db, message, history):
     ):
         return None
     ats = any(mail_rules._within(domain, provider) for provider in mail_rules._ATS_DOMAINS)
+    assessment = mail_rules.assessment_notice(message, subject, body)
     if not (
         ats
+        or assessment
         or _HIRING.search(text)
         or any(
             j.get("thread_ids")
@@ -140,6 +152,12 @@ def prepare(db, message, history):
         return None
     if VERIFICATION.search(text) or _PRIVATE.search(text):
         return Request("", [], False)
+    if mail_rules._ASSESSMENT_TOPIC.search(text):
+        safe = safe_assessment_text(subject, body)
+        if not safe:
+            return Request("", [], False)
+        subject, body = safe
+        text = subject + "\n" + body
     candidates = [
         job
         for job in history

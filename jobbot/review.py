@@ -54,6 +54,7 @@ def context(db, app, job):
                 clarification,
                 setting(db, "rank:" + job_id),
                 app["stage"],
+                app["review_required"],
                 app["node_id"],
                 job.get("trusted_source"),
                 node["step"] if node else None,

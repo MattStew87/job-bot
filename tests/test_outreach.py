@@ -8,8 +8,8 @@ from jobbot.commands import dispatch
 from jobbot.db import Problem, now, save_setting
 
 
-def drafts(store):
-    search = network.start_networking_search(store, target=2)
+def drafts(store, count=2):
+    search = network.start_networking_search(store, target=count)
     candidates = [
         {
             "name": f"Contact {index}",
@@ -45,7 +45,7 @@ def drafts(store):
                 },
             ],
         }
-        for index in range(2)
+        for index in range(count)
     ]
     token = graph.claim_task(store, search["node_id"], "fixture")["token"]
     network.save_contact_research(

@@ -1,4 +1,4 @@
-import { useDeferredValue, useState } from 'react'
+import { useDeferredValue, useEffect, useState } from 'react'
 import { Check, FileSearch, MessagesSquare, PencilLine, Plus, Users } from 'lucide-react'
 import { z } from 'zod'
 import { dateLabel, pretty, read } from './client'
@@ -36,13 +36,13 @@ const draft = z.object({
   channel: text,
   action: text,
   state: text,
-  revision: num,
   digest: text,
   created: num,
   relationship: text,
   approved_at: num.nullable(),
   approval_valid: z.boolean(),
   opted_out: z.boolean(),
+  selectable: z.boolean(),
   title: text.nullable(),
   job_id: text.nullable(),
   attachments: z.array(
@@ -57,6 +57,8 @@ const pageSchema = z.object({
   total: num,
   documents: z.array(z.object({ id: text, name: text })),
   sender: text.nullable(),
+  selection: z.array(draft),
+  selection_limit: num,
 })
 const conversation = z.array(
   z.object({
@@ -154,36 +156,62 @@ function ReviewQueue({ view }: { view: string }) {
   const [query, setQuery] = useState('')
   const [offset, move] = useState(0)
   const [checked, setChecked] = useState<string[]>([])
-  const [review, setReview] = useState<string[]>()
+  const [review, setReview] = useState<{ channels: string[]; drafts: Draft[] }>()
   const action = useAction()
+  const search = useDeferredValue(query)
   const { data, error } = useQuery('outreach_page', pageSchema, {
     view,
-    search: useDeferredValue(query),
+    search,
     offset,
     limit: pageSize,
+    include_selection: true,
   })
-  const selected = data?.items.filter((d) => d.state === 'review' && checked.includes(d.digest)) || []
+  const selected = data?.selection.filter((d) => checked.includes(d.digest)) || []
+  const allChecked = !!selected.length && selected.length === data?.selection.length
+  useEffect(() => {
+    if (!data) return
+    const current = new Set(data.selection.map((d) => d.digest))
+    setChecked((previous) => {
+      const valid = previous.filter((digest) => current.has(digest))
+      return valid.length === previous.length ? previous : valid
+    })
+    if (offset > 0 && offset >= data.total)
+      move(Math.max(0, Math.floor((data.total - 1) / pageSize) * pageSize))
+  }, [data, offset])
   const clear = () => {
     setChecked([])
     setReview(undefined)
   }
+  const toggle = (digest: string) =>
+    setChecked((previous) =>
+      previous.includes(digest) ? previous.filter((id) => id !== digest) : [...previous, digest],
+    )
   const approval = async () => {
-    const selections = selected.map((d) => ({ draft_id: d.id, digest: d.digest, allow_delivery: canSend(d) }))
+    if (!review || changed) return
+    const selections = review.drafts.map((d) => ({
+      draft_id: d.id,
+      digest: d.digest,
+      allow_delivery: canSend(d),
+    }))
     if (
       await action.submit(
         'approve_outreach_batch',
         { selections },
-        'Approved ' + selected.length + ' messages',
+        'Approved ' + selections.length + ' messages',
       )
-    )
+    ) {
       clear()
+      move(0)
+    }
   }
   const channel = (d: Draft) => (d.channel === 'email' ? 'email' : 'linkedin')
-  const canSend = (d: Draft) => (review || []).includes(channel(d))
-  const changed =
-    selected.length !== checked.length ||
-    selected.some((d) => canSend(d) !== status.permissions.channels.includes(channel(d)))
-  const live = selected.filter(canSend).length
+  const canSend = (d: Draft) => !!review?.channels.includes(channel(d))
+  const changed = review?.drafts.some(
+    (d) =>
+      !selected.some((item) => item.digest === d.digest) ||
+      canSend(d) !== status.permissions.channels.includes(channel(d)),
+  )
+  const live = review?.drafts.filter(canSend).length || 0
   return (
     <>
       <div className="inline wrap">
@@ -221,19 +249,32 @@ function ReviewQueue({ view }: { view: string }) {
                 : 'Delivery is off. Enabling a channel requires a fresh review.'}
             </small>
           </div>
+          {!!data.selection.length && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={allChecked}
+                ref={(input) => {
+                  if (input) input.indeterminate = !!selected.length && !allChecked
+                }}
+                disabled={data.selection.length > data.selection_limit || query !== search}
+                onChange={(e) => setChecked(e.target.checked ? data.selection.map((d) => d.digest) : [])}
+              />
+              Select all drafts
+            </label>
+          )}
+          {data.selection.length > data.selection_limit && (
+            <p className="notice">
+              Narrow the search to select up to {data.selection_limit} drafts together.
+            </p>
+          )}
           {data.items.map((d) => (
             <DraftCard
               key={d.digest}
               item={d}
               documents={data.documents}
-              checked={checked.includes(d.digest)}
-              toggle={() =>
-                setChecked(
-                  checked.includes(d.digest)
-                    ? checked.filter((id) => id !== d.digest)
-                    : [...checked, d.digest],
-                )
-              }
+              checked={d.selectable && checked.includes(d.digest)}
+              toggle={() => toggle(d.digest)}
             />
           ))}
           {!data.items.length && (
@@ -250,7 +291,6 @@ function ReviewQueue({ view }: { view: string }) {
             total={data.total}
             move={(v) => {
               move(v)
-              clear()
               window.scrollTo(0, 0)
             }}
           />
@@ -260,10 +300,11 @@ function ReviewQueue({ view }: { view: string }) {
                 <b>{selected.length}</b> selected
               </span>
               <div className="inline">
-                <button className="quiet" onClick={clear}>
-                  Clear
-                </button>
-                <button className="primary" onClick={() => setReview(status.permissions.channels)}>
+                <button
+                  className="primary"
+                  disabled={selected.length > data.selection_limit || query !== search}
+                  onClick={() => setReview({ channels: status.permissions.channels, drafts: selected })}
+                >
                   <Check size={16} />
                   Review selected
                 </button>
@@ -278,7 +319,7 @@ function ReviewQueue({ view }: { view: string }) {
                     ? live + ' selected messages will be eligible for live delivery.'
                     : 'No selected channel is enabled. These approvals cannot send messages.'}
                 </p>
-                {selected.map((d) => (
+                {review.drafts.map((d) => (
                   <div className="inset stack tight" key={d.id}>
                     <div className="between wrap">
                       <strong>{d.name}</strong>
@@ -295,12 +336,8 @@ function ReviewQueue({ view }: { view: string }) {
                     A selection or delivery permission changed. Close and review the updated drafts.
                   </p>
                 )}
-                <button
-                  className="primary"
-                  disabled={action.busy || !selected.length || changed}
-                  onClick={approval}
-                >
-                  {live ? 'Approve and queue' : 'Approve'} {selected.length} selected
+                <button className="primary" disabled={action.busy || changed} onClick={approval}>
+                  {live ? 'Approve and queue' : 'Approve'} {review.drafts.length} selected
                 </button>
               </div>
             </Dialog>
@@ -368,7 +405,7 @@ function DraftCard({
   toggle: () => void
 }) {
   const { inspect } = useApp()
-  const [mode, setMode] = useState<'read' | 'edit' | 'conversation' | 'resolve'>('read')
+  const [mode, setMode] = useState<'read' | 'edit' | 'conversation' | 'resolve' | 'decline'>('read')
   const action = useAction()
   const outstanding = item.delivery.find((d) => d.state === 'uncertain')
   const reserved = item.delivery.some((d) => d.state === 'reserved' && d.created + 300 > Date.now() / 1000)
@@ -379,7 +416,7 @@ function DraftCard({
     <article className={'panel draft stack' + (checked ? ' selected' : '')}>
       <header className="between wrap">
         <div className="inline">
-          {item.state === 'review' && (
+          {item.selectable && (
             <input type="checkbox" aria-label={'Select ' + item.name} checked={checked} onChange={toggle} />
           )}
           <Avatar name={item.name} />
@@ -390,10 +427,7 @@ function DraftCard({
             </small>
           </div>
         </div>
-        <div className="inline">
-          <small>v{item.revision}</small>
-          <Badge value={outstanding ? 'uncertain' : reserved ? 'reserved' : item.state} />
-        </div>
+        <Badge value={outstanding ? 'uncertain' : reserved ? 'reserved' : item.state} />
       </header>
       {job && (
         <button className="text" onClick={() => inspect(job)}>
@@ -420,29 +454,13 @@ function DraftCard({
             {outstanding && <button onClick={() => setMode('resolve')}>Verify delivery</button>}
             {editable && (
               <>
-                <button
-                  className="quiet"
-                  disabled={action.busy}
-                  onClick={() => {
-                    if (confirm('Decline this message and close it without sending?'))
-                      void action.submit(
-                        'decline_outreach',
-                        { draft_id: item.id, expected_digest: item.digest },
-                        'Draft declined',
-                      )
-                  }}
-                >
+                <button className="quiet" disabled={action.busy} onClick={() => setMode('decline')}>
                   Decline
                 </button>
                 <button onClick={() => setMode('edit')}>
                   <PencilLine size={14} />
                   Edit
                 </button>
-                {item.state === 'review' && (
-                  <button className={checked ? '' : 'primary'} onClick={toggle}>
-                    {checked ? 'Deselect' : 'Select for review'}
-                  </button>
-                )}
               </>
             )}
             {!item.opted_out && item.state === 'sent' && item.action !== 'connection_request' && (
@@ -452,6 +470,38 @@ function DraftCard({
         </div>
       )}
       <Alert error={action.error} />
+      {mode === 'decline' && (
+        <Dialog title="Decline this draft?" close={close}>
+          <div className="stack">
+            <p>
+              The draft for <strong>{item.name}</strong> will close without sending.
+            </p>
+            {!editable && <p role="alert">The draft changed. Close and review the latest version.</p>}
+            <Alert error={action.error} />
+            <div className="inline wrap actions">
+              <button disabled={action.busy} onClick={close}>
+                Keep draft
+              </button>
+              <button
+                className="danger"
+                disabled={action.busy || !editable}
+                onClick={async () => {
+                  if (
+                    await action.submit(
+                      'decline_outreach',
+                      { draft_id: item.id, expected_digest: item.digest },
+                      'Draft declined',
+                    )
+                  )
+                    close()
+                }}
+              >
+                Decline draft
+              </button>
+            </div>
+          </div>
+        </Dialog>
+      )}
       {mode === 'conversation' && (
         <Dialog title={item.name} close={close}>
           <Conversation id={item.conversation_id} />

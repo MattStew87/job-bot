@@ -253,6 +253,53 @@ def test_work_location_and_compensation(job, profile, preferences, expected):
     assert grade(job, profile, preferences)["decision"] == expected
 
 
+@pytest.mark.parametrize(
+    "text,arrangement",
+    [
+        (
+            "Willingness to be hybrid with us in either our Reno or Sparks office 2-3 days a week.",
+            "hybrid",
+        ),
+        ("Employees must work in our office three days per week.", "hybrid"),
+        ("The position is in person two days each week.", "hybrid"),
+        ("This is an in-person role at our Reno office.", "onsite"),
+        ("Candidates must work in person in our Reno office.", "onsite"),
+    ],
+)
+def test_explicit_office_schedule_resolves_arrangement(text, arrangement):
+    job = posting("Build pipelines. " + text, location="Reno, NV")
+    assert grade(job, {}, {"arrangements": [arrangement]})["decision"] == "eligible"
+    other = "onsite" if arrangement == "hybrid" else "hybrid"
+    assert grade(job, {}, {"arrangements": ["remote", other]})["decision"] == "unsuitable"
+    assert grade({**job, "arrangement": "remote"}, {}, {})["decision"] == "clarify"
+
+
+def test_regular_office_attendance_excludes_remote_without_assuming_a_full_week():
+    job = posting(
+        "We expect engineers to meet regularly in-person in either our Reno or Sparks office "
+        "(engineers from the area are welcome).",
+        location="Reno, NV",
+    )
+    assert grade(job, {}, {"arrangements": ["hybrid", "onsite"]})["decision"] == "eligible"
+    assert grade(job, {}, {"arrangements": ["remote"]})["decision"] == "unsuitable"
+    assert grade({**job, "arrangement": "hybrid"}, {}, {})["decision"] == "eligible"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "You may meet regularly in person at our Reno office.",
+        "Working in our office two days per week is optional.",
+        "We offer in-person interviews at our office.",
+        "Finalists must meet in person at our office for an interview.",
+        "Willingness to be hybrid is preferred.",
+    ],
+)
+def test_optional_office_or_interview_does_not_establish_a_schedule(text):
+    job = posting("Build pipelines. " + text)
+    assert "arrangement_question" in grade(job, {}, {"arrangements": ["remote"]})
+
+
 def test_required_skill_gap_and_preferred_skill_ranking():
     job = posting(
         "Maintain data pipelines.", required_skills=["PostgreSQL"], preferred_skills=["Python"]
@@ -527,6 +574,49 @@ def test_separate_requirements_and_preferred_terms(description, expected):
 def test_skill_marker_does_not_erase_an_earlier_requirement():
     job = posting("We require SQL and knowledge of Docker.")
     assert grade(job, {"skills": ["Docker"]}, {})["decision"] == "clarify"
+
+
+def test_preferred_warehouse_does_not_replace_required_production_skills_or_years():
+    job = posting(
+        "Role overview\nOur team owns Snowflake.\n"
+        "What you'll do\nBuild and test dbt models in Snowflake.\n"
+        "Define what sources need to contain and load them into Snowflake.\n"
+        "What you have\n5+ years in data engineering, analytics engineering or a related role.\n"
+        "Production experience with dbt and SQL in a cloud warehouse (Snowflake preferred)."
+    )
+    profile = {"years_professional": 5, "production_tool_years": {"dbt": 1, "SQL": 2}}
+    assert grade(job, profile, {}, guided=True)["decision"] == "eligible"
+    assert grade(job, {**profile, "years_professional": 4}, {})["decision"] == "unsuitable"
+    result = grade(job, {"years_professional": 5}, {}, guided=True)
+    assert result["decision"] == "clarify"
+    assert result["fit_questions"] == result["confirmable"] == result["questions"]
+    assert len(result["questions"]) == 2
+    assert all("snowflake" not in question.lower() for question in result["questions"])
+    assert grade({**job, "required_skills": ["Snowflake"]}, profile, {})["decision"] == "clarify"
+
+
+def test_parenthetical_preference_preserves_explicit_requirements_elsewhere():
+    job = posting(
+        "Must have 3 years of SQL experience (Snowflake preferred). "
+        "Prior experience with Snowflake is required."
+    )
+    assert grade(job, {"tool_years": {"SQL": 2, "Snowflake": 4}}, {})["decision"] == "unsuitable"
+    assert grade(job, {"tool_years": {"SQL": 3}}, {})["decision"] == "clarify"
+    job = posting("Candidates need to know SQL (Snowflake preferred).")
+    assert grade(job, {"skills": ["SQL"]}, {})["decision"] == "eligible"
+    assert grade(job, {}, {})["decision"] == "clarify"
+    job = posting("Define what files need to contain and you must know SQL.")
+    assert grade(job, {}, {})["decision"] == "clarify"
+
+
+def test_guided_fit_questions_only_cover_unknown_experience_and_skills():
+    job = posting("Must have 3 years of SQL experience. Docker required. Degree required.")
+    result = grade(job, {}, {"arrangements": ["remote"]}, guided=True)
+    assert len(result["fit_questions"]) == 2
+    assert set(result["fit_questions"]) < set(result["confirmable"]) < set(result["questions"])
+    assert all("sql" in item or "docker" in item for item in result["fit_questions"])
+    assert grade(job, {"missing_skills": ["Docker"]}, {}, guided=True)["fit_questions"] == []
+    assert "fit_questions" not in grade(job, {}, {})
 
 
 def test_unknown_required_skill_does_not_inherit_general_coding_tenure():

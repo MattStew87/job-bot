@@ -124,6 +124,30 @@ def automatic(store):
     return job, run
 
 
+def test_waiting_daily_results_are_visible_but_cannot_queue_during_retry(store):
+    job, run = automatic(store)
+    with store.tx() as db:
+        db.execute("UPDATE runs SET result=? WHERE id=?", (dump({"status": "waiting"}), run))
+        assert not shortlist.authorized(db, job)
+        shortlist.queue_automatic(db)
+        assert jobs.application(db, job)["stage"] == "review"
+    [item] = shortlist.get_shortlist(store, run)["jobs"]
+    assert item["queue_issue"] and not item["automatic"]
+    with store.tx() as db:
+        db.execute("UPDATE runs SET result=? WHERE id=?", (dump({"status": "complete"}), run))
+        assert shortlist.authorized(db, job)
+
+
+def test_waiting_daily_results_cannot_be_continued(store):
+    from test_fit_review import payload, warning
+
+    job, run = warning(store)
+    with store.tx() as db:
+        db.execute("UPDATE runs SET result=? WHERE id=?", (dump({"status": "waiting"}), run))
+    with pytest.raises(Problem, match="fit review"):
+        shortlist.continue_with_warning(store, **payload(store, job))
+
+
 def test_automatic_search_reaches_local_browser_within_target(store, monkeypatch):
     configure(store, daily_target=1, browser_hosts=["boards.example"])
     decisions(monkeypatch)

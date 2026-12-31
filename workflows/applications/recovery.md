@@ -11,7 +11,7 @@ When a local form contains executable scripts, terms outside the recognized ques
 
 After three failed recoveries stop for review. Never override a skipped job, referral hold, unknown qualification or expired lease. Check the saved blocker or new checkpoint before moving on.
 
-For a pending submission, the owner can open **Overview → Submissions to verify**, select the role and use **Verify the earlier attempt** to record the employer-confirmed outcome. Manual submissions without an existing attempt require an owner-only backend operation.
+**Overview → Awaiting confirmation** shows possible submissions. Keep them read-only and look for the employer’s confirmation. Never submit again to test whether an application went through. A job with conflicting mail stays blocked until the evidence is reconciled.
 
 ## Correct a posting
 
@@ -19,7 +19,7 @@ Open **Overview → Queue blockers** to see why a queued job cannot start. Resol
 
 For a broken link or missing terms, bring the verified details to the owner for a posting repair through the local backend. The owner must verify the company, title, requisition and exact links against the employer. Keep the existing requisition. For a suspected repost, compare prior applications before marking it distinct. A different opening needs its own record.
 
-Check **History** after the repair. The repair keeps the old links for duplicate detection and clears earlier qualification confirmations. A networking hold stays in force. An interrupted browser requires confirmation that it stopped. No edit can reopen an uncertain or confirmed submission. After reviewing the corrected opening, use **Trust and queue**. Any unresolved form questions return to **Needs answer**.
+Check **History** after the repair. The repair keeps the old links for duplicate detection and clears earlier qualification confirmations. A networking hold stays in force. An interrupted browser requires confirmation that it stopped. No edit can reopen an uncertain or confirmed submission. A corrected opening needs a new assessment and destination review. Any unresolved form questions return to **Needs answer**.
 
 ```mermaid
 flowchart LR

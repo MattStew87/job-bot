@@ -39,7 +39,8 @@ def test_catalog_preserves_registrations_and_disabled_sources_have_no_effect():
     sources = load_catalog()
     assert Counter(source["kind"] for source in sources) == {
         "ashby": 105,
-        "greenhouse": 59,
+        "greenhouse": 58,
+        "careers": 1,
         "lever": 2,
         "remotive": 1,
     }

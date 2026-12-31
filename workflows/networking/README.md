@@ -45,8 +45,8 @@ flowchart TD
 Dot writes the full text in the owner's voice. Job Bot checks the route and saves the draft for review.
 
 1. Look for a specific reason to contact this person. Compare their current work, company, previous roles, education and public projects with the owner's verified interests. Save the supporting excerpts. Skip details that are private, uncertain or irrelevant.
-2. Choose one connection that explains why their perspective matters. Ask one question they can answer easily. For example, someone who moved from analytics to platform engineering could explain which part of their analytics work best prepared them to build infrastructure. Never invent a shared school, introduction or experience.
-3. Read it back. If changing the name and company would make the same message fit most people, research further or rewrite it. Avoid generic praise, a list of résumé facts and an unsolicited referral request. Use templates only for structure.
+2. Choose one detail that explains why their perspective matters. Ask if they would be open to a quick call to hear about that part of their experience. For example, for someone who moved from analytics to platform engineering, ask to talk briefly about their transition. Never invent a shared school, introduction or experience.
+3. Read it back. Use short, conversational wording with a clear, low-pressure invitation to talk. If changing the name and company would make the same message fit most people, research further or rewrite it. Avoid generic praise, a list of résumé facts and an unsolicited referral request. Use templates only for structure.
 4. Put the finished text in **message.body**. Include **message.subject** for email only. Write for the highest-ranked verified route. LinkedIn connection notes must fit 190 UTF-16 code units. If evidence is too thin, leave the lead unresolved and report why. Never send from a research task.
 
 ## Write a follow-up

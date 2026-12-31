@@ -168,25 +168,95 @@ def test_inbox_shows_matched_interview_by_default(realistic, dashboard):
     goto(p, "Applications")
     p.get_by_role("button", name="Inbox", exact=True).click()
     expect(p.get_by_label("Only messages needing review")).not_to_be_checked()
-    expect(p.locator(".mail .badge.interview")).to_have_text("Follow-ups · Interview")
+    expect(p.locator(".mail .badge.interview")).to_have_text("Interview")
     expect(p.locator(".mail:has(.badge.interview) .mail-reason")).to_have_count(0)
 
 
-def test_employer_scan_shows_saved_schedule_and_only_offers_enabled_actions(dashboard, store):
+def test_employer_scan_shows_saved_schedule_and_owner_check(dashboard, store):
     from jobbot import scheduler
 
     p = dashboard
     goto(p, "Applications")
     p.get_by_role("button", name="SAIC", exact=True).click()
     expect(p.get_by_text("Daily scan is off.", exact=False)).to_be_visible()
-    expect(p.get_by_role("button", name="Check today")).to_have_count(0)
-    p.get_by_role("button", name="Schedule", exact=True).click()
+    expect(p.locator(".notice.saic-enabled")).to_have_count(0)
+    expect(p.get_by_role("button", name="Check now")).to_be_enabled()
+    p.get_by_role("button", name="Schedule off", exact=True).click()
     expect(p.get_by_label("SAIC employer review")).not_to_be_checked()
     scheduler.save_schedules(store, scheduler.Schedules(saic=True, saic_time="13:20", saic_min_score=82))
     goto(p, "Applications")
     p.get_by_role("button", name="SAIC", exact=True).click()
     expect(p.get_by_text("Daily scan at 13:20 ET · Minimum score 82/100")).to_be_visible()
-    expect(p.get_by_role("button", name="Check today")).to_be_enabled()
+    expect(p.locator(".notice.saic-enabled")).to_be_visible()
+    expect(p.get_by_role("button", name="Schedule on")).to_be_enabled()
+    expect(p.get_by_role("button", name="Check now")).to_be_enabled()
+
+
+def test_owner_check_now_reports_persisted_saic_progress(dashboard, store):
+    from factory import posting
+    from test_discovery import source_setup
+
+    from jobbot import discovery, graph
+    from jobbot.saic import ListingChanged
+
+    def hold_source(trigger):
+        with store.tx() as db:
+            guard, _ = graph.start(db, "synthetic", trigger, {})
+            node = graph.add(db, guard, "test_hold", guard, resource="source:saic")
+            return graph.claim(db, "test", node_id=node, ttl=900)
+
+    def take_source(holder):
+        with store.tx() as db:
+            graph.advance(db, holder["id"], holder["token"])
+            return graph.claim(db, "test", steps=["fetch_source"], ttl=900)
+
+    def wait_for_check(status):
+        deadline = time.monotonic() + 9
+        while time.monotonic() < deadline:
+            if discovery.get_saic_review(store)["attempt"]["status"] == status:
+                return
+            time.sleep(0.1)
+        pytest.fail("SAIC check did not settle")
+
+    source_setup(store)
+    holder = hold_source("hold-saic-fetch")
+
+    p = dashboard
+    goto(p, "Applications")
+    p.get_by_role("button", name="SAIC", exact=True).click()
+    button = p.get_by_role("button", name="Check now", exact=True)
+    button.click()
+    expect(p.get_by_text("Check queued", exact=True)).to_be_visible()
+    expect(button).to_be_disabled()
+    p.reload()
+    expect(p.get_by_text("Check queued", exact=True)).to_be_visible()
+    lease = take_source(holder)
+    assert lease["run_id"] == discovery.get_saic_review(store)["attempt"]["id"]
+    p.reload()
+    expect(p.get_by_text("Checking SAIC", exact=False)).to_be_visible()
+    discovery.process(store, lease, fetch=lambda _: [posting(company="SAIC")])
+
+    wait_for_check("complete")
+    p.reload()
+    expect(p.get_by_text("Check complete", exact=True)).to_be_visible()
+    expect(p.get_by_text("1 scanned", exact=False)).to_be_visible()
+    expect(button).to_be_enabled()
+    expect(p.get_by_role("button", name="Schedule off", exact=True)).to_be_visible()
+
+    holder = hold_source("hold-saic-failed-fetch")
+    button.click()
+    expect(p.get_by_text("Check queued", exact=True)).to_be_visible()
+    lease = take_source(holder)
+
+    def changed(_):
+        raise ListingChanged("count changed twice")
+
+    discovery.process(store, lease, fetch=changed)
+    wait_for_check("failed")
+    p.reload()
+    expect(p.get_by_text("Check failed", exact=False)).to_be_visible()
+    expect(p.get_by_text("1 scanned", exact=False)).to_be_visible()
+    expect(button).to_be_enabled()
 
 
 def test_review_followup_preserves_the_application_link(realistic, dashboard, store):
@@ -205,42 +275,49 @@ def test_review_followup_preserves_the_application_link(realistic, dashboard, st
     assert inbox.list_mail(store, job_id=realistic["interview"])[0]["id"] == "m8"
 
 
-def test_interview_messages_and_correspondence_correction(realistic, dashboard, store):
+def test_interview_details_and_correspondence_are_read_only(realistic, dashboard, store):
     from jobbot import jobs
 
+    with store.tx() as db:
+        db.execute(
+            "UPDATE mail_messages SET linked_by='career_desk',verified=0,sender='',subject='' WHERE id='m0'"
+        )
     p = dashboard
+    p.set_viewport_size({"width": 390, "height": 844})
     goto(p, "Applications")
+    expect(p.get_by_role("button", name="Add job")).to_have_count(0)
     p.get_by_role("button", name="Interviews", exact=True).click()
     p.get_by_role("button", name="Example Works").click()
-    stage = p.get_by_role("combobox", name="Interview stage", exact=True)
-    expect(stage).to_have_count(1)
-    stage.select_option("scheduled")
-    p.get_by_label("Local date and time").fill("2027-07-12T09:15")
-    p.get_by_role("button", name="Save interview").click()
-    expect(p.locator("dialog .badge.scheduled")).to_be_visible()
-    with store.tx(write=False) as db:
-        assert jobs.application(db, realistic["interview"])["interview_stage"] == "scheduled"
-    p.get_by_role("button", name="Messages (2)").click()
-    expect(stage).to_have_count(0)
-    expect(p.locator("dialog .mail .badge.receipt")).to_have_text("Applications · Application received")
-    expect(p.locator("dialog .mail .badge.interview")).to_have_text("Follow-ups · Interview")
-    expect(p.get_by_text("This message confirms the linked application.")).to_be_visible()
-    expect(p.get_by_text("Please schedule an interview.")).to_be_visible()
-    p.get_by_role("button", name="Correct link").first.click()
-    expect(p.get_by_role("combobox", name="Opening", exact=True).locator("option")).to_have_count(5)
-    categories = p.get_by_role("combobox", name="Category", exact=True)
-    expect(categories.locator("option[value=receipt]")).to_have_text(
-        "Applications · Application received"
-    )
-    expect(categories.locator("option[value=rejection]")).to_have_text("Rejections")
-    p.get_by_role("combobox", name="Opening", exact=True).select_option(realistic["interview"])
-    p.get_by_role("combobox", name="Category", exact=True).select_option("recruiter")
-    p.get_by_role("button", name="Save link").click()
-    expect(p.get_by_role("button", name="Save link")).to_have_count(0)
+    dialog = p.get_by_role("dialog")
+    expect(dialog.get_by_text("Interview status", exact=True)).to_be_visible()
+    expect(dialog.get_by_text("Needs scheduling", exact=True)).to_be_visible()
+    expect(dialog.get_by_text("Qualification", exact=True)).to_have_count(0)
+    expect(dialog.get_by_role("combobox")).to_have_count(0)
+    expect(dialog.get_by_text("Correct application status", exact=True)).to_have_count(0)
     fits(p)
-    p.get_by_role("button", name="History", exact=True).click()
-    expect(p.get_by_text("Reference · m0")).to_be_visible()
-    p.get_by_role("button", name="Close", exact=True).click()
+    dialog.get_by_role("button", name="Messages (2)").click()
+    expect(dialog.locator(".mail .badge.receipt")).to_have_text("Application received")
+    expect(dialog.locator(".mail .badge.interview")).to_have_text("Interview")
+    expect(dialog.locator(".mail button[aria-expanded=false]")).to_have_count(2)
+    expect(dialog.get_by_text("Please schedule an interview.")).to_have_count(0)
+    dialog.get_by_role("button", name="Interview invitation", exact=False).click()
+    expect(dialog.get_by_text("Please schedule an interview.")).to_be_visible()
+    dialog.get_by_role("button", name="Application confirmation", exact=False).click()
+    expect(dialog.get_by_text("sender couldn't be verified", exact=False)).to_have_count(0)
+    expect(dialog.get_by_text("The sender couldn’t be verified.", exact=True)).to_have_count(0)
+    expect(dialog.get_by_text("Filed as correspondence only", exact=False)).to_have_count(0)
+    expect(dialog.get_by_role("button", name="Correct link")).to_have_count(0)
+    expect(dialog.get_by_role("button", name="Unlink")).to_have_count(0)
+    expect(dialog.get_by_role("button", name="Import for review")).to_have_count(0)
+    fits(p)
+    dialog.get_by_role("button", name="History", exact=True).click()
+    milestones = dialog.locator(".application-timeline strong")
+    expect(milestones).to_contain_text(["Applied", "Needs scheduling"])
+    expect(dialog.get_by_text("Reference", exact=False)).to_have_count(0)
+    fits(p)
+    with store.tx(write=False) as db:
+        assert jobs.application(db, realistic["interview"])["interview_stage"] == "needs_scheduling"
+    dialog.get_by_role("button", name="Close", exact=True).click()
     p.get_by_role("button", name="Applications", exact=True).click()
     p.get_by_role("searchbox").fill("Orchard")
     expect(p.locator("button.jobrow")).to_have_count(1)
@@ -322,6 +399,72 @@ def test_networking_research_controls_open_the_queued_session(dashboard, store):
     expect(
         p.get_by_text("No queries were completed before the time limit.", exact=False)
     ).to_be_visible()
+
+
+def test_networking_select_all_review_spans_pages_and_deselects_by_checkbox(store, dashboard):
+    from test_outreach import drafts
+
+    from jobbot import outreach
+
+    original = drafts(store, count=21)
+    p = dashboard
+    goto(p, "Networking")
+    select_all = p.get_by_label("Select all drafts")
+    select_all.check()
+    expect(p.locator(".selection")).to_contain_text("21 selected")
+    assert p.get_by_role("button", name="Deselect", exact=True).count() == 0
+    assert all(d["state"] == "review" for d in outreach.get_outreach_review(store))
+    first_checkbox = p.locator(".draft input[type=checkbox]").first
+    excluded_first = first_checkbox.get_attribute("aria-label").removeprefix("Select ")
+    first_checkbox.uncheck()
+    p.get_by_role("button", name="Next page").click()
+    expect(p.locator(".draft input[type=checkbox]:checked")).to_have_count(6)
+    second_checkbox = p.locator(".draft input[type=checkbox]").first
+    excluded_second = second_checkbox.get_attribute("aria-label").removeprefix("Select ")
+    second_checkbox.uncheck()
+    expect(p.locator(".selection")).to_contain_text("19 selected")
+    p.get_by_role("button", name="Review selected").click()
+    dialog = p.get_by_role("dialog", name="Confirm selected messages")
+    expected = [d for d in original if d["name"] not in {excluded_first, excluded_second}]
+    for item in expected:
+        expect(dialog.get_by_text(item["name"], exact=True)).to_be_visible()
+        expect(dialog.get_by_text(item["recipient"], exact=False)).to_be_visible()
+    assert all(d["state"] == "review" for d in outreach.get_outreach_review(store))
+    dialog.get_by_role("button", name="Approve 19 selected").click()
+    expect(dialog).to_have_count(0)
+    assert {d["name"] for d in outreach.get_outreach_review(store, state="approved")} == {
+        d["name"] for d in expected
+    }
+    with store.tx(write=False) as db:
+        assert db.execute("SELECT count(*) FROM outreach_attempts").fetchone()[0] == 0
+
+
+def test_networking_selection_drops_changed_drafts_and_requires_a_fresh_review(store, dashboard):
+    from test_outreach import drafts
+
+    from jobbot import outreach
+
+    first, second = drafts(store)
+    p = dashboard
+    goto(p, "Networking")
+    p.get_by_label("Select all drafts").check()
+    p.get_by_role("button", name="Review selected").click()
+    dialog = p.get_by_role("dialog", name="Confirm selected messages")
+    edited = outreach.edit_outreach(
+        store, first["id"], first["digest"], "Updated request for a quick call."
+    )
+    p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    expect(dialog.get_by_role("button", name="Approve 2 selected")).to_be_disabled()
+    p.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+    expect(p.get_by_label("Select " + first["name"])).not_to_be_checked()
+    expect(p.get_by_label("Select " + second["name"])).to_be_checked()
+    p.get_by_label("Select " + first["name"]).check()
+    p.get_by_role("button", name="Review selected").click()
+    expect(dialog.get_by_text(edited["body"])).to_be_visible()
+    p.keyboard.press("Escape")
+    p.get_by_label("Select all drafts").uncheck()
+    expect(p.locator(".selection")).to_have_count(0)
 
 
 @pytest.fixture
@@ -448,53 +591,49 @@ def test_dashboard_accessibility(realistic, dashboard):
     assert not issues, str(issues)
 
 
-@pytest.fixture
-def imported(store, tmp_path):
-    from test_migration import write_export
+def test_settings_current_answers_and_verification_issuers(dashboard, store):
+    from jobbot import inbox, knowledge
 
-    from jobbot import migration
-
-    path = write_export(
-        tmp_path / "private.json",
-        answers=[
-            {
-                "id": "a1",
-                "prompt": "Primary programming language?",
-                "answer": "Python",
-                "scope": {},
-                "source": "user",
-                "approved": True,
-            }
-        ],
-        preferences=[{"id": "salary_min", "key": "salary_min", "value": 110000}],
+    question = (
+        "What is your primary programming language for software development and technical projects?"
     )
-    migration.migrate(store, path, apply=True)
-
-
-def test_review_private_history(imported, dashboard, store):
-    from jobbot import knowledge
+    previous = knowledge.add_fact(store, question, "Older answer")
+    knowledge.correct_answer(store, previous["answer_id"], "Current answer")
+    inbox.set_issuers(store, "Example Employer", ["jobs@example.test"])
 
     p = dashboard
     goto(p, "Settings")
     p.get_by_text("Advanced", exact=True).click()
-    p.get_by_role("button", name="Imported history", exact=True).click()
-    p.get_by_text("Import report", exact=False).first.click()
-    expect(p.get_by_text("Backup before the last import", exact=False)).to_be_visible()
-    search = p.get_by_role("searchbox", name="Search imported records")
-    search.press_sequentially("language", delay=45)
-    expect(search).to_have_value("language")
-    p.get_by_text("Primary programming language?", exact=False).first.click()
-    expect(p.get_by_text("Python", exact=True)).to_be_visible()
-    assert not knowledge.saved_answers(store)
-    apply = p.get_by_role("button", name="Save as a reusable answer")
-    p.once("dialog", lambda dialog: dialog.accept())
-    apply.click()
-    expect(apply).to_have_count(0)
-    assert knowledge.saved_answers(store)[0]["answer"] == "Python"
+    expect(p.get_by_role("button", name="Imported history", exact=True)).to_have_count(0)
+    p.get_by_role("button", name="Saved answers", exact=True).click()
+    expect(p.get_by_text("Current answer", exact=True)).to_be_visible()
+    expect(p.get_by_text("Older answer", exact=True)).to_have_count(0)
+    expect(p.get_by_label("Include previous revisions")).to_have_count(0)
     p.set_viewport_size({"width": 390, "height": 844})
-    p.get_by_label("Record type").select_option("preferences")
-    p.get_by_text("salary_min", exact=False).first.click()
-    expect(p.get_by_role("button", name="Use this preference")).to_be_visible()
+    correct = p.get_by_role("button", name="Correct", exact=True)
+    expect(correct).to_be_visible()
+    assert correct.bounding_box()["height"] <= 30
+    fits(p)
+    correct.click()
+    p.get_by_label("Correct answer").fill("Corrected answer")
+    p.get_by_role("button", name="Save correction").click()
+    expect(p.get_by_text("Corrected answer", exact=True)).to_be_visible()
+    assert len(knowledge.saved_answers(store, history=True)) == 3
+
+    p.get_by_label("Settings section").select_option("connections")
+    expect(p.get_by_role("heading", name="Inbox monitor")).to_be_visible()
+    expect(p.get_by_role("button", name="Check now")).to_be_disabled()
+    expect(p.get_by_text("jobs@example.test", exact=True)).to_be_visible()
+    p.get_by_text("Add or update approved senders", exact=True).click()
+    p.get_by_label("Employer name").fill("Example Employer")
+    p.get_by_label("Approved email addresses or domains").fill("careers@example.test\nexample.test")
+    p.get_by_role("button", name="Save issuers").click()
+    expect(p.get_by_text("careers@example.test", exact=True)).to_be_visible()
+    expect(p.get_by_text("jobs@example.test", exact=True)).to_have_count(0)
+    assert inbox.issuer_rules(store) == {"example employer": ["careers@example.test", "example.test"]}
+    p.get_by_role("button", name="Remove", exact=True).click()
+    expect(p.get_by_text("No approved senders.")).to_be_visible()
+    assert not inbox.issuer_rules(store)
     fits(p)
 
 
@@ -566,7 +705,7 @@ def test_workflow_identification_and_cancellation_at_phone_width(workflow_job, d
     goto(p, "Settings")
     p.get_by_label("Settings section").select_option("runs")
     row = p.get_by_role("article", name="Systems Engineer at Example Labs")
-    expect(row).to_contain_text(workflow_job[1])
+    expect(row).not_to_contain_text(workflow_job[1])
     expect(row.get_by_role("button", name="Resume workflow")).to_be_enabled()
     row.get_by_role("button", name="Open application").click()
     expect(p.get_by_role("dialog")).to_contain_text("Systems Engineer")
@@ -582,6 +721,66 @@ def test_workflow_identification_and_cancellation_at_phone_width(workflow_job, d
     expect(p.get_by_text("No open workflows")).to_be_visible()
     p.get_by_role("button", name="History", exact=True).click()
     expect(row).to_contain_text("Cancelled")
+    fits(p)
+
+
+@pytest.fixture
+def workflow_problems(store):
+    from jobbot import graph
+
+    with store.tx() as db:
+        save_setting(db, "paused", True)
+        run, _ = graph.start(db, "daily", "2026-12-29", {})
+        sources = []
+        for number in range(21):
+            source = f"board-{number}"
+            db.execute(
+                "INSERT INTO sources(id,name,kind,locator,origin,enabled,trusted) VALUES(?,?,?,?,?,?,?)",
+                (source, f"Example Board {number}", "greenhouse", source, "private", 1, 1),
+            )
+            sources.append(graph.add(db, run, "fetch_source", source))
+        ranking = graph.add(db, run, "rank_search", run, needs=sources)
+        for node in sources:
+            graph.transition(db, node, "failed", reason="Public board timed out.")
+        graph.transition(
+            db,
+            sources[0],
+            "failed",
+            reason="Public board timed out.",
+            checkpoint={"recheck": "Later recheck succeeded."},
+        )
+        graph.transition(db, sources[1], "failed", reason="Source returned HTTP 429.")
+        graph.transition(db, sources[2], "failed", reason="Source returned HTTP 404.")
+        graph.transition(db, ranking, "waiting_person", reason="Codex assessment service unavailable.")
+        previous, _ = graph.start(db, "saic", "2026-12-28:manual:example", {})
+        closed = graph.add(db, previous, "fetch_source", "saic")
+        graph.transition(db, closed, "failed", reason="Earlier connection failed.")
+
+
+def test_workflow_failures_are_scoped_and_collapsed_at_phone_width(workflow_problems, dashboard):
+    p = dashboard
+    p.set_viewport_size({"width": 390, "height": 844})
+    goto(p, "Settings")
+    p.get_by_label("Settings section").select_option("runs")
+    row = p.get_by_role("article", name="Daily job search")
+    expect(row).to_contain_text("Waiting for Codex retry")
+    expect(row).to_contain_text("21 failed")
+    expect(row).to_contain_text("1 rechecked")
+    expect(row.locator("details")).to_have_count(1)
+    expect(p.get_by_text("Example Board 0", exact=True)).not_to_be_visible()
+    row.locator("summary").click()
+    expect(row.get_by_text("Example Board 0", exact=True)).to_be_visible()
+    expect(row.get_by_text("Later recheck succeeded.", exact=False)).to_be_visible()
+    expect(row.get_by_text("The site limited requests (HTTP 429).")).to_be_visible()
+    expect(row.get_by_text("The job board address was not found (HTTP 404).")).to_be_visible()
+    fits(p)
+    p.get_by_role("button", name="History", exact=True).click()
+    expect(row).not_to_be_visible()
+    history = p.get_by_role("article", name="SAIC review")
+    expect(history.locator("details")).to_have_count(1)
+    history.locator("summary").click()
+    expect(history.get_by_text("Earlier connection failed.", exact=False)).to_be_visible()
+    expect(p.get_by_text("Public board timed out.")).not_to_be_visible()
     fits(p)
 
 
@@ -628,8 +827,9 @@ def test_repair_review_queue_and_withdrawal_in_dashboard(repair_job, dashboard, 
     dialog.get_by_label("I meet this specific").check()
     dialog.get_by_role("button", name="Confirm and continue").click()
     expect(dialog.get_by_text("Confirmed for this opening", exact=True)).to_be_visible()
-    p.once("dialog", lambda d: d.accept())
     dialog.get_by_role("button", name="Trust and queue").click()
+    confirmation = dialog.get_by_role("region", name="Confirm application")
+    confirmation.get_by_role("button", name="Trust and queue").click()
     expect(dialog.get_by_text("Queue blocker", exact=True)).to_be_visible()
     p.keyboard.press("Escape")
     p.set_viewport_size({"width": 390, "height": 844})
@@ -644,7 +844,7 @@ def test_repair_review_queue_and_withdrawal_in_dashboard(repair_job, dashboard, 
     expect(dialog.get_by_text("Open questions", exact=True)).to_be_visible()
     assert api.application_detail(store, repair_job)["application"]["stage"] == "review"
     dialog.get_by_role("button", name="History", exact=True).click()
-    expect(dialog.get_by_text("Posting corrections", exact=True)).to_be_visible()
+    expect(dialog.get_by_text("Posting corrections", exact=True)).to_have_count(0)
     fits(p)
 
 
@@ -661,7 +861,9 @@ def unknown_arrangement(store):
         return jobs.record_job(db, posting(required_skills=["Rust"]), trusted=False)[0]
 
 
-def test_guided_missing_arrangement_then_confirm_skill(unknown_arrangement, dashboard, store):
+def test_guided_missing_arrangement_then_wait_for_first_assessment(
+    unknown_arrangement, dashboard, store
+):
     from jobbot import dashboard as api
 
     p = dashboard
@@ -671,12 +873,9 @@ def test_guided_missing_arrangement_then_confirm_skill(unknown_arrangement, dash
     dialog = p.get_by_role("dialog")
     dialog.get_by_label("Verified on the original posting").select_option("remote")
     dialog.get_by_role("button", name="Confirm arrangement").click()
-    dialog.get_by_text("Confirm a requirement", exact=True).click()
-    dialog.get_by_label("How you meet this requirement").fill("Built a parser in Rust.")
-    dialog.get_by_label("I meet this specific requirement.").check()
+    expect(dialog.get_by_text("Waiting for Codex", exact=False)).to_be_visible()
+    expect(dialog.get_by_text("Confirm a requirement", exact=True)).to_have_count(0)
     fits(p)
-    dialog.get_by_role("button", name="Confirm and continue").click()
-    expect(dialog.get_by_text("Confirmed for this opening", exact=True)).to_be_visible()
     detail = api.application_detail(store, unknown_arrangement)
     assert detail["posting"]["arrangement"] == "remote"
     assert detail["application"]["review_required"]
@@ -710,7 +909,7 @@ def guided_review_job(store):
     return job_id, gap
 
 
-def test_guided_role_can_save_facts_and_skip(guided_review_job, dashboard, store):
+def test_guided_role_can_skip_warning_without_claiming_facts(guided_review_job, dashboard, store):
     from jobbot import dashboard as api
 
     p = dashboard
@@ -718,19 +917,62 @@ def test_guided_role_can_save_facts_and_skip(guided_review_job, dashboard, store
     p.get_by_role("button", name="Roles to assess 1").click()
     p.get_by_role("button", name="Example Works", exact=False).click()
     dialog = p.get_by_role("dialog")
-    question = dialog.get_by_role("listitem").filter(has_text=gap)
-    expect(question).to_be_visible()
-    question.get_by_text("Provide missing facts", exact=True).click()
-    dialog.get_by_label("Facts you can verify").fill("Four years of simulation projects.")
-    dialog.get_by_role("button", name="Save facts for review").click()
-    expect(dialog.get_by_text("Waiting for Codex to assess the updated facts.")).to_be_visible()
-    assert api.application_detail(store, job_id)["review"]["clarifications"] == {
-        gap: "Four years of simulation projects."
-    }
-    p.once("dialog", lambda d: d.accept())
+    expect(dialog.get_by_text(gap, exact=False)).to_be_visible()
+    expect(dialog.get_by_text("Provide missing facts", exact=True)).to_have_count(0)
     dialog.get_by_role("button", name="Skip job").click()
     expect(dialog.get_by_text("Skipped", exact=True)).to_be_visible()
     assert api.application_detail(store, job_id)["application"]["stage"] == "skipped"
+
+
+@pytest.fixture(params=["compatible", "review"])
+def live_warning(store, request):
+    from test_fit_review import warning
+
+    from jobbot import jobs
+
+    job = warning(store, required_skills=["Rust"])[0]
+    with store.tx() as db:
+        rank = setting(db, "rank:" + job)
+        rank.update(policy=request.param)
+        save_setting(db, "rank:" + job, rank)
+        jobs.refresh_grade(db, job)
+    return job, request.param == "review"
+
+
+def test_guided_warning_can_continue_after_confirmation(live_warning, dashboard, store):
+    from jobbot import dashboard as api
+
+    p = dashboard
+    job, preference = live_warning
+    p.set_viewport_size({"width": 390, "height": 844})
+    p.get_by_role("button", name="Roles to assess 1").click()
+    p.get_by_role("button", name="Example Works", exact=False).click()
+    dialog = p.get_by_role("dialog")
+    expect(dialog.get_by_text("Check your preferences" if preference else "Fit warning")).to_be_visible()
+    expect(dialog.get_by_text("Backend tenure is unclear", exact=False)).to_be_visible()
+    expect(dialog.locator(".notice")).to_contain_text("rust", ignore_case=True)
+    if preference:
+        expect(dialog.get_by_text("Relevant systems work")).to_be_visible()
+    fits(p)
+    button = dialog.get_by_role("button", name="Continue", exact=True)
+    button.click()
+    confirmation = dialog.get_by_role("region", name="Confirm application")
+    expect(confirmation).to_contain_text("boards.example")
+    expect(confirmation).to_contain_text("live application")
+    expect(confirmation).to_contain_text("for this job only.")
+    expect(confirmation).to_contain_text("no new skills or experience")
+    expect(confirmation.get_by_text("Preference exception", exact=True)).to_have_count(int(preference))
+    assert api.application_detail(store, job)["application"]["stage"] == "review"
+    fits(p)
+    confirmation.get_by_role("button", name="Cancel").click()
+    expect(confirmation).to_have_count(0)
+    button.click()
+    confirmation.get_by_role("button", name="Queue live application").click()
+    expect(confirmation).to_have_count(0)
+    expect(button).to_have_count(0)
+    updated = api.application_detail(store, job)
+    assert updated["application"]["stage"] == "ready"
+    assert not updated["review"]["evidence"] and not updated["review"]["clarifications"]
 
 
 @pytest.fixture(params=["reserved", "uncertain"])
@@ -751,37 +993,28 @@ def pending_application(store, request):
     return job_id, request.param
 
 
-def test_pending_submission_verification_remains_accessible(pending_application, dashboard, store):
+def test_pending_submission_is_read_only(pending_application, dashboard, store):
     from jobbot import dashboard as api
 
     job_id, state = pending_application
     p = dashboard
-    p.get_by_role("button", name="Submissions to verify 1").click()
+    p.get_by_role("button", name="Awaiting confirmation 1").click()
     p.get_by_role("button", name="Example Works", exact=False).click()
     dialog = p.get_by_role("dialog")
-    expect(dialog.get_by_text("Verify the earlier attempt", exact=True)).to_be_visible()
-    expect(dialog.get_by_text("Record a manual submission", exact=True)).to_have_count(0)
-    expect(dialog.get_by_text("Correct posting details", exact=True)).to_have_count(0)
-    result = dialog.get_by_label("Verified result")
-    expect(result).to_be_visible()
-    expect(result.locator('option[value="uncertain"]')).to_have_count(0)
-    outcome, evidence = (
-        ("not_submitted", "Employer verified the form was never submitted")
-        if state == "reserved"
-        else ("confirmed", "Employer confirmed test application receipt")
-    )
-    result.select_option(outcome)
-    dialog.get_by_label("Evidence or confirmation number").fill(evidence)
-    dialog.get_by_label("The earlier browser session has stopped").check()
-    if outcome == "not_submitted":
-        p.once("dialog", lambda d: d.accept())
-    dialog.get_by_role("button", name="Record evidence").click()
+    expect(
+        dialog.get_by_text("Waiting for confirmation. Job Bot will not apply again.", exact=True)
+    ).to_be_visible()
     expect(dialog.get_by_text("Verify the earlier attempt", exact=True)).to_have_count(0)
     expect(dialog.get_by_text("Record a manual submission", exact=True)).to_have_count(0)
+    expect(dialog.get_by_text("Correct application status", exact=True)).to_have_count(0)
+    expect(dialog.get_by_role("button", name="Record evidence")).to_have_count(0)
+    expect(dialog.get_by_role("button", name="Retry after checking the previous session")).to_have_count(
+        0
+    )
+    fits(p)
     dialog.get_by_role("button", name="History", exact=True).click()
-    expected_state = "disproved" if state == "reserved" else "confirmed"
-    expect(dialog.get_by_text(f"Attempt · {expected_state.capitalize()}", exact=False)).to_be_visible()
-    assert api.application_detail(store, job_id)["attempts"][0]["state"] == expected_state
+    expect(dialog.get_by_text("Attempt ·", exact=False)).to_have_count(0)
+    assert api.application_detail(store, job_id)["attempts"][0]["state"] == state
 
 
 @pytest.fixture
@@ -812,7 +1045,7 @@ def test_applications_links_to_unresolved_qualifications(ambiguous_records, dash
     review = p.get_by_role("button", name="Needs review", exact=True)
     review.click()
     expect(review).to_have_attribute("aria-pressed", "true")
-    expect(p.get_by_text("These jobs have unconfirmed requirements.", exact=False)).to_be_visible()
+    expect(p.get_by_text("Open a role to continue, resolve a blocker or skip it.")).to_be_visible()
     expect(p.get_by_role("button", name="Example Works", exact=False)).to_be_visible()
     p.get_by_role("button", name="Applications", exact=True).click()
     expect(p.locator("button.jobrow")).to_have_count(0)
@@ -838,12 +1071,12 @@ def test_qualification_and_inbox_keep_manual_review_controls_on_mobile(
     goto(p, "Overview")
     p.get_by_role("button", name="Inbox matches to review 1").click()
     message = p.get_by_role("button", name="Interview invitation", exact=False)
-    expect(message.get_by_text("Received", exact=False)).to_be_visible()
-    expect(message.locator(".mail-reason")).to_be_visible()
+    expect(message.locator(".mail-heading small")).to_be_visible()
     expect(message).to_have_attribute("aria-expanded", "false")
     message.click()
     expect(p.get_by_role("button", name="Review with selected evidence")).to_have_count(0)
-    expect(p.get_by_role("button", name="Link to job")).to_be_visible()
+    expect(p.get_by_role("button", name="Link to job")).to_have_count(0)
+    expect(p.locator(".mail-reason")).to_be_visible()
     expect(p.get_by_role("button", name="Dismiss")).to_be_visible()
     fits(p)
     assert not models.model_usage(store)["attempts"]
@@ -932,4 +1165,127 @@ def test_guided_shortlist_and_both_documents(guided_recommendation, dashboard, s
     p.get_by_text("Change résumé choices").click()
     expect(p.locator('select[name="ai"] option:checked')).to_have_text("Implementation.pdf")
     expect(p.locator('select[name="general"] option:checked')).to_have_text("Resume.pdf")
+    fits(p)
+
+
+def test_draft_decline_uses_in_app_confirmation_and_preserves_newer_edits(realistic, dashboard, store):
+    from jobbot import outreach
+
+    p = dashboard
+    p.set_viewport_size({"width": 390, "height": 844})
+    goto(p, "Networking")
+    p.get_by_role("button", name="Drafts", exact=True).click()
+    row = p.get_by_role("article").filter(has_text="Contact 0").first
+    decline = row.get_by_role("button", name="Decline", exact=True)
+    decline.click()
+    confirm = p.get_by_role("dialog", name="Decline this draft?")
+    expect(confirm).to_contain_text("Contact 0")
+    fits(p)
+    confirm.get_by_role("button", name="Keep draft").click()
+    expect(confirm).to_have_count(0)
+    decline.click()
+    d = next(d for d in outreach.get_outreach_review(store, state="review") if d["name"] == "Contact 0")
+    outreach.edit_outreach(
+        store, d["id"], d["digest"], "Would you be open to a quick call about Python?"
+    )
+    expect(confirm).to_have_count(0, timeout=15000)
+    expect(row).to_contain_text("Would you be open to a quick call about Python?")
+    assert len(outreach.get_outreach_review(store, state="review")) == 2
+    decline.click()
+    confirm.get_by_role("button", name="Decline draft").click()
+    expect(row).to_have_count(0)
+    assert len(outreach.get_outreach_review(store, state="declined")) == 1
+
+
+def test_mobile_navigation_and_schedule_save_do_not_cover_content(realistic, dashboard, store):
+    p = dashboard
+    p.set_viewport_size({"width": 375, "height": 812})
+    goto(p, "Applications")
+    tabs = p.get_by_role("group", name="Application views")
+    expect(tabs.get_by_role("button")).to_have_count(6)
+    positions = tabs.locator("button").evaluate_all("items=>items.map(x=>x.offsetTop)")
+    assert len(set(positions)) == 2 and positions.count(positions[0]) == 3
+    fits(p)
+    goto(p, "Settings")
+    p.get_by_label("Settings section").select_option("schedules")
+    p.get_by_label("Monitor Gmail", exact=True).check()
+    expect(p.get_by_text("Unsaved changes", exact=True)).to_be_attached()
+    assert p.locator(".savebar").evaluate("bar=>getComputedStyle(bar).position") == "static"
+    fits(p)
+
+
+@pytest.fixture
+def waiting_search(store):
+    from jobbot import graph
+    from jobbot.dashboard import period
+    from jobbot.db import dump
+
+    with store.tx() as db:
+        save_setting(db, "guided", True)
+        save_setting(db, "paused", True)
+        run, _ = graph.start(db, "daily", period(db)["date"], {"target": 50})
+        ranking = graph.add(db, run, "rank_search", run)
+        reason = "Codex could not return a verified assessment. The search is saved."
+        graph.transition(db, ranking, "waiting_person", reason=reason)
+        db.execute(
+            "UPDATE runs SET result=? WHERE id=?",
+            (dump(dict(status="waiting", screened=850, assessed=0, succeeded=10)), run),
+        )
+        save_setting(db, "usage_pause:" + run, dict(run_id=run, reason=reason, retryable=True))
+
+
+def test_scoring_pause_never_looks_like_no_matches(waiting_search, dashboard):
+    p = dashboard
+    p.set_viewport_size({"width": 390, "height": 844})
+    expect(p.get_by_text("Scoring paused", exact=True)).to_be_visible()
+    expect(p.get_by_role("button", name="Retry assessment")).to_be_visible()
+    expect(p.get_by_text("0 / 50 matches")).to_have_count(0)
+    expect(p.get_by_text("No openings to review")).to_have_count(0)
+    expect(p.get_by_text("Codex could not return", exact=False)).to_have_count(0)
+    fits(p)
+    p.get_by_role("button", name="Background tasks").first.click()
+    p.get_by_role("button", name="Open shortlist").click()
+    expect(p.get_by_role("heading", name="Application shortlist")).to_be_visible()
+
+
+@pytest.fixture
+def warning_with_mail(store, monkeypatch):
+    from test_fit_review import warning
+    from test_inbox import letter
+
+    from jobbot import inbox
+
+    monkeypatch.setattr("jobbot.mail_rules._ATS_DOMAINS", ("board.example.test",))
+    job, _ = warning(store)
+    with store.tx() as db:
+        save_setting(db, "paused", True)
+        assert inbox.ingest(
+            db,
+            letter(
+                51,
+                "Interview invitation",
+                "Example Works would like to schedule an interview. Requisition: 347",
+                sender="jobs@board.example.test",
+            ),
+        )
+    return job
+
+
+def test_mail_blocks_continue_without_offering_to_relink_or_clear_it(warning_with_mail, dashboard):
+    p = dashboard
+    p.set_viewport_size({"width": 390, "height": 844})
+    p.get_by_role("button", name="Inbox matches to review 1").click()
+    p.get_by_role("button", name="Interview invitation", exact=False).click()
+    p.get_by_role("button", name="Open linked job").click()
+    dialog = p.get_by_role("dialog")
+    expect(dialog.get_by_role("button", name="Continue", exact=True)).to_have_count(0)
+    dialog.get_by_role("button", name="Review message", exact=True).click()
+    dialog.get_by_role("button", name="Interview invitation", exact=False).click()
+    expect(dialog.get_by_text("Applying is blocked", exact=False)).to_be_visible()
+    expect(dialog.get_by_role("button", name="Dismiss")).to_have_count(0)
+    dialog.get_by_role("button", name="Details", exact=True).click()
+    dialog.get_by_role("button", name="Skip job").click()
+    dialog.get_by_role("button", name="Messages (1)").click()
+    dialog.get_by_role("button", name="Interview invitation", exact=False).click()
+    expect(dialog.get_by_role("button", name="Mark reviewed")).to_be_enabled()
     fits(p)

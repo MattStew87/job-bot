@@ -75,8 +75,15 @@ def attach(db, job_id, message_id, category, by, *, review=False):
     app = jobs.application(db, job_id)
     latest = one(db, "SELECT MAX(dispatched) FROM attempts WHERE job_id=?", (job_id,))[0]
     start = max(latest or 0, app["attempted_at"] or 0, app["applied_at"] or 0)
+    if app["origin_job_id"] and category != "receipt":
+        start = max(start, jobs.application(db, app["origin_job_id"])["applied_at"] or 0)
     current = not review and start and start <= msg["received_at"]
-    confirms = current and category == "receipt" and msg["receipt_job_id"] == job_id
+    confirms = (
+        current
+        and not app["origin_job_id"]
+        and category == "receipt"
+        and msg["receipt_job_id"] == job_id
+    )
     outcome = current and (category in STAGES or category == "assessment")
     if confirms or outcome:
         baseline(db, job_id)
@@ -143,7 +150,35 @@ def retract(db, msg):
     event(db, "message_unlinked", former, message_id=msg["id"])
 
 
+def can_acknowledge(db, msg):
+    if not msg["job_id"] or msg["category"] == "followup":
+        return msg["category"] != "networking"
+    app = jobs.application(db, msg["job_id"])
+    return bool(
+        app["applied_at"]
+        or app["stopped"]
+        and app["stage"] in {"skipped", "closed", "applied", "interview", "offer", "rejected"}
+    )
+
+
 @tool(owner=True)
+def finish_mail_review(store, message_id: str, job_id: str | None, category: Category):
+    """Acknowledge the displayed review without changing any link, evidence or application."""
+    with store.tx() as db:
+        msg = one(db, "SELECT * FROM mail_messages WHERE id=? AND review=1", (message_id,))
+        require(
+            msg and (msg["job_id"], msg["category"]) == (job_id, category) and can_acknowledge(db, msg),
+            "This message changed. Refresh your inbox.",
+        )
+        db.execute("UPDATE mail_messages SET review=0 WHERE id=?", (message_id,))
+        if msg["node_id"]:
+            node = one(db, "SELECT state FROM nodes WHERE id=?", (msg["node_id"],))
+            if node["state"] not in graph.TERMINAL:
+                graph.transition(db, msg["node_id"], "done", reason="Reviewed by owner.")
+        event(db, "message_reviewed", message_id)
+        return {"reviewed": True}
+
+
 def link_message(store, message_id: str, job_id: str | None, category: Category):
     with store.tx() as db:
         msg = one(db, "SELECT * FROM mail_messages WHERE id=?", (message_id,))

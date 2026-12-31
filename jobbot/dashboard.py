@@ -2,13 +2,25 @@
 
 import json
 
-from . import applications, discovery, graph, jobs, network, outreach, review, scheduler, shortlist
+from . import (
+    applications,
+    discovery,
+    graph,
+    history,
+    jobs,
+    network,
+    outreach,
+    review,
+    scheduler,
+    shortlist,
+)
 from .commands import tool
 from .config import approved_resume
 from .db import Problem, dump, one, require, rows, setting
 from .scheduler import period
 
 HISTORY = """ FROM applications a JOIN jobs j ON j.id=a.job_id JOIN companies c ON c.id=j.employer
+       LEFT JOIN applications origin ON origin.job_id=a.origin_job_id
        LEFT JOIN nodes n ON n.id=a.node_id LEFT JOIN runs r ON r.id=n.run_id """
 EVALUATED = """SELECT subject id FROM events WHERE kind IN ('posting_reviewed','posting_reassessed') AND at>=:begin AND at<:end
               UNION SELECT job_id FROM search_hits WHERE at>=:begin AND at<:end"""
@@ -26,9 +38,13 @@ LEGACY_APPLIED_AT = """CASE WHEN a.stage='awaiting_confirmation' AND a.stopped=1
 RECOVERY = f"""a.stopped=0 AND a.applied_at IS NULL AND
     (a.stage IN ('verification','recovery') OR n.state IN ('blocked','failed'))
     AND NOT ({UNCERTAIN})"""
+APPLIED_DATE = f"coalesce(a.applied_at,origin.applied_at,{LEGACY_APPLIED_AT})"
 DISPLAY_STAGE = f"""CASE
+    WHEN EXISTS(SELECT 1 FROM applications child WHERE child.origin_job_id=a.job_id) THEN 'archive'
     WHEN a.stage IN ('applied','interview','offer','rejected') THEN a.stage
     WHEN ({LEGACY_APPLIED_AT}) IS NOT NULL THEN 'applied'
+    WHEN a.stopped=1 AND a.stage='awaiting_confirmation'
+        AND NOT EXISTS (SELECT 1 FROM attempts t WHERE t.job_id=a.job_id AND {LIVE_UNCERTAIN}) THEN 'archive'
     WHEN a.stage IN ('closed','skipped') OR (a.stage='review' AND j.decision='unsuitable')
         OR r.control='cancelled' THEN 'archive'
     WHEN a.stage IN ('ready','in_progress') AND coalesce(n.state,'') NOT IN ('blocked','failed')
@@ -43,16 +59,16 @@ VIEWS = {
     "review": "a.stage='review' AND j.decision<>'unsuitable'",
     "setup": """a.stage IN ('ready','recovery') AND a.stopped=0 AND a.applied_at IS NULL
         AND n.state IN ('waiting_dot','ready') AND r.control='active'""",
-    "clarify": "a.stage='review' AND j.decision IN ('insufficient','clarify')",
+    "clarify": """a.stage='review' AND j.decision IN ('insufficient','clarify')
+        AND NOT EXISTS (SELECT 1 FROM nodes assessment JOIN runs ar ON ar.id=assessment.run_id
+            WHERE assessment.subject=j.id AND assessment.step='rank_opening'
+            AND assessment.state IN ('ready','running','retry') AND ar.control='active')""",
     "unsuitable": "j.decision='unsuitable'",
     "held": "a.stage='held' AND a.stopped=0",
     "needs_answer": "a.stage='needs_answer' AND a.stopped=0",
     "awaiting_confirmation": UNCERTAIN,
     "verify": f"a.job_id IN (SELECT job_id FROM attempts WHERE {LIVE_UNCERTAIN})",
-    "applied": f"({DISPLAY_STAGE})='applied'",
-    "interview": "a.stage='interview'",
-    "offer": "a.stage='offer'",
-    "rejected": "a.stage='rejected'",
+    **{stage: f"({DISPLAY_STAGE})='{stage}'" for stage in ("applied", "interview", "offer", "rejected")},
     "closed": "a.stage IN ('closed','skipped')",
     "recovery": RECOVERY,
     "manual": "j.manual=1",
@@ -61,12 +77,13 @@ VIEWS = {
     "invitations_today": f"j.id IN ({INTERVIEWS})",
     "saic": """a.job_id IN (SELECT job_id FROM search_hits WHERE run_id=:saic AND route='manual')""",
 }
+DISPLAY_SCORE = """CASE WHEN json_extract(j.grade,'$.imported') THEN json_extract(j.grade,'$.career_desk_score')
+                    ELSE j.score END"""
 SORT = {
     "recent": "a.updated DESC,a.rowid DESC",
     "company": "c.name COLLATE NOCASE,j.title COLLATE NOCASE",
-    "score": """CASE WHEN json_extract(j.grade,'$.imported') THEN json_extract(j.grade,'$.career_desk_score')
-                    ELSE j.score END DESC,a.updated DESC""",
-    "applied": f"coalesce(a.applied_at, {LEGACY_APPLIED_AT}) DESC",
+    "score": f"{DISPLAY_SCORE} DESC,a.updated DESC",
+    "applied": f"{APPLIED_DATE} DESC",
     "interview": "a.interview_at IS NOT NULL,julianday(a.interview_at)",
 }
 
@@ -172,10 +189,17 @@ def overview(store):
         }
         activity = rows(
             db,
-            """SELECT e.id,e.kind,e.at,j.title,c.name company,j.id job_id
-            FROM events e LEFT JOIN jobs j ON e.subject=j.id LEFT JOIN companies c ON c.id=j.employer
-            WHERE e.kind NOT IN ('posting_reviewed','application_ready','workflow_finished','application_started',
-            'networking_query_completed','mail_sync_started','mail_dispatch_checked','outreach_reserved','outreach_dispatch_consumed')
+            """WITH recent AS (
+                SELECT id,kind,subject,at FROM events
+                WHERE kind IN ('receipt_confirmed','mail_interview','mail_rejection','mail_offer',
+                               'mail_assessment','outcome_corrected','job_skipped','networking_hold',
+                               'hold_released','results_published','search_failed','outreach_sent',
+                               'outreach_not_delivered','application_needs_answer','application_verification')
+                ORDER BY id DESC LIMIT 100
+            )
+            SELECT e.id,e.kind,e.at,j.title,c.name company,j.id job_id
+            FROM recent e LEFT JOIN jobs j ON e.subject=j.id LEFT JOIN companies c ON c.id=j.employer
+            WHERE e.id IN (SELECT max(id) FROM recent GROUP BY kind,subject,date(at,'unixepoch','localtime'))
             ORDER BY e.id DESC LIMIT 10""",
         )
         return {
@@ -216,7 +240,8 @@ def list_applications(
             + VIEWS[view]
             + """) AND (:company='' OR j.employer=:company)
             AND (:q='' OR instr(lower(c.name||' '||j.title||' '||coalesce(json_extract(j.data,'$.requisition'),'')
-                ||' '||coalesce(json_extract(j.data,'$.location'),'')||' '||coalesce(json_extract(j.data,'$.source'),'')),lower(:q)))"""
+                ||' '||coalesce(json_extract(j.data,'$.location'),'')||' '||coalesce(json_extract(j.data,'$.source'),'')
+                ||' '||coalesce((SELECT title FROM jobs WHERE id=a.origin_job_id),'')),lower(:q)))"""
         )
         if view == "setup":
             issues = queue_issues(db, where, params)
@@ -226,9 +251,8 @@ def list_applications(
             db,
             f"""SELECT j.id job_id,c.name company,j.title,j.score,j.decision,j.manual,a.stage,a.applied_at,
             {DISPLAY_STAGE} display_stage,
-            {LEGACY_APPLIED_AT} legacy_applied_at,
-            json_extract(j.grade,'$.imported') imported,
-            json_extract(j.grade,'$.career_desk_score') career_desk_score,
+            {APPLIED_DATE} display_applied_at,
+            {DISPLAY_SCORE} display_score,
             a.updated,a.interview_stage,a.interview_at,a.hold,n.state work,r.control,
             json_extract(j.data,'$.location') location,json_extract(j.data,'$.arrangement') arrangement,
             json_extract(j.data,'$.salary_min') salary_min,json_extract(j.data,'$.salary_max') salary_max,
@@ -261,16 +285,24 @@ def list_applications(
 @tool(owner=True)
 def application_detail(store, job_id: str):
     with store.tx(write=False) as db:
+        job_id = history.current_job(db, job_id)
         app = dict(jobs.application(db, job_id))
-        app["legacy_applied_at"] = one(
-            db, f"SELECT {LEGACY_APPLIED_AT} FROM applications a WHERE a.job_id=?", (job_id,)
+        origin_id = app["origin_job_id"]
+        submitted_id = origin_id or job_id
+        origin = one(
+            db,
+            "SELECT job_id,title,applied_at FROM applications JOIN jobs ON jobs.id=job_id WHERE job_id=?",
+            (origin_id,),
+        )
+        app["display_applied_at"] = one(
+            db, f"SELECT {APPLIED_DATE} {HISTORY} WHERE a.job_id=?", (job_id,)
         )[0]
         job = one(db, "SELECT data, grade FROM jobs WHERE id=?", (job_id,))
         attempts = rows(
             db,
             """SELECT t.id,t.state,t.created,t.dispatched,t.resolved,s.answers,s.resume_id
               FROM attempts t LEFT JOIN submission_answers s ON s.attempt_id=t.id WHERE t.job_id=? ORDER BY t.rowid DESC""",
-            (job_id,),
+            (submitted_id,),
         )
         for attempt in attempts:
             attempt["answers"] = json.loads(attempt["answers"] or "[]")
@@ -278,15 +310,18 @@ def application_detail(store, job_id: str):
             db,
             """SELECT id,name,approved,kind FROM documents WHERE id=?
             OR id IN (SELECT s.resume_id FROM attempts t JOIN submission_answers s ON s.attempt_id=t.id WHERE t.job_id=?)""",
-            (app["resume_id"], job_id),
+            (
+                jobs.application(db, origin_id)["resume_id"] if origin_id else app["resume_id"],
+                submitted_id,
+            ),
         )
         responses = rows(
             db,
             "SELECT field,prompt,answer,evidence,at FROM responses WHERE job_id=? ORDER BY rowid",
-            (job_id,),
+            (submitted_id,),
         )
         proofs = rows(
-            db, "SELECT kind,ref,detail,at FROM proofs WHERE job_id=? ORDER BY at DESC", (job_id,)
+            db, "SELECT kind,ref,detail,at FROM proofs WHERE job_id=? ORDER BY at DESC", (submitted_id,)
         )
         for proof in proofs:
             proof["detail"] = json.loads(proof["detail"])
@@ -296,12 +331,14 @@ def application_detail(store, job_id: str):
             (app["node_id"],),
         )
         events = rows(
-            db, "SELECT kind,at FROM events WHERE subject=? ORDER BY id DESC LIMIT 100", (job_id,)
+            db,
+            "SELECT kind,at,subject AS job_id FROM events WHERE subject IN (?,?) ORDER BY id DESC LIMIT 100",
+            (job_id, origin_id),
         )
         outcomes = rows(
             db,
-            "SELECT kind,at,interview_stage,interview_at,active FROM outcome_events WHERE job_id=? ORDER BY at DESC,id DESC",
-            (job_id,),
+            "SELECT job_id,kind,at,interview_stage,interview_at,active FROM outcome_events WHERE job_id IN (?,?) ORDER BY at DESC,id DESC",
+            (job_id, origin_id),
         )
         posting = json.loads(job["data"])
         review_state = review.context(db, app, posting)
@@ -310,8 +347,17 @@ def application_detail(store, job_id: str):
             if review_state["editable"]
             else json.loads(job["grade"])
         )
+        if (
+            app["stage"] == "review"
+            and review_state["assessment"]
+            and not current_grade.get("guided")
+            and current_grade["decision"] != "unsuitable"
+        ):
+            current_grade["assessment_pending"] = True
         return {
             "application": app,
+            "origin": dict(origin) if origin else None,
+            "timeline": history.timeline(db, app, origin, events, outcomes),
             "queue_issue": queue_issue(db, job_id) if app["stage"] in ("ready", "recovery") else None,
             "posting": posting,
             "grade": current_grade,
@@ -323,19 +369,13 @@ def application_detail(store, job_id: str):
             "workflow": workflow,
             "events": events,
             "outcomes": outcomes,
-            "message_count": one(db, "SELECT count(*) FROM mail_messages WHERE job_id=?", (job_id,))[0],
+            "mail_pending": bool(
+                one(db, "SELECT 1 FROM mail_messages WHERE job_id=? AND review=1", (job_id,))
+            ),
+            "message_count": one(
+                db, "SELECT count(*) FROM mail_messages WHERE job_id IN (?,?)", (job_id, origin_id)
+            )[0],
         }
-
-
-@tool(owner=True)
-def work_issues(store):
-    with store.tx(write=False) as db:
-        return rows(
-            db,
-            """SELECT n.id,n.step,n.state,n.reason,n.updated,r.kind,r.id run_id
-            FROM nodes n JOIN runs r ON n.run_id=r.id WHERE r.control='active'
-            AND n.state IN ('blocked','waiting_service','failed') ORDER BY n.updated DESC LIMIT 100""",
-        )
 
 
 @tool(owner=True)
@@ -368,7 +408,14 @@ OUTREACH_VIEWS = {
 
 
 @tool(owner=True)
-def outreach_page(store, view: str = "review", search: str = "", offset: int = 0, limit: int = 20):
+def outreach_page(
+    store,
+    view: str = "review",
+    search: str = "",
+    offset: int = 0,
+    limit: int = 20,
+    include_selection: bool = False,
+):
     require(
         view in OUTREACH_VIEWS and 0 <= offset <= 1_000_000 and 1 <= limit <= 50 and len(search) <= 300,
         "Choose a valid message page.",
@@ -380,16 +427,27 @@ def outreach_page(store, view: str = "review", search: str = "", offset: int = 0
             WHERE (:q='' OR instr(lower(c.name||' '||c.company||' '||d.recipient),lower(:q)))
             AND """ + OUTREACH_VIEWS[view]
         total = one(db, "SELECT count(*)" + query, params)[0]
-        items = rows(
-            db,
-            "SELECT d.*"
-            + query
-            + " ORDER BY c.score DESC,d.updated DESC,d.id LIMIT :limit OFFSET :offset",
-            params,
-        )
+        order = " ORDER BY c.score DESC,d.updated DESC,d.id"
+        items = [
+            outreach._review(db, draft)
+            for draft in rows(
+                db,
+                "SELECT d.*" + query + order + " LIMIT :limit OFFSET :offset",
+                params,
+            )
+        ]
+        selection = []
+        if include_selection:
+            reviewed = {draft["id"]: draft for draft in items}
+            for draft in rows(db, "SELECT d.*" + query + " AND d.state='review'" + order, params):
+                item = reviewed.get(draft["id"]) or outreach._review(db, draft)
+                if item["selectable"]:
+                    selection.append(item)
         return {
             "total": total,
-            "items": [outreach._review(db, draft) for draft in items],
+            "items": items,
             "documents": rows(db, "SELECT id,name FROM documents WHERE approved=1 ORDER BY name"),
             "sender": setting(db, "delivery_status", {}).get("state"),
+            "selection": selection,
+            "selection_limit": outreach.MAX_REVIEW_BATCH,
         }

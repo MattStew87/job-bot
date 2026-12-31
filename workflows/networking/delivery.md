@@ -13,7 +13,7 @@ flowchart LR
     F -- No --> H[Hold for reconciliation]
 ```
 
-1. Check `system_status` for availability, pause and channel permissions. Require the owner to read the full text, recipient, action, channel and attachments in Networking. The dashboard can approve multiple individually selected revisions together. A change requires new approval.
+1. Check `system_status` for availability, pause and channel permissions. In Networking, the owner can select all current drafts across pages or use individual checkboxes. Selection only stages exact revisions for review. Require the owner to read the full text, recipient, action, channel and attachments in the confirmation and explicitly approve the batch. A change requires new approval.
 2. The local worker handles Gmail. Never duplicate it in a browser. On provider rejection the message returns for review. If authorization is missing leave the queue alone and report the connection issue.
 3. For LinkedIn, use `get_approved_outreach`. Check the exact profile, free route and intended action on the supported site. Stop on a different account, missing note field, paid prompt, existing invitation, previous send or changed recipient. Never send a blank invitation.
 4. Immediately before acting, use `begin_outreach` with the selected draft ID, visible canonical profile URL and action. Use the returned text unchanged for that one action. Verify the displayed text and recipient again. If the content is truncated, the reservation expires or a challenge intervenes, stop. Never retry a click or reuse a payload.

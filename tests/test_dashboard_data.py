@@ -134,6 +134,26 @@ def test_network_review_pages_bind_exact_items_and_today_count(store):
         dispatch(store, "outreach_page", {})
 
 
+def test_network_review_selection_spans_pages_and_excludes_closed_or_changed_drafts(store):
+    from jobbot import outreach
+
+    first, *others = drafts(store, count=21)
+    page = dashboard.outreach_page(store, limit=15, include_selection=True)
+    assert len(page["items"]) == 15
+    assert len(page["selection"]) == 21
+    assert {d["digest"] for d in page["selection"]} == {d["digest"] for d in [first, *others]}
+    outreach.decline_outreach(store, first["id"], first["digest"])
+    edited = outreach.edit_outreach(
+        store, others[0]["id"], others[0]["digest"], "Could we have a quick call?"
+    )
+    result = dashboard.outreach_page(store, view="today", offset=15, limit=15, include_selection=True)
+    assert len(result["selection"]) == 20
+    assert edited["digest"] in {d["digest"] for d in result["selection"]}
+    assert first["id"] not in {d["id"] for d in result["selection"]}
+    matching = dashboard.outreach_page(store, search=edited["recipient"], include_selection=True)
+    assert [d["digest"] for d in matching["selection"]] == [edited["digest"]]
+
+
 def test_daily_brief_uses_current_outcomes_and_omits_research_contacts_and_queries(store):
     from test_network import candidate, no_linkedin_profile, query
 
@@ -178,3 +198,22 @@ def test_daily_brief_uses_current_outcomes_and_omits_research_contacts_and_queri
     with store.tx() as db:
         db.execute("UPDATE outcome_events SET active=0 WHERE job_id=? AND kind='offer'", (job_id,))
     assert dashboard.get_daily_summary(store)["outcomes"]["offers"] == 0
+
+
+def test_activity_keeps_distinct_application_events_above_polling_noise(store):
+    from jobbot.db import event
+
+    configured(store)
+    first = queued(store)
+    with store.tx() as db:
+        event(db, "receipt_confirmed", first)
+        event(db, "mail_interview", first)
+        event(db, "mail_interview", first)
+        for _ in range(15):
+            event(db, "mail_checked", "sync", received=0)
+    recent = dispatch(store, "overview", {}, owner=True)["activity"]
+    assert [(e["kind"], e["job_id"]) for e in recent[:2]] == [
+        ("mail_interview", first),
+        ("receipt_confirmed", first),
+    ]
+    assert all(e["kind"] != "mail_checked" for e in recent)

@@ -38,6 +38,7 @@ class Grade:
     guided: bool = False
     arrangement_question: str | None = None
     confirmable: list[str] = field(default_factory=list)
+    fit_questions: dict[str, str] = field(default_factory=dict)
     unsuitable: list[str] = field(default_factory=list)
     clarify: list[str] = field(default_factory=list)
     insufficient: list[str] = field(default_factory=list)
@@ -49,12 +50,14 @@ class Grade:
         getattr(self, decision).append(reason)
         self.questions.append(question)
 
-    def ask_owner(self, reason: str, question: str) -> None:
+    def ask_owner(self, reason: str, question: str, *, fit: str = "") -> None:
         if question in self.confirmed:
             self.supported.append("The candidate supplied evidence specific to this opening.")
             return
         self.ask("clarify", reason, question)
         self.confirmable.append(question)
+        if fit and self.guided:
+            self.fit_questions[question] = fit
 
     def result(self) -> dict:
         decision, ceiling = next(
@@ -65,7 +68,7 @@ class Grade:
             ),
             ("eligible", 100),
         )
-        return {
+        result = {
             "decision": decision,
             "score": min(ceiling, max(0, self.score)),
             "reasons": list(
@@ -75,6 +78,11 @@ class Grade:
             "confirmable": [] if decision == "unsuitable" else list(dict.fromkeys(self.confirmable)),
             **({"arrangement_question": self.arrangement_question} if self.arrangement_question else {}),
         }
+        if self.guided:
+            gaps = {} if decision == "unsuitable" else self.fit_questions
+            result["fit_questions"] = list(gaps)
+            result["fit_gaps"] = list(dict.fromkeys(gaps.values()))
+        return result
 
 
 def _text(data: dict, key: str) -> str:
@@ -193,8 +201,13 @@ _ARRANGEMENTS = {
 }
 _REQUIRED_OFFICE = re.compile(
     r"\b(?:(?:must|required to|expected to|need to) (?:be (?:able|willing) to )?"
-    r"(?:relocate|commute|work (?:on[- ]?site|in[- ]office|from (?:the|our) office)|"
+    r"(?:relocate|commute|work (?:on[- ]?site|in[- ]office|in[- ]person|(?:in|from) (?:the|our) office)|"
     r"(?:be|come) in (?:the|our) office)|(?:relocation|office attendance|on[- ]?site work) (?:is )?required)\b",
+    re.I,
+)
+_REGULAR_OFFICE = re.compile(
+    r"\b(?:we (?:expect|require) (?:\w+ ){1,3}to|must|required to|expected to|need to) "
+    r"meet (?:regularly in[- ]person|in[- ]person regularly) (?:in|at) (?:[\w'-]+ ){0,8}offices?\b",
     re.I,
 )
 _NO_REMOTE = re.compile(
@@ -203,7 +216,7 @@ _NO_REMOTE = re.compile(
     re.I,
 )
 _PARTIAL_WEEK = re.compile(
-    r"\b(?:(?:rest of|part of|(?:one|two|three|four|[1-4]) days? (?:a|per|each)) (?:the )?week|"
+    r"\b(?:(?:rest of|part of|(?:one|two|three|four|[1-4]) days? (?:a|per|each|every)) (?:the )?week|"
     r"(?:other|remaining) (?:\w+ )?days?|on (?:mon|tues|wednes|thurs|fri)days?)\b",
     re.I,
 )
@@ -513,17 +526,27 @@ def _location_fit(
                 continue
         if _NO_REMOTE.search(text):
             descriptions.append({"onsite", "hybrid"})
+        elif _REGULAR_OFFICE.search(text):
+            descriptions.append({"hybrid"} if _PARTIAL_WEEK.search(text) else {"onsite", "hybrid"})
         elif _REQUIRED_OFFICE.search(text):
-            descriptions.append(_arrangements(text) - {"remote"} or {"onsite"})
+            if _PARTIAL_WEEK.search(text):
+                descriptions.append({"hybrid"})
+            else:
+                descriptions.append(_arrangements(text) - {"remote"} or {"onsite"})
         elif re.search(
             r"\b(?:fully remote(?:ly)?|remote[- ]first|(?:remote|hybrid) (?:role|position|schedule|work)|"
+            r"(?:willingness|willing|required|expected) to be hybrid|"
+            r"(?:in[- ]person|on[- ]?site) (?:role|position|job)|"
             r"(?:role|position|job|work arrangement|location) (?:is |can be |:\s*)?"
-            r"(?:remote|on[- ]?site|hybrid)|work from anywhere|work from home)\b",
+            r"(?:remote|on[- ]?site|in[- ]person|hybrid)|work from anywhere|work from home)\b",
             text,
             re.I,
         ):
+            arrangements = _arrangements(text)
             if not _PARTIAL_WEEK.search(text):
-                descriptions.append(_arrangements(text))
+                descriptions.append(arrangements)
+            elif arrangements.intersection({"hybrid", "onsite"}):
+                descriptions.append({"hybrid"})
     described = set.intersection(*descriptions) if descriptions else set()
     metadata = {structured} if structured in _ARRANGEMENTS else set()
     alternatives = bool(location_modes and re.search(r"\bor\s+(?:fully )?remote\b", location, re.I)) or (
@@ -1085,6 +1108,7 @@ def _experience_fit(
             grade.ask_owner(
                 f"The profile does not establish the required {label}.",
                 f"Can the candidate confirm {label}?",
+                fit="" if any(item.alternative for item in group) else label,
             )
         else:
             grade.ask(
@@ -1201,6 +1225,7 @@ def _check_scoped_tools(
             grade.ask_owner(
                 f"The profile does not establish {label}.",
                 f"Can the candidate confirm {label}? {text}",
+                fit=label,
             )
     return checked
 
@@ -1270,6 +1295,7 @@ def _skill_fit(
                     grade.ask_owner(
                         f"The posting requires {', '.join(tools)} or equivalent experience.",
                         f"What evidence supports an equivalent skill? {clause.text}",
+                        fit=f"{', '.join(tools)} or equivalent experience",
                     )
             else:
                 required.extend(groups)
@@ -1285,6 +1311,7 @@ def _skill_fit(
             grade.ask_owner(
                 f"The saved profile does not establish the required {skill}.",
                 f"Does the candidate have experience with {skill}?",
+                fit=skill,
             )
         else:
             grade.ask(

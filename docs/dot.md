@@ -15,6 +15,10 @@ Run the same check from the project root in PowerShell.
 
 For a [daily briefing](../workflows/reporting/README.md), ask for the saved recap. Include a request to start search or networking only when you want that work. Use `.\jobbot.ps1 Tools` for the full list.
 
+**Settings → Background tasks → Open workflows** shows unfinished work. Expand a run to see the remaining steps, their owners and any failures. A successful source recheck confirms the source works for future searches. It leaves the original search results unchanged. “Waiting for Dot” means a connected task needs to pick up the work.
+
+**Settings → Schedules** lets the Windows worker start daily searches, SAIC scans and networking research. If the worker was offline, it can start today's work when it comes back. A daily search can lead to applications when automatic submission is enabled. SAIC lists matches for review. The networking schedule queues research for Dot. It cannot approve or send messages.
+
 The CLI accepts tool input as a JSON object over standard input. Pass `--stdin` after the tool name. Use the returned tool schemas to validate field names. The dashboard and CLI share the same transactions. Browser work needs an application claim and an explicit handoff.
 
 If a connected task reports `OperationalError` while the dashboard is online, request normal sandbox approval for the specific Job Bot tool and retry the read. Windows keeps the shared database outside the project. Keep that location private. If approval is unavailable, leave work queued.

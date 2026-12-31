@@ -15,6 +15,7 @@ from .config import active_channels
 from .db import dump, event, key, now, one, require, rows, setting
 
 RESERVATION_SECONDS = 300
+MAX_REVIEW_BATCH = 1000
 INACTIVE_OPENINGS = """SELECT n.id FROM networking_conversations n
     JOIN applications a ON a.job_id=n.job_id
     WHERE a.stage IN ('skipped','closed','rejected') OR (a.stopped AND a.applied_at IS NULL)"""
@@ -168,16 +169,29 @@ def _review(db, draft):
              WHERE c.id=?""",
         (draft["candidate_id"],),
     )
+    opted_out = _opted_out(db, draft["conversation_id"])
+    current = _current_opening(db, draft)
+    selectable = (
+        draft["state"] == "review"
+        and not opted_out
+        and current
+        and all(doc["available"] for doc in payload["attachments"])
+        and not one(
+            db,
+            """SELECT 1 FROM outreach_attempts WHERE conversation_id=?
+            AND (state='uncertain' OR (state='reserved' AND expires>?))""",
+            (draft["conversation_id"], now()),
+        )
+    )
     return {
         **payload,
         "candidate_id": draft["candidate_id"],
-        "opted_out": _opted_out(db, draft["conversation_id"]),
+        "opted_out": opted_out,
+        "selectable": selectable,
         "state": draft["state"],
         "approved_at": draft["approved_at"],
         "digest": digest,
-        "approval_valid": draft["state"] == "approved"
-        and draft["approval"] == digest
-        and _current_opening(db, draft),
+        "approval_valid": draft["state"] == "approved" and draft["approval"] == digest and current,
         "name": research["name"],
         "company": research["company"],
         "relationship": research["relationship"],
@@ -349,7 +363,9 @@ def edit_outreach(
 
 @tool(owner=True)
 def approve_outreach_batch(store, selections: list[ReviewSelection]):
-    require(0 < len(selections) <= 100, "Select up to 100 messages to approve.")
+    require(
+        0 < len(selections) <= MAX_REVIEW_BATCH, f"Select up to {MAX_REVIEW_BATCH} messages to approve."
+    )
     identifiers = [item["draft_id"] for item in selections]
     require(len(set(identifiers)) == len(identifiers), "Select each message once.")
     with store.tx() as db:

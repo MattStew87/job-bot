@@ -1,8 +1,8 @@
-import { useDeferredValue, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ChevronDown, CircleCheck, FileSearch, Inbox, Mail, RefreshCw } from 'lucide-react'
 import { z } from 'zod'
 import { call, dateLabel, pretty, read } from './client'
-import { Alert, Badge, Empty, Find, LinkOut, Loading, useAction, useApp, useQuery } from './ui'
+import { Alert, Badge, Empty, LinkOut, Loading, useAction, useApp, useQuery } from './ui'
 
 const str = z.string()
 const excerpt = z.object({ id: str, text: str })
@@ -41,21 +41,16 @@ const messages = z.array(
     body: str,
     category: str,
     links: z.array(str),
-    receipt_job_id: str.nullable(),
-    receipt_proven: z.number(),
     verified: z.number(),
     position: z.number(),
     received_at: z.number(),
     job_id: str.nullable(),
-    conversation_id: str.nullable(),
     review: z.number(),
+    can_acknowledge: z.boolean().optional(),
     review_reason: str.nullable(),
     review_note: str.nullable(),
   }),
 )
-const matches = z.object({
-  items: z.array(z.object({ job_id: str, title: str, company: str, requisition: str.nullable() })),
-})
 const challenges = z.array(z.object({ id: str, sender: str, received_at: z.number() }))
 const verification = z.object({ code: str })
 
@@ -301,13 +296,13 @@ function EvidenceSelection({ target, data }: { target: Target; data: z.infer<typ
 }
 
 const mailCategories: Record<string, string> = {
-  receipt: 'Applications · Application received',
-  interview: 'Follow-ups · Interview',
+  receipt: 'Application received',
+  interview: 'Interview',
   followup: 'Follow-ups',
-  assessment: 'Follow-ups · Assessment',
-  recruiter: 'Follow-ups · Recruiter',
-  rejection: 'Rejections',
-  offer: 'Offers',
+  assessment: 'Assessment',
+  recruiter: 'Recruiter',
+  rejection: 'Rejection',
+  offer: 'Offer',
   alert: 'Job alerts',
   other: 'Other correspondence',
 }
@@ -369,21 +364,21 @@ export function Messages({ jobId, reviewOnly = false }: { jobId?: string; review
 
 function Message({ item: m, inJob }: { item: z.infer<typeof messages>[number]; inJob: boolean }) {
   const { inspect } = useApp()
-  const [expanded, setExpanded] = useState(inJob)
-  const [edit, setEdit] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const action = useAction()
   const selected = m.job_id
-  const linkedFollowup = !!selected && !!m.review && m.category === 'followup'
+  const needsReview = !!m.review
+  const dismissible = needsReview && m.can_acknowledge
   return (
-    <section className="panel mail">
+    <section className="panel mail correspondence">
       <button className="line" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
         <Mail size={17} />
-        <span>
-          {m.subject || 'No subject'}
+        <span className="mail-heading">
+          <strong>{m.subject || 'No subject'}</strong>
           <small>
-            {m.sender && `${m.sender} · `}Received {dateLabel(m.received_at)}
+            {m.sender.includes('@') ? m.sender.split('@').at(-1) + ' · ' : ''}
+            {dateLabel(m.received_at)}
           </small>
-          {m.review_reason && <small className="mail-reason">{m.review_reason}</small>}
         </span>
         <Badge value={m.category}>
           {m.category === 'recruiter' && !selected ? 'Recruiter opportunities' : mailCategories[m.category]}
@@ -392,158 +387,53 @@ function Message({ item: m, inJob }: { item: z.infer<typeof messages>[number]; i
       </button>
       {expanded && (
         <div className="pad stack">
-          {!m.verified && !m.review_reason && (
-            <p className="notice">Unverified sender. Check this message before relying on it.</p>
-          )}
-          {selected && m.category === 'receipt' && (
-            <p className="notice">
-              {m.receipt_proven
-                ? 'This message confirms the linked application.'
-                : 'Filed as correspondence only. Check submission evidence before retrying.'}
+          {m.sender && <small>{m.sender}</small>}
+          {needsReview && (
+            <p className="notice mail-reason">
+              {!m.verified
+                ? 'The sender couldn’t be verified.'
+                : m.review_reason || 'This message needs review.'}
             </p>
           )}
-          {m.review_note && (
-            <p className="notice">
-              <strong>Research note</strong> {m.review_note}
-            </p>
+          {needsReview && selected && !dismissible && (
+            <small>
+              Applying is blocked to prevent a duplicate. Ask Dot to check this message or skip the job.
+            </small>
           )}
-          <p className="prose">{m.body}</p>
+          {needsReview && m.review_note && <p>{m.review_note}</p>}
+          {m.body && <p className="prose">{m.body}</p>}
           {m.links.map((link, i) => (
-            <div className="inline wrap" key={link}>
-              <LinkOut url={link}>Job link {i + 1}</LinkOut>
-              <button
-                disabled={action.busy}
-                onClick={() =>
-                  action.run(async () => {
-                    const saved = await read('import_url', z.object({ job_id: str }), { url: link })
-                    inspect(saved.job_id)
-                  })
-                }
-              >
-                Import for review
-              </button>
-            </div>
+            <LinkOut key={link} url={link}>
+              Job link {i + 1}
+            </LinkOut>
           ))}
-          {m.conversation_id && m.category !== 'networking' && (
-            <small>Also saved in Networking. Updating this job link keeps the conversation.</small>
-          )}
-          {m.category !== 'networking' && (
+          {((!inJob && selected) || dismissible) && (
             <div className="inline wrap">
               {!inJob && selected && (
                 <button className="text" onClick={() => inspect(selected)}>
                   Open linked job
                 </button>
               )}
-              <button onClick={() => setEdit(!edit)}>
-                {edit ? 'Cancel' : selected ? 'Correct link' : 'Link to job'}
-              </button>
-              <button
-                disabled={action.busy}
-                onClick={() => {
-                  if (
-                    selected &&
-                    !linkedFollowup &&
-                    !confirm('Remove this message from the application and recalculate its status?')
-                  )
-                    return
-                  void action.submit(
-                    'link_message',
-                    { message_id: m.id, category: m.category, job_id: linkedFollowup ? selected : null },
-                    'Message reviewed',
-                  )
-                }}
-              >
-                {linkedFollowup ? 'Mark reviewed' : selected ? 'Unlink' : 'Dismiss'}
-              </button>
+              {dismissible && (
+                <button
+                  disabled={action.busy}
+                  onClick={() =>
+                    action.submit(
+                      'finish_mail_review',
+                      { message_id: m.id, category: m.category, job_id: selected ?? null },
+                      'Message reviewed',
+                    )
+                  }
+                >
+                  {selected ? 'Mark reviewed' : 'Dismiss'}
+                </button>
+              )}
             </div>
           )}
-          {edit && <CorrectLink item={m} close={() => setEdit(false)} />}
           <Alert error={action.error} />
         </div>
       )}
     </section>
-  )
-}
-
-function CorrectLink({ item, close }: { item: z.infer<typeof messages>[number]; close: () => void }) {
-  const [query, setQuery] = useState('')
-  const [category, setCategory] = useState(item.category)
-  const [job, choose] = useState(item.review && item.job_id ? item.job_id : '')
-  const action = useAction()
-  const search = useDeferredValue(query)
-  const { data, error } = useQuery(
-    'list_applications',
-    matches,
-    { search, view: search.trim() ? 'all' : 'pipeline', limit: 20 },
-    false,
-  )
-  return (
-    <form
-      className="inset stack"
-      onSubmit={async (e) => {
-        e.preventDefault()
-        if (
-          item.receipt_proven &&
-          (item.job_id !== job || category !== 'receipt') &&
-          !confirm('Withdraw this message as proof for the original application and recalculate its status?')
-        )
-          return
-        if (
-          category === 'receipt' &&
-          item.receipt_job_id === job &&
-          !confirm('Does this message confirm that the employer received your application for this opening?')
-        )
-          return
-        if (
-          await action.submit(
-            'link_message',
-            { message_id: item.id, job_id: job, category },
-            'Message linked',
-          )
-        )
-          close()
-      }}
-    >
-      <Find
-        label="Find an opening"
-        value={query}
-        onChange={(v) => {
-          setQuery(v)
-          choose('')
-        }}
-      />
-      <label>
-        Opening
-        <select required value={job} onChange={(e) => choose(e.target.value)}>
-          <option value="">Select opening</option>
-          {data?.items.map((j) => (
-            <option key={j.job_id} value={j.job_id}>
-              {j.company} · {j.title} {j.requisition}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Category
-        <select value={category} onChange={(e) => setCategory(e.target.value)}>
-          {Object.entries(mailCategories).map(([v, name]) => (
-            <option value={v} key={v}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </label>
-      {category === 'receipt' && job && item.receipt_job_id !== job && (
-        <p className="notice">
-          Saving this link cannot confirm submission. If you verified it separately, record that evidence on
-          the application.
-        </p>
-      )}
-      <Alert error={error || action.error} />
-      <button className="primary" disabled={action.busy}>
-        Save link
-      </button>
-    </form>
   )
 }
 

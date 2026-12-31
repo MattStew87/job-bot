@@ -1,9 +1,9 @@
 from typing import Literal
 
-from . import readers, saic
+from . import graph, jobs, readers, saic
 from .commands import Input, tool
 from .config import Text, fingerprint, revoke_applications
-from .db import Problem, event, one, require, rows, save_setting, setting
+from .db import Problem, event, now, one, require, rows, save_setting, setting
 from .postings import BOARD, public_url
 
 
@@ -17,6 +17,7 @@ class Source(Input):
         "remotive",
         "rss",
         "careers",
+        "listing_page",
         "hn",
         "posting",
     ]
@@ -27,14 +28,19 @@ class Source(Input):
     selector: str = ""
 
 
-def register(db, source, origin):
+def validated_locator(source):
     kind, locator = source.kind, source.locator
     require(
         len(source.name) < 250 and len(source.selector) < 200, "Shorten the source name or selector."
     )
-    if kind in {"careers", "rss", "posting"}:
+    if kind in {"careers", "rss", "posting", "listing_page"}:
         locator = public_url(locator)
         require(not saic.is_board(locator), "Use the separate employer workflow for this board.")
+        if kind == "listing_page":
+            locator = locator.removesuffix("/")
+            require(
+                locator in readers.LISTING_PAGES and not source.selector, "Unsupported listing page."
+            )
         if kind == "careers":
             try:
                 readers.career_selector(source.selector)
@@ -52,6 +58,11 @@ def register(db, source, origin):
         or kind in {"ashby", "greenhouse", "greenhouse_eu", "lever", "lever_eu", "careers", "posting"},
         "Use review for aggregated sources.",
     )
+    return locator
+
+
+def register(db, source, origin):
+    kind, locator = source.kind, validated_locator(source)
     identity = fingerprint([kind, locator])
     if origin == "catalog" and one(db, "SELECT 1 FROM sources WHERE id=?", (identity,)):
         return identity
@@ -113,6 +124,112 @@ def set_sources(store, ids: list[str], enabled: bool):
         revoke_applications(db)
         event(db, "sources_changed", enabled=enabled, count=len(set(ids)))
         return {"changed": len(set(ids))}
+
+
+def cooldown(db, source_id):
+    remaining = setting(db, "source_cooldowns", {}).get(source_id, 0) - now()
+    if remaining > 0:
+        raise readers.ReadError("Source returned HTTP 429.", status=429, retry_after=remaining)
+
+
+def defer_source(db, source_id, delay):
+    current = now()
+    waiting = {key: end for key, end in setting(db, "source_cooldowns", {}).items() if end > current}
+    waiting[source_id] = max(waiting.get(source_id, 0), current + max(5, delay))
+    save_setting(db, "source_cooldowns", waiting)
+
+
+def _failed_pair(db, source_id, replacement, target):
+    graph.active(db)
+    old = one(db, "SELECT * FROM sources WHERE id=?", (source_id,))
+    require(
+        old and old["enabled"] and not old["trusted"] and old["failure"] and not old["last_success"],
+        "Only failed, unused review sources can be repaired.",
+    )
+    existing = None if source_id == target else one(db, "SELECT * FROM sources WHERE id=?", (target,))
+    require(
+        not existing
+        or (
+            existing["enabled"]
+            and not existing["trusted"]
+            and existing["name"].casefold() == replacement.name.casefold()
+            and existing["selector"] == replacement.selector
+        ),
+        "Check the existing registration before combining sources.",
+    )
+    require(
+        not one(
+            db,
+            """SELECT 1 FROM nodes WHERE step='fetch_source' AND subject IN (?,?)
+                AND state NOT IN ('done','cancelled','failed')""",
+            (source_id, target),
+        ),
+        "Wait for active source checks to finish.",
+    )
+    return dict(old), dict(existing) if existing else None
+
+
+def recheck_failed(store, source_id: str, replacement: Source, diagnosis: str):
+    """Repair a failed review feed without ever routing a listing to an application."""
+    require(not replacement.trusted and replacement.enabled, "Use an enabled review source.")
+    locator = validated_locator(replacement)
+    target = fingerprint([replacement.kind, locator])
+    with store.tx(write=False) as db:
+        before = _failed_pair(db, source_id, replacement, target)
+        cooldown(db, target)
+    failure = None
+    received = None
+    try:
+        items = readers.fetch_source(
+            {**replacement.model_dump(), "locator": locator, "link_selector": replacement.selector}
+        )
+        for item in items:
+            jobs.normalize_job(item)
+        received = len(items)
+    except readers.ReadError as exc:
+        if exc.status == 429:
+            with store.tx() as db:
+                defer_source(db, target, exc.retry_after)
+        # A retired board can point to an official site that requires an interactive browser.
+        if before[1] or not (exc.status == 202 or exc.reason == readers.Issue.EMPTY):
+            raise Problem(exc.reason) from None
+        failure = exc.reason
+    combined = before[1] is not None
+    status = failure or f"{received} job{'s' if received != 1 else ''} read."
+    note = f"{diagnosis}. {status}"
+    with store.tx() as db:
+        require(
+            _failed_pair(db, source_id, replacement, target) == before, "Feed changed during recheck."
+        )
+        if not combined:
+            register(db, replacement, "private")
+        if target != source_id:
+            db.execute("DELETE FROM sources WHERE id=? AND NOT trusted", (source_id,))
+        db.execute(
+            """UPDATE sources SET last_started=?,last_success=?,received=?,failure=?
+                    WHERE id=? AND NOT trusted""",
+            (now(), now() if not failure else None, received, failure, target),
+        )
+        db.execute(
+            """UPDATE nodes SET checkpoint=json_set(coalesce(checkpoint,'{}'),'$.recheck',?)
+                    WHERE id=(SELECT id FROM nodes WHERE step='fetch_source' AND state='failed'
+                              AND (subject=? OR subject IN (
+                                  SELECT subject FROM events WHERE kind='source_rechecked'
+                                    AND json_extract(details,'$.registration')=?
+                                    AND json_extract(details,'$.failure') IS NOT NULL))
+                              ORDER BY updated DESC,rowid DESC LIMIT 1)""",
+            (note, source_id, source_id),
+        )
+        event(
+            db,
+            "source_rechecked",
+            source_id,
+            registration=target,
+            received=received,
+            combined=combined,
+            failure=failure,
+        )
+    return {"received": received, "failure": failure, "combined": combined}
 
 
 def select_sources(db, count: int | None):

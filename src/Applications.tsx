@@ -1,17 +1,7 @@
 import { useDeferredValue, useState } from 'react'
-import {
-  ArrowRight,
-  CalendarDays,
-  ChevronRight,
-  CircleHelp,
-  Clock3,
-  FileText,
-  MapPin,
-  Plus,
-  Search,
-} from 'lucide-react'
+import { ArrowRight, CalendarDays, ChevronRight, CircleHelp, FileText, MapPin, Search } from 'lucide-react'
 import { z } from 'zod'
-import { dateLabel, docSchema, pay, pretty, read } from './client'
+import { dateLabel, docSchema, pay, pretty, read, taskReason } from './client'
 import {
   Alert,
   Avatar,
@@ -50,7 +40,7 @@ const shortcuts: Record<string, string> = {
   working: 'In progress',
   offer: 'Offer',
   archive: 'Archived',
-  verify: 'Submissions to verify',
+  verify: 'Awaiting confirmation',
   all: 'All jobs',
   in_progress: 'Active workflows',
   setup: 'Queue blockers',
@@ -83,105 +73,47 @@ const summaryFields = {
 const summary = z.object({
   ...summaryFields,
   job_id: text,
-  stage: text,
   display_stage: text,
-  score: num,
-  imported: num.nullish(),
-  career_desk_score: num.nullish(),
+  display_score: num.nullable(),
   decision: text,
   applied_at: num.nullable(),
-  legacy_applied_at: num.nullish(),
-  updated: num,
+  display_applied_at: num.nullish(),
   interview_stage: maybe,
   interview_at: maybe,
-  manual: num,
-  work: maybe,
-  control: maybe,
-  queue_issue: maybe,
 })
 const list = z.object({
   items: z.array(summary),
   total: num,
   employers: z.array(z.object({ id: text, name: text })),
 })
-const imported = z.object({ job_id: text, created: z.boolean() })
-const saic = z.object({ date: maybe, status: text, qualified: num.optional(), evaluated: num.optional() })
+const saic = z.object({
+  date: maybe,
+  status: text,
+  qualified: num.optional(),
+  evaluated: num.optional(),
+  attempt: z
+    .object({
+      id: text,
+      date: text,
+      status: z.enum(['queued', 'checking', 'complete', 'failed', 'paused', 'cancelled', 'superseded']),
+      reason: maybe,
+      retry_at: num.nullish(),
+    })
+    .nullable(),
+})
+const saicCheck = z.object({ id: text, created: z.boolean() })
 const employerSchedule = z.object({ saic: z.boolean(), saic_time: text, saic_min_score: num })
 const pageSize = 30
 
-function AddJob({ close }: { close: () => void }) {
-  const { inspect } = useApp()
-  const [manual, setManual] = useState(false)
-  const action = useAction()
-  return (
-    <Dialog title="Add an opening" close={close}>
-      <form
-        className="stack"
-        onSubmit={(e) => {
-          e.preventDefault()
-          const job = Object.fromEntries(new FormData(e.currentTarget))
-          void action.run(async () => {
-            const result = manual
-              ? await read('import_job', imported, { job })
-              : await read('import_url', imported, job)
-            close()
-            inspect(result.job_id)
-          })
-        }}
-      >
-        <p>Save a specific opening for review. Adding a link won’t submit an application.</p>
-        <label>
-          Posting URL
-          <input type="url" name="url" placeholder="https://" required />
-        </label>
-        <label>
-          Employer{!manual && ' (if missing from the listing)'}
-          <input name="company" required={manual} />
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={manual} onChange={(e) => setManual(e.target.checked)} />
-          Enter posting details myself
-        </label>
-        {manual && (
-          <>
-            <label>
-              Title
-              <input name="title" required />
-            </label>
-            <label>
-              Location
-              <input name="location" />
-            </label>
-            <label>
-              Description
-              <textarea rows={6} name="description" required />
-            </label>
-          </>
-        )}
-        <Alert error={action.error} />
-        <div className="actions">
-          <button type="button" onClick={close}>
-            Cancel
-          </button>
-          <button className="primary" disabled={action.busy}>
-            {action.busy ? 'Reading…' : 'Add for review'}
-          </button>
-        </div>
-      </form>
-    </Dialog>
-  )
-}
-
 export function Applications({ section }: { section?: string }) {
   const { go } = useApp()
-  const [add, setAdd] = useState(false)
   const initial =
     section && (Object.hasOwn(views, section) || Object.hasOwn(shortcuts, section)) ? section : 'pipeline'
   const [view, setView] = useState(initial)
   const tab = section === 'inbox_review' ? 'inbox' : section
   const current = tab === 'questions' || tab === 'inbox' ? tab : Object.hasOwn(tabs, view) ? view : 'pipeline'
   return (
-    <div className="stack">
+    <div className="stack applications">
       <div className="between toolbar">
         <Tabs
           items={tabs}
@@ -192,10 +124,6 @@ export function Applications({ section }: { section?: string }) {
           }}
           label="Application views"
         />
-        <button className="primary" onClick={() => setAdd(true)}>
-          <Plus size={16} />
-          Add job
-        </button>
       </div>
       {current === 'questions' ? (
         <Questions />
@@ -204,7 +132,6 @@ export function Applications({ section }: { section?: string }) {
       ) : (
         <History view={view} setView={setView} />
       )}
-      {add && <AddJob close={() => setAdd(false)} />}
     </div>
   )
 }
@@ -215,8 +142,27 @@ function EmployerReview() {
   const settings = schedule.data
   const { go, status } = useApp()
   const action = useAction()
+  const [request, setRequest] = useState<{ id: string; previous?: string }>()
+  const attempt = data?.attempt
+  const waitingForCheck = !error && request && attempt?.id !== request.id && attempt?.id === request.previous
+  const inFlight = attempt?.status === 'queued' || attempt?.status === 'checking'
+  const checkStatus = action.busy
+    ? 'Requesting check…'
+    : waitingForCheck
+      ? 'Check queued'
+      : attempt
+        ? {
+            queued: attempt.retry_at ? 'Retry queued · ' + dateLabel(attempt.retry_at) : 'Check queued',
+            checking: 'Checking SAIC…',
+            complete: 'Check complete',
+            failed: 'Check failed' + (attempt.reason ? ' · ' + attempt.reason : ''),
+            paused: 'Check paused',
+            cancelled: 'Check cancelled',
+            superseded: 'Check superseded',
+          }[attempt.status]
+        : 'No checks yet'
   return (
-    <div className="notice stack tight">
+    <div className={'notice stack tight' + (settings?.saic ? ' saic-enabled' : '')}>
       <div className="between wrap">
         <div>
           <h3>SAIC · Manual applications only</h3>
@@ -228,20 +174,37 @@ function EmployerReview() {
           )}
           {data?.date && (
             <small>
-              {data.date} · {data.evaluated} scanned · {data.qualified} matches
+              Last complete result · {data.date} · {data.evaluated} scanned · {data.qualified} matches
             </small>
+          )}
+          {(data || action.busy || waitingForCheck) && (
+            <p
+              role="status"
+              className={
+                !action.busy && !waitingForCheck && attempt?.status === 'failed'
+                  ? 'saic-check-failed'
+                  : undefined
+              }
+            >
+              {checkStatus}
+            </p>
           )}
         </div>
         <div className="inline">
-          <button onClick={() => go('Settings', 'schedules')}>Schedule</button>
-          {settings?.saic && (
-            <button
-              disabled={action.busy || status.paused}
-              onClick={() => action.submit('start_saic_review', {}, 'Today’s scan requested')}
-            >
-              Check today
-            </button>
-          )}
+          <button onClick={() => go('Settings', 'schedules')}>
+            Schedule{settings ? (settings.saic ? ' on' : ' off') : ''}
+          </button>
+          <button
+            disabled={action.busy || !!waitingForCheck || inFlight || status.paused || status.restored}
+            onClick={() =>
+              action.run(async () => {
+                const result = await read('check_saic_now', saicCheck)
+                setRequest({ id: result.id, previous: attempt?.id })
+              })
+            }
+          >
+            Check now
+          </button>
         </div>
       </div>
       <Alert error={error || schedule.error || action.error} />
@@ -267,14 +230,10 @@ function History({ view, setView }: { view: string; setView: (choice: string) =>
   return (
     <>
       {view === 'saic' && <EmployerReview />}
-      {view === 'clarify' && (
-        <p>
-          These jobs have unconfirmed requirements. Open a role to see what’s missing before it can qualify.
-        </p>
-      )}
+      {view === 'clarify' && <p>Open a role to continue, resolve a blocker or skip it.</p>}
       <div className="filters">
         <Find
-          label="Search jobs, employers or IDs"
+          label="Search jobs or employers"
           value={search}
           onChange={(v) => {
             setSearch(v)
@@ -359,16 +318,10 @@ function History({ view, setView }: { view: string; setView: (choice: string) =>
                       {where.length > 0 && <small>{where.join(' · ')}</small>}
                     </span>
                   </span>
-                  {job.imported ? (
-                    <span className="score" title="Career Desk score">
-                      {job.career_desk_score ?? '—'}
-                    </span>
-                  ) : (
-                    <span className={'score ' + job.decision}>
-                      {job.score}
-                      <small>/100</small>
-                    </span>
-                  )}
+                  <span className={'score ' + job.decision}>
+                    {job.display_score ?? '—'}
+                    {job.display_score != null && <small>/100</small>}
+                  </span>
                   <span className="badges">
                     {interview ? (
                       <Badge value={job.interview_stage || 'interview'} />
@@ -383,7 +336,7 @@ function History({ view, setView }: { view: string; setView: (choice: string) =>
                   <span className="job-date">
                     {interview
                       ? dateLabel(job.interview_at)
-                      : dateLabel(job.applied_at ?? job.legacy_applied_at, false)}
+                      : dateLabel(job.display_applied_at ?? job.applied_at, false)}
                   </span>
                   <ChevronRight size={16} />
                 </button>
@@ -397,7 +350,7 @@ function History({ view, setView }: { view: string; setView: (choice: string) =>
                 <p>
                   {search || employer
                     ? 'Try a different search or filter.'
-                    : 'Results will appear here after a search or import.'}
+                    : 'Results will appear here when jobs match this view.'}
                 </p>
               </Empty>
             )}
@@ -409,8 +362,7 @@ function History({ view, setView }: { view: string; setView: (choice: string) =>
   )
 }
 
-const response = z.object({ field: text, prompt: text, answer: text, evidence: text })
-const moment = z.object({ at: num, kind: text })
+const response = z.object({ field: text, prompt: text, answer: text })
 const detail = z.object({
   review: reviewSchema,
   queue_issue: maybe,
@@ -422,26 +374,20 @@ const detail = z.object({
     posted_at: maybe,
     manual: z.boolean().optional(),
     trusted_source: z.boolean().optional(),
-    source: maybe,
   }),
   application: z.object({
     job_id: text,
     stage: text,
-    strategy: text,
     hold: maybe,
     blocker: maybe,
     stopped: num,
     review_required: num.optional(),
     applied_at: num.nullable(),
-    legacy_applied_at: num.nullish(),
-    attempted_at: num.nullable(),
+    display_applied_at: num.nullish(),
     interview_stage: maybe,
-    interview_at: maybe,
   }),
   grade: z.object({
     score: num,
-    imported: z.boolean().optional(),
-    career_desk_score: num.nullish(),
     decision: text,
     reasons: z.array(text),
     questions: z.array(text),
@@ -449,28 +395,35 @@ const detail = z.object({
     model_questions: z.array(text).default([]),
     arrangement_question: text.optional(),
     assessment_pending: z.boolean().optional(),
+    fit_warning: z.boolean().optional(),
+    preference_review: z.boolean().optional(),
+    fit_gaps: z.array(text).default([]),
+    fit_accepted: z.boolean().optional(),
   }),
   responses: z.array(response),
   documents: z.array(docSchema),
-  attempts: z.array(
-    z.object({ id: text, state: text, dispatched: num.nullable(), created: num, answers: z.array(response) }),
-  ),
-  workflow: z.array(z.object({ state: text, reason: text, at: num })),
-  events: z.array(moment),
-  outcomes: z.array(moment.extend({ active: num, interview_stage: maybe, interview_at: maybe })),
-  proofs: z.array(moment.extend({ ref: text, detail: z.record(text, z.unknown()) })),
+  attempts: z.array(z.object({ state: text, answers: z.array(response) })),
+  workflow: z.array(z.object({ state: text, reason: text })),
+  timeline: z.array(z.object({ at: num, label: text, detail: text })).optional(),
+  origin: z.object({ job_id: text, title: text, applied_at: num }).nullish(),
+  mail_pending: z.boolean().optional(),
   message_count: num,
 })
 type Detail = z.infer<typeof detail>
-type Application = Detail['application']
 
 export function JobDrawer({ id, close }: { id: string; close: () => void }) {
   const { data, error } = useQuery('application_detail', detail, { job_id: id })
   const [tab, setTab] = useState('details')
   const job = data?.posting
+  const app = data?.application
+  const saved =
+    app &&
+    (app.display_applied_at ||
+      app.applied_at ||
+      ['applied', 'interview', 'rejected', 'offer'].includes(app.stage))
   return (
     <Dialog title="Application details" drawer close={close}>
-      {!data || !job ? (
+      {!data || !job || !app ? (
         <Loading error={error} />
       ) : (
         <div className="stack">
@@ -486,25 +439,23 @@ export function JobDrawer({ id, close }: { id: string; close: () => void }) {
               </div>
             </div>
             <div className="inline wrap">
-              {data.application.legacy_applied_at ? (
-                <Badge value="applied">Applied · Career Desk</Badge>
-              ) : (
-                <Badge
-                  value={
-                    data.queue_issue && data.application.stage === 'ready'
-                      ? 'blocked'
-                      : data.application.stage
-                  }
-                />
-              )}
-              {job.manual && <Badge value="manual">Manual only</Badge>}
+              <Badge
+                value={
+                  data.queue_issue && app.stage === 'ready'
+                    ? 'blocked'
+                    : app.stage === 'awaiting_confirmation' && app.display_applied_at
+                      ? 'applied'
+                      : app.stage
+                }
+              />
+              {!saved && job.manual && <Badge value="manual">Manual only</Badge>}
               <small>
                 {job.location && (
                   <>
                     <MapPin size={13} /> {job.location}{' '}
                   </>
                 )}
-                {job.arrangement && pretty(job.arrangement)}
+                {job.arrangement && job.arrangement !== 'unknown' && pretty(job.arrangement)}
               </small>
               {pay(job.salary_min, job.salary_max) && <small>{pay(job.salary_min, job.salary_max)}</small>}
             </div>
@@ -513,7 +464,6 @@ export function JobDrawer({ id, close }: { id: string; close: () => void }) {
               {job.apply_url && job.apply_url !== job.url && (
                 <LinkOut url={job.apply_url}>Employer application</LinkOut>
               )}
-              {job.source && <small>{pretty(job.source)}</small>}
             </div>
           </div>
           <Tabs
@@ -527,7 +477,12 @@ export function JobDrawer({ id, close }: { id: string; close: () => void }) {
             choose={setTab}
             label="Job details"
           />
-          {tab === 'details' && <MainDetail data={data} />}
+          {tab === 'details' &&
+            (saved ? (
+              <SavedDetail data={data} />
+            ) : (
+              <MainDetail data={data} showMail={() => setTab('messages')} />
+            ))}
           {tab === 'answers' && <Submitted data={data} />}
           {tab === 'messages' && <Messages jobId={id} />}
           {tab === 'history' && <Timeline data={data} />}
@@ -537,15 +492,184 @@ export function JobDrawer({ id, close }: { id: string; close: () => void }) {
   )
 }
 
-function MainDetail({ data }: { data: Detail }) {
+function SavedDetail({ data }: { data: Detail }) {
+  const { application: app, posting: job, origin } = data
+  const applied = app.display_applied_at ?? app.applied_at
+  return (
+    <div className="stack">
+      <dl className="application-facts">
+        {applied && (
+          <div>
+            <dt>Applied</dt>
+            <dd>{dateLabel(applied, false)}</dd>
+          </div>
+        )}
+        {origin && (
+          <div>
+            <dt>Original application</dt>
+            <dd>{origin.title}</dd>
+          </div>
+        )}
+        {app.stage === 'interview' && (
+          <div>
+            <dt>Interview status</dt>
+            <dd>{pretty(app.interview_stage || 'needs_scheduling')}</dd>
+          </div>
+        )}
+      </dl>
+      {job.description && (
+        <details>
+          <summary>Job description</summary>
+          <p className="prose">{job.description}</p>
+        </details>
+      )}
+    </div>
+  )
+}
+
+type Approval = {
+  kind: 'warning' | 'trust'
+  title: string
+  company: string
+  revision: string
+  destination: string
+  score: number
+  preference: boolean
+  preferenceReason?: string
+  trust: boolean
+  guided: boolean
+}
+
+function ConfirmApplication({
+  approval,
+  data,
+  close,
+}: {
+  approval: Approval
+  data: Detail
+  close: () => void
+}) {
+  const { status } = useApp()
+  const action = useAction()
+  const { kind, title, company, destination, score, preference, preferenceReason, trust, guided, revision } =
+    approval
+  const warning = kind === 'warning'
+  const changed = revision !== data.review.revision
+  return (
+    <section className="panel pad stack application-confirmation" aria-label="Confirm application">
+      <h3>{warning ? 'Continue with this application?' : 'Review this opening?'}</h3>
+      <div>
+        <h3>{title}</h3>
+        <p>{company}</p>
+      </div>
+      <dl className="application-facts">
+        <div>
+          <dt>Destination</dt>
+          <dd>{destination}</dd>
+        </div>
+        {warning && (
+          <div>
+            <dt>Match</dt>
+            <dd>{score}/100</dd>
+          </div>
+        )}
+      </dl>
+      {warning ? (
+        <>
+          <p>Queue a live application and accept a fit score exception for this job only.</p>
+          {preference && (
+            <p>
+              <strong>Preference exception</strong>
+              {preferenceReason && ' · ' + preferenceReason}
+            </p>
+          )}
+          {trust && <p>Trust this opening and its application destination.</p>}
+          <p>Continuing confirms no new skills or experience.</p>
+        </>
+      ) : (
+        <p>
+          Trust this opening{guided ? '.' : ' and queue the application.'}{' '}
+          {status.permissions.applications
+            ? 'Eligible applications may proceed automatically.'
+            : 'Live applications are off.'}
+        </p>
+      )}
+      {changed && <p className="notice">The opening changed. Cancel and review the latest details.</p>}
+      <Alert error={action.error} />
+      <div className="actions">
+        <button disabled={action.busy} onClick={close}>
+          Cancel
+        </button>
+        <button
+          className="primary"
+          disabled={action.busy || changed || (warning && !status.permissions.applications)}
+          onClick={async () => {
+            const queued = warning
+              ? await action.submit(
+                  'continue_with_warning',
+                  {
+                    job_id: data.application.job_id,
+                    revision,
+                    destination,
+                    trust_opening: trust,
+                    accept_preference: preference,
+                  },
+                  'Application queued',
+                )
+              : await action.submit(
+                  'prepare_application',
+                  { job_id: data.application.job_id, revision },
+                  'Opening reviewed',
+                )
+            if (queued) close()
+          }}
+        >
+          {warning ? 'Queue live application' : guided ? 'Trust opening' : 'Trust and queue'}
+        </button>
+      </div>
+    </section>
+  )
+}
+
+function MainDetail({ data, showMail }: { data: Detail; showMail: () => void }) {
   const { application: a, posting: job, grade, review } = data
   const { go, status } = useApp()
   const action = useAction()
   const [reason, setReason] = useState('')
+  const [approval, setApproval] = useState<Approval>()
+  const [retrying, setRetrying] = useState(false)
   const job_id = a.job_id
   const work = data.workflow.at(-1)
   const pending = data.attempts.some((item) => ['reserved', 'uncertain'].includes(item.state))
-  const unsubmitted = !a.applied_at && !pending && !a.stopped
+  const unsubmitted = !a.applied_at && !a.stopped
+  if (pending) {
+    return (
+      <>
+        <p className="notice">Waiting for confirmation. Job Bot will not apply again.</p>
+        <Verification jobId={job_id} />
+      </>
+    )
+  }
+  const warning =
+    grade.fit_warning && !grade.fit_accepted && unsubmitted && a.stage === 'review' && review.editable
+  const needsTrust = !job.trusted_source || !!a.review_required
+  const gaps = [...new Set([...grade.model_questions, ...grade.fit_gaps])].filter(
+    (gap) => !grade.preference_review || gap !== grade.reasons[0],
+  )
+  function confirm(kind: Approval['kind']) {
+    setApproval({
+      kind,
+      title: job.title,
+      company: job.company,
+      revision: review.revision,
+      destination: new URL(job.apply_url || job.url).hostname,
+      score: grade.score,
+      preference: !!grade.preference_review,
+      preferenceReason: grade.preference_review ? grade.reasons[0] : undefined,
+      trust: needsTrust,
+      guided: status.guided,
+    })
+  }
   const retry = unsubmitted && (work?.state === 'blocked' || a.stage === 'verification')
   const assessment = review.assessment
   const assessAgain =
@@ -556,40 +680,33 @@ function MainDetail({ data }: { data: Detail }) {
     <button
       className="danger"
       disabled={action.busy}
-      onClick={() => {
-        if (window.confirm('Stop work and skip this opening? Its history will remain.'))
-          void action.submit('skip_job', { job_id }, 'Job skipped')
-      }}
+      onClick={() => action.submit('skip_job', { job_id, revision: review.revision }, 'Job skipped')}
     >
       Skip job
     </button>
   )
-  return (
-    <>
-      <div className="facts">
-        <div>
-          <small>{a.legacy_applied_at ? 'Applied per Career Desk' : 'Applied'}</small>
-          <strong>{dateLabel(a.applied_at ?? a.legacy_applied_at)}</strong>
-        </div>
-        <div>
-          <small>Strategy</small>
-          <strong>{a.strategy === 'dot' ? 'Dot' : pretty(a.strategy)}</strong>
-        </div>
-        <div>
-          <small>Match</small>
-          {grade.imported ? (
-            <strong>
-              {grade.career_desk_score == null
-                ? 'Not scored'
-                : grade.career_desk_score + '/100 · Career Desk'}
-            </strong>
-          ) : (
-            <strong>
-              {grade.score}/100 · {pretty(grade.decision)}
-            </strong>
-          )}
+  if (data.mail_pending && unsubmitted && a.stage === 'review') {
+    return (
+      <div className="notice stack tight">
+        <p>A linked message needs review before Job Bot can apply.</p>
+        <div className="inline wrap">
+          <button onClick={showMail}>Review message</button>
+          {skip}
         </div>
       </div>
+    )
+  }
+  return (
+    <>
+      <dl className="application-facts">
+        <div>
+          <dt>Match</dt>
+          <dd>
+            {grade.score}/100
+            {grade.fit_accepted && ' · Warning accepted'}
+          </dd>
+        </div>
+      </dl>
       {a.hold && a.stage === 'held' && (
         <div className="notice stack tight">
           <h3>Networking hold</h3>
@@ -612,7 +729,11 @@ function MainDetail({ data }: { data: Detail }) {
           Review questions
         </button>
       )}
-      {(a.blocker || work?.reason) && <p className="notice">{a.blocker || work?.reason}</p>}
+      {!data.queue_issue &&
+        (a.blocker || work?.reason) &&
+        (work?.state === 'blocked' || ['verification', 'recovery'].includes(a.stage)) && (
+          <p className="notice">{a.blocker || work?.reason}</p>
+        )}
       {data.queue_issue && (
         <div className="notice stack tight">
           <h3>Queue blocker</h3>
@@ -623,29 +744,47 @@ function MainDetail({ data }: { data: Detail }) {
           </div>
         </div>
       )}
-      {(a.stage === 'verification' || pending) && <Verification jobId={job_id} />}
+      {a.stage === 'verification' && <Verification jobId={job_id} />}
       {retry && (
-        <button
-          disabled={action.busy}
-          onClick={() => {
-            if (
-              window.confirm(
-                'Has the previous browser stopped? Check the employer portal and inbox first. A retry may start immediately.',
-              )
-            )
-              void action.submit(
-                'retry_application',
-                { job_id, previous_browser_stopped: true },
-                'Retry queued',
-              )
-          }}
-        >
-          Retry after checking the previous session
+        <button disabled={action.busy} onClick={() => setRetrying(true)}>
+          Retry application
         </button>
       )}
-      {a.stage === 'interview' && <Interview key={a.interview_stage + '-' + a.interview_at} app={a} />}
-      {(a.applied_at || a.attempted_at) && <Outcome key={a.stage} app={a} />}
-      {!a.applied_at && pending && <Reconcile jobId={job_id} />}
+      {retry && retrying && (
+        <Dialog title="Retry this application?" close={() => setRetrying(false)}>
+          <div className="stack">
+            <strong>
+              {job.title} · {job.company}
+            </strong>
+            <p>
+              Check the employer portal and your inbox first. Only retry if the previous browser has stopped
+              and the application wasn’t submitted. The new attempt may start immediately.
+            </p>
+            <Alert error={action.error} />
+            <div className="inline wrap actions">
+              <button onClick={() => setRetrying(false)} disabled={action.busy}>
+                Cancel
+              </button>
+              <button
+                className="primary"
+                disabled={action.busy}
+                onClick={async () => {
+                  if (
+                    await action.submit(
+                      'retry_application',
+                      { job_id, previous_browser_stopped: true },
+                      'Retry queued',
+                    )
+                  )
+                    setRetrying(false)
+                }}
+              >
+                I checked, retry
+              </button>
+            </div>
+          </div>
+        </Dialog>
+      )}
       {unsubmitted && a.stage === 'ready' && (
         <details>
           <summary>Hold for networking</summary>
@@ -664,32 +803,16 @@ function MainDetail({ data }: { data: Detail }) {
           </form>
         </details>
       )}
-      {unsubmitted && a.stage === 'review' && (
+      {approval?.kind === 'trust' && (
+        <ConfirmApplication approval={approval} data={data} close={() => setApproval(undefined)} />
+      )}
+      {unsubmitted && a.stage === 'review' && !warning && !approval && (
         <div className="inline wrap">
           {!job.manual &&
+            !grade.assessment_pending &&
             grade.decision === 'eligible' &&
-            (!status.guided || !job.trusted_source || !!a.review_required) && (
-              <button
-                className="primary"
-                disabled={action.busy}
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      (status.guided
-                        ? 'Trust this opening? Eligible jobs may proceed automatically. '
-                        : 'Trust this opening and queue it? ') +
-                        (status.permissions.applications
-                          ? 'Live applications are enabled.'
-                          : 'Live applications are off.'),
-                    )
-                  )
-                    void action.submit(
-                      'prepare_application',
-                      { job_id, revision: review.revision },
-                      'Opening reviewed',
-                    )
-                }}
-              >
+            (!status.guided || needsTrust) && (
+              <button className="primary" disabled={action.busy} onClick={() => confirm('trust')}>
                 {status.guided ? 'Trust opening' : 'Trust and queue'}
               </button>
             )}
@@ -698,7 +821,33 @@ function MainDetail({ data }: { data: Detail }) {
       )}
       <Alert error={action.error} />
       <div className="stack tight">
-        <h3>Qualification</h3>
+        {warning && (
+          <div className="notice stack tight">
+            <h3>{grade.preference_review ? 'Check your preferences' : 'Fit warning'}</h3>
+            {grade.preference_review && <p>{grade.reasons[0]}</p>}
+            {gaps.length > 0 && (
+              <p>
+                <strong>Unverified</strong> · {gaps.join(' · ')}
+              </p>
+            )}
+            {!status.permissions.applications && <p>Live applications are off.</p>}
+            {approval?.kind === 'warning' ? (
+              <ConfirmApplication approval={approval} data={data} close={() => setApproval(undefined)} />
+            ) : (
+              <div className="inline wrap">
+                <button
+                  className="primary"
+                  disabled={action.busy || !status.permissions.applications}
+                  onClick={() => confirm('warning')}
+                >
+                  Continue
+                </button>
+                {skip}
+              </div>
+            )}
+          </div>
+        )}
+        {!grade.fit_warning && <h3>Qualification</h3>}
         {grade.assessment_pending && (
           <div className="notice stack tight">
             <p>
@@ -706,9 +855,9 @@ function MainDetail({ data }: { data: Detail }) {
                 ? 'Updated facts will be assessed after the hold is released.'
                 : assessAgain
                   ? 'The updated facts need a signed-in assessment.'
-                  : 'Waiting for Codex to assess the updated facts.'}
+                  : 'Waiting for Codex to review this opening.'}
             </p>
-            {assessment?.reason && <p>{assessment.reason}</p>}
+            {assessment?.reason && <p>{taskReason(assessment.reason)}</p>}
             {review.editable && !review.check_browser && a.stage !== 'held' && assessAgain && (
               <button
                 disabled={action.busy}
@@ -735,15 +884,17 @@ function MainDetail({ data }: { data: Detail }) {
             )}
           </div>
         )}
-        <ul>
-          {grade.reasons.map((reason) => (
-            <li key={reason}>{reason}</li>
-          ))}
-        </ul>
-        {!!grade.questions.length && (
+        {!grade.fit_warning && !grade.assessment_pending && (
+          <ul>
+            {grade.reasons.map((reason) => (
+              <li key={reason}>{reason}</li>
+            ))}
+          </ul>
+        )}
+        {!grade.fit_warning && !grade.assessment_pending && !!grade.questions.length && (
           <>
             <h3>Open questions</h3>
-            {!grade.assessment_pending && Object.keys(review.clarifications).length > 0 && (
+            {Object.keys(review.clarifications).length > 0 && (
               <p>
                 Some requirements are still unresolved. Update the relevant saved facts or skip this opening.
               </p>
@@ -838,153 +989,6 @@ function MainDetail({ data }: { data: Detail }) {
   )
 }
 
-function localInput(iso?: string | null) {
-  if (!iso) return ''
-  const date = new Date(iso)
-  return new Date(+date - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
-}
-
-function Interview({ app }: { app: Application }) {
-  const [stage, setStage] = useState(app.interview_stage || 'needs_scheduling')
-  const [date, setDate] = useState(localInput(app.interview_at))
-  const action = useAction()
-  return (
-    <form
-      className="stack inset"
-      onSubmit={(e) => {
-        e.preventDefault()
-        void action.submit(
-          'set_interview',
-          { job_id: app.job_id, stage, interview_at: date ? new Date(date).toISOString() : null },
-          'Interview saved',
-        )
-      }}
-    >
-      <div className="between wrap">
-        <h3>Interview</h3>
-        <Badge value={app.interview_stage || 'needs_scheduling'} />
-      </div>
-      <div className="form-grid">
-        <label>
-          Interview stage
-          <select value={stage} onChange={(e) => setStage(e.target.value)}>
-            <option value="needs_scheduling">Needs scheduling</option>
-            <option value="scheduled">Scheduled</option>
-            <option value="awaiting_outcome">Awaiting outcome</option>
-          </select>
-        </label>
-        <label>
-          Local date and time
-          <input
-            type="datetime-local"
-            required={stage === 'scheduled'}
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-          />
-        </label>
-      </div>
-      <Alert error={action.error} />
-      <button className="primary" disabled={action.busy}>
-        Save interview
-      </button>
-    </form>
-  )
-}
-
-function Outcome({ app }: { app: Application }) {
-  const action = useAction()
-  const [value, setValue] = useState(app.stage)
-  return (
-    <details>
-      <summary>Correct application status</summary>
-      <div className="stack">
-        <label>
-          Application status
-          <select value={value} onChange={(e) => setValue(e.target.value)}>
-            {!app.applied_at && (
-              <option disabled value={app.stage}>
-                {pretty(app.stage)}
-              </option>
-            )}
-            {['applied', 'interview', 'offer', 'rejected', 'closed']
-              .filter((x) => x !== 'applied' || app.applied_at)
-              .map((x) => (
-                <option key={x} value={x}>
-                  {pretty(x)}
-                </option>
-              ))}
-          </select>
-        </label>
-        <Alert error={action.error} />
-        <button
-          disabled={action.busy || value === app.stage}
-          onClick={() => action.submit('set_outcome', { job_id: app.job_id, stage: value }, 'Status saved')}
-        >
-          Save status
-        </button>
-      </div>
-    </details>
-  )
-}
-
-function Reconcile({ jobId }: { jobId: string }) {
-  const [outcome, setOutcome] = useState('')
-  const [evidence, setEvidence] = useState('')
-  const action = useAction()
-  return (
-    <details open>
-      <summary>Verify the earlier attempt</summary>
-      <form
-        className="stack"
-        onSubmit={(e) => {
-          e.preventDefault()
-          if (
-            outcome === 'not_submitted' &&
-            !window.confirm(
-              'Positive confirmation of non-submission is required. Releasing this attempt may queue another submission. Continue?',
-            )
-          )
-            return
-          void action.submit(
-            'resolve_submission',
-            { job_id: jobId, outcome, evidence, previous_browser_stopped: true },
-            'Evidence recorded',
-          )
-        }}
-      >
-        <p>
-          Check the employer portal and your inbox. An application may have gone through even if you never
-          received a confirmation.
-        </p>
-        <label>
-          Verified result
-          <select required value={outcome} onChange={(e) => setOutcome(e.target.value)}>
-            <option value="">Choose a result</option>
-            <option value="confirmed">Employer received the application</option>
-            <option value="not_submitted">Employer confirmed no submission</option>
-          </select>
-        </label>
-        <label>
-          Evidence or confirmation number
-          <textarea
-            minLength={10}
-            maxLength={1500}
-            required
-            value={evidence}
-            onChange={(e) => setEvidence(e.target.value)}
-          />
-        </label>
-        <label className="check">
-          <input type="checkbox" required />
-          The earlier browser session has stopped
-        </label>
-        <Alert error={action.error} />
-        <button disabled={action.busy}>Record evidence</button>
-      </form>
-    </details>
-  )
-}
-
 function Submitted({ data }: { data: Detail }) {
   const answers = data.attempts.find((t) => t.state !== 'disproved')?.answers || data.responses
   return (
@@ -994,12 +998,11 @@ function Submitted({ data }: { data: Detail }) {
         <FileLink key={doc.id} id={doc.id} name={doc.name} />
       ))}
       {!data.documents.length && <p>No document linked in Job Bot.</p>}
-      <h3>{data.attempts.length ? 'Answers at reservation' : 'Prepared answers'}</h3>
+      <h3>Answers</h3>
       {answers.map((a) => (
         <div className="inset" key={a.field}>
           <strong>{a.prompt}</strong>
           <p className="prose">{a.answer}</p>
-          <small>Source · {pretty(a.evidence.split(':')[0])}</small>
         </div>
       ))}
       {!answers.length && <Empty title="No captured answers" icon={FileText} />}
@@ -1008,90 +1011,18 @@ function Submitted({ data }: { data: Detail }) {
 }
 
 function Timeline({ data }: { data: Detail }) {
+  if (!data.timeline?.length) return <Empty title="No history yet" />
   return (
-    <div className="stack">
-      {data.review.changes.length > 0 && (
-        <section>
-          <h3>Posting corrections</h3>
-          {data.review.changes.map((change, i) => (
-            <p key={i}>
-              {dateLabel(change.created)} · {change.fields.map(pretty).join(', ')}
-            </p>
-          ))}
-        </section>
-      )}
-      <h3>Submission evidence</h3>
-      {!data.proofs.length && <p>No application confirmation yet.</p>}
-      {data.proofs.map((proof) => (
-        <div className="inset" key={proof.kind + proof.ref}>
-          <div className="between">
-            <Badge value={proof.kind} />
-            <small>{dateLabel(proof.at)}</small>
+    <ol className="application-timeline">
+      {data.timeline.map((entry, i) => (
+        <li key={i}>
+          <div>
+            <strong>{entry.label}</strong>
+            {entry.detail && <p>{entry.detail}</p>}
           </div>
-          {Object.entries(proof.detail).map(([key, value]) => (
-            <p key={key}>
-              {pretty(key)} · {typeof value === 'object' ? JSON.stringify(value) : String(value)}
-            </p>
-          ))}
-          <small>Reference · {proof.ref}</small>
-        </div>
+          <time>{dateLabel(entry.at)}</time>
+        </li>
       ))}
-      {data.attempts.map((a) => (
-        <details key={a.id}>
-          <summary>
-            Attempt · {pretty(a.state)} · {dateLabel(a.dispatched || a.created)}
-          </summary>
-          <div className="stack">
-            {a.answers.map((answer) => (
-              <div key={answer.field}>
-                <strong>{answer.prompt}</strong>
-                <p>{answer.answer}</p>
-              </div>
-            ))}
-          </div>
-        </details>
-      ))}
-      {!!data.outcomes.length && (
-        <section>
-          <h3>Outcomes</h3>
-          {data.outcomes.map((entry, i) => (
-            <div key={i} className="between row">
-              <span>
-                {pretty(entry.interview_stage || entry.kind)}
-                {!entry.active && ' · Corrected'}
-              </span>
-              <time>{dateLabel(entry.interview_at || entry.at)}</time>
-            </div>
-          ))}
-        </section>
-      )}
-      {!!data.workflow.length && (
-        <section>
-          <h3>Workflow</h3>
-          {data.workflow
-            .slice()
-            .reverse()
-            .map((event, i) => (
-              <div className="line" key={i}>
-                <Clock3 size={15} />
-                <span>
-                  {pretty(event.state)}
-                  {event.reason && <small>{event.reason}</small>}
-                </span>
-                <time>{dateLabel(event.at)}</time>
-              </div>
-            ))}
-        </section>
-      )}
-      <section>
-        <h3>Activity</h3>
-        {data.events.map((event, i) => (
-          <div key={i} className="between row">
-            <span>{pretty(event.kind)}</span>
-            <time>{dateLabel(event.at)}</time>
-          </div>
-        ))}
-      </section>
-    </div>
+    </ol>
   )
 }

@@ -87,6 +87,15 @@ export function safeLink(value?: string | null) {
   }
 }
 
+export function taskReason(reason: string) {
+  if (reason === 'Source returned HTTP 404.') return 'The job board address was not found (HTTP 404).'
+  if (reason === 'Source returned HTTP 429.') return 'The site limited requests (HTTP 429).'
+  if (reason === 'Source returned HTTP 202.') return 'The site has not returned a job list yet (HTTP 202).'
+  if (reason === 'Codex could not return a verified assessment. The search is saved.')
+    return 'Codex stopped before it could verify this batch. Retry to continue the saved search.'
+  return reason
+}
+
 export function pretty(value: string) {
   return value.charAt(0).toUpperCase() + value.slice(1).replaceAll('_', ' ')
 }

@@ -38,11 +38,13 @@ For missed alerts, `recover_recent_alerts` previews up to 50 inbox candidates fr
 | Offers | Offer |
 | Networking | Matched networking reply |
 
-Only verified senders qualify. A message must be addressed to this mailbox or linked to a contact conversation. LinkedIn recommendation digests and Wellfound new-job notices use the Job alerts label. Unclassified mail stays untouched. Already processed and imported history stays unchanged. Corrections in Job Bot do not remove labels in Gmail.
+Only verified senders qualify. A message must be addressed to this mailbox or linked to a contact conversation. LinkedIn recommendation digests and Wellfound new-job notices use the Job alerts label. Unclassified mail stays untouched. Earlier mail keeps its saved links and Gmail identifiers. Corrections in Job Bot do not remove labels in Gmail.
 
 Check **Settings → Connections** for label status and pending counts. The next successful inbox check retries pending additions. A failure to label mail does not undo inbox progress. Verification entries expire after 15 minutes. Reconnecting label access, disabling it or restoring a backup clears pending additions. An in-flight Google request may still finish.
 
 An interview thread can include simple acknowledgments. Job Bot saves those as follow-ups without counting a new interview. A scheduling question needs review even when the job is known. **Mark reviewed** keeps the job link. Automatic out-of-office replies do not establish an interview.
+
+Assessment invitations, verified Canditech test links and clear hiring assessment completions use **Follow-ups**, even on separate threads. Job Bot removes test links and withholds access credentials before saving assessment details or requesting guided review. Open the original email in Gmail to take the test. An assessment alone never confirms an application or changes its stage.
 
 To stop new writes, use **Settings → Permissions → Disable Gmail labels** or run `.\.venv\Scripts\python.exe -m jobbot disable labels`. To revoke account access, use Google's account controls.
 
@@ -79,7 +81,7 @@ flowchart TD
 
 **Application received** means the employer acknowledged an application. A rejection can begin with a thank-you. Check the whole message for a decision or a request to act. A message can belong to a job without proving a submission. Changing a link can retract the original proof. The new job needs its own matching evidence. A message from before the current attempt cannot confirm that attempt.
 
-**Applications → Inbox** shows all captured mail by default. **Overview → Inbox matches to review** opens the unresolved subset. Each unresolved message shows a short reason below the subject. A Gmail category and a job match are separate. The matcher checks explicit role names in rejection footers as well as the subject and body. Different seniority levels can identify separate openings. Leave conflicting decisions unlinked until the owner confirms the match.
+**Applications → Inbox** shows all captured mail by default. **Overview → Inbox matches to review** opens the unresolved subset. Each unresolved message shows a short reason below the subject. A Gmail category and a job match are separate. The matcher checks explicit role names in rejection footers as well as the subject and body. Different seniority levels can identify separate openings. Leave conflicting decisions separate. The owner may dismiss an unmatched message or mark a follow-up reviewed. A linked message about a possible prior submission blocks applying. Check the existing application first. Acknowledging a message on a closed job leaves its link and outcome intact.
 
 After a matching fix, preview `recheck_rejections` on up to 50 pending reviews. With explicit correction instructions, use `{"apply":true}` to link verified rejections for unique submitted applications still marked Applied. The tool checks the original Gmail message again, respects owner decisions and adds the Rejections label when permitted. It never removes an existing Gmail label.
 

@@ -39,6 +39,11 @@ def _revision(db, job_id, job, rank):
     return config.fingerprint(["shortlist-v1", grade_key, rank])
 
 
+def warning_accepted(db, job_id, job, rank):
+    revision = _revision(db, job_id, job, rank)
+    return setting(db, "fit_acceptance:" + job_id) == revision
+
+
 def _resume(db, rank):
     return one(
         db,
@@ -65,9 +70,7 @@ def _selection(db, job_id):
     if job.get("manual") or job.get("closed") or job.get("possible_repost"):
         return None
     grade = jobs.preview_grade(db, job, job_id)
-    if grade["decision"] != "eligible" or grade["score"] < jobs.fit_floor(
-        db, job, config.preferences(db)["min_score"]
-    ):
+    if not jobs.meets_fit(db, job, grade, config.preferences(db)["min_score"]):
         return None
     return job, rank, _revision(db, job_id, job, rank)
 
@@ -80,6 +83,14 @@ def _outside_target(db, run_id, job_id):
     )
 
 
+def _daily_result_is_waiting(db, rank):
+    return one(
+        db,
+        "SELECT 1 FROM runs WHERE id=? AND kind='daily' AND json_extract(result,'$.status')='waiting'",
+        (rank["run_id"],),
+    )
+
+
 def authorized(db, job_id):
     """Called again at execution boundaries, even after an application was queued."""
     if not guided(db):
@@ -88,17 +99,18 @@ def authorized(db, job_id):
     if not selection:
         return False
     _, rank, revision = selection
-    if not _resume(db, rank):
+    if _daily_result_is_waiting(db, rank) or not _resume(db, rank):
         return False
     approval = setting(db, "shortlist_approval:" + job_id)
     if approval is False:
         return False
-    return approval == revision or _automatic(db, job_id, rank)
+    return approval == revision or _automatic(db, job_id, rank, revision)
 
 
-def _automatic(db, job_id, rank):
+def _automatic(db, job_id, rank, revision):
     return (
         setting(db, "automatic_applications", False) is True
+        and setting(db, "fit_acceptance:" + job_id) != revision
         and rank.get("policy") == "compatible"
         and isinstance(rank.get("evidence"), list)
         and bool(rank["evidence"])
@@ -108,6 +120,8 @@ def _automatic(db, job_id, rank):
 
 
 def _queue_issue(db, app, job, rank):
+    if _daily_result_is_waiting(db, rank):
+        return "Wait for the saved search to finish ranking."
     if app["review_required"] or not job.get("trusted_source"):
         return "Review and trust this opening before queueing."
     if (
@@ -198,7 +212,7 @@ def _items(db, run_id=None):
         if not approved and _outside_target(db, rank["run_id"], job_id):
             continue
         issue = _queue_issue(db, app, job, rank)
-        automatic = not issue and approval is not False and _automatic(db, job_id, rank)
+        automatic = not issue and approval is not False and _automatic(db, job_id, rank, revision)
         result.append(
             {
                 "job_id": job_id,
@@ -344,6 +358,69 @@ def queue_automatic(db, after=0):
             ready.append(app)
     _queue(db, ready)
     return candidates[-1]["cursor"] if len(candidates) == limit else 0
+
+
+@tool(owner=True)
+def continue_with_warning(
+    store,
+    job_id: str,
+    revision: str,
+    destination: str,
+    trust_opening: bool = False,
+    accept_preference: bool = False,
+):
+    """Accept a fit warning for this exact opening without supplying any application answers."""
+    from .review import editable_posting
+
+    with store.tx() as db:
+        graph.active(db)
+        app, saved, _ = editable_posting(db, job_id, revision, False)
+        job = jobs.normalize_job(saved)
+        require(guided(db) and app["stage"] == "review" and not app["hold"], "Review a waiting job.")
+        require(
+            not any(job.get(k) for k in ("manual", "closed", "possible_repost", "expiry_unverified"))
+            and urlsplit(job.get("apply_url") or job["url"]).hostname == destination,
+            "Verify the original application destination.",
+        )
+        rank = _rank(db, job_id)
+        require(
+            rank
+            and rank.get("evidence")
+            and jobs.evaluate_job(db, job, job_id).get("fit_warning")
+            and one(
+                db,
+                "SELECT 1 FROM runs WHERE id=? AND control IN ('active','complete')",
+                (rank["run_id"],),
+            )
+            and not setting(db, "usage_pause:" + rank["run_id"])
+            and not _daily_result_is_waiting(db, rank)
+            and not _outside_target(db, rank["run_id"], job_id)
+            and not one(db, "SELECT 1 FROM mail_messages WHERE job_id=? AND review=1", (job_id,)),
+            "A current fit review with no other blockers is required.",
+        )
+        require(
+            rank["policy"] == "compatible" or rank["policy"] == "review" and accept_preference,
+            "Confirm the preference exception for this opening first.",
+        )
+        if not job.get("trusted_source") or app["review_required"]:
+            require(trust_opening, "Review the destination and trust this opening first.")
+            job["trusted_source"] = True
+            if not job.get("registration"):
+                job["owner_reviewed"] = True
+            db.execute("UPDATE jobs SET data=? WHERE id=?", (dump(job), job_id))
+            db.execute("UPDATE applications SET review_required=0 WHERE job_id=?", (job_id,))
+            app = jobs.application(db, job_id)
+        issue = _queue_issue(db, app, job, rank)
+        if issue:
+            raise Problem(issue)
+        applications.limits(db, job_id, config.preferences(db))
+        resume = applications.selected_resume(db, job_id)
+        require(not app["resume_id"] or app["resume_id"] == resume["id"], "Review the selected résumé.")
+        current = _revision(db, job_id, job, rank)
+        save_setting(db, "fit_acceptance:" + job_id, current)
+        save_setting(db, "shortlist_approval:" + job_id, current)
+        event(db, "fit_warning_accepted", job_id, preference=rank["policy"] == "review")
+        return {"stage": jobs.queue_application(db, job_id)}
 
 
 @tool(owner=True)

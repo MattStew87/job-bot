@@ -27,10 +27,15 @@ REQUIRED = re.compile(
     r"(?:is|are) (?:necessary|needed|a requirement)|firm requirement)\b",
     re.I,
 )
+_PREFERENCE_NOTE = re.compile(r"\(([^()]+? (?:preferred|optional|a plus))\)", re.I)
+_DELIVERABLE = re.compile(
+    r"\b(?:define|determine|specify|document) what (?:[\w-]+ ){1,5}(need to) (?:contain|include)\b",
+    re.I,
+)
 HEADING = re.compile(
     r"^(?P<label>(?:preferred|desired|minimum|required|basic|essential) "
     r"(?:experience|qualifications|requirements|skills)|(?:nice[ -]to[ -]haves?|bonus(?: skills| points)?)|"
-    r"(?:requirements|qualifications|what (?:you(?:[’\']ll| will) (?:bring|need)|we(?:[’\']re| are) looking for)|"
+    r"(?:requirements|qualifications|what (?:you have|you(?:[’\']ll| will) (?:bring|need)|we(?:[’\']re| are) looking for)|"
     r"responsibilities|what you(?:[’\']ll| will) do|benefits|about (?:us|the role)|compensation|salary))"
     r"(?:\s*[:–—-]\s*(?P<body>.*))?$",
     re.I,
@@ -46,6 +51,9 @@ class Clause:
     def priority(self) -> str:
         preference = PREFERRED.search(self.text)
         required = REQUIRED.search(self.text)
+        if required and required[0].casefold() == "need to":
+            if (duty := _DELIVERABLE.search(self.text)) and duty.start(1) == required.start():
+                required = REQUIRED.search(self.text, required.end())
         if required and (not preference or required.start() < preference.start()):
             return "required"
         if preference:
@@ -124,6 +132,10 @@ def clauses(description: str) -> list[Clause]:
         ):
             if not (part := part.strip()):
                 continue
+            for note in _PREFERENCE_NOTE.findall(part):
+                if not REQUIRED.search(note):
+                    part = part.replace(f"({note})", "").strip()
+                    result.append(Clause(note, "preferred"))
             for group in _priority_groups(part):
                 result.extend(_conditions(group, section))
     return result

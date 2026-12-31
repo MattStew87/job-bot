@@ -71,6 +71,18 @@ _INSTRUCTIONS = (
 )
 
 
+class DecisionError(Problem):
+    """A fixed, safe diagnostic for the owner. Never include SDK or prompt data."""
+
+
+class InvalidDecision(DecisionError):
+    """Only a completed text response can be considered for per-row revalidation."""
+
+    def __init__(self, value=None):
+        super().__init__("Codex returned an invalid structured decision.")
+        self.value = value
+
+
 class UsagePause(Problem):
     """Quota cannot safely support another ordinary subscription decision."""
 
@@ -142,7 +154,7 @@ def _verify_config(config):
         "memories",
     )
     if _enabled_servers(config) or any(features.get(name) is not False for name in required_disabled):
-        raise Problem("Codex integrations could not be isolated safely.")
+        raise DecisionError("Codex integrations could not be isolated safely.")
     if (
         config.model_provider != "openai"
         or (config.model_extra or {}).get("openai_base_url")
@@ -151,7 +163,7 @@ def _verify_config(config):
         or config.web_search is None
         or config.web_search.value != "disabled"
     ):
-        raise Problem("Codex could not verify signed-in, tool-restricted configuration.")
+        raise DecisionError("Codex could not verify signed-in, tool-restricted configuration.")
 
 
 @contextmanager
@@ -248,11 +260,11 @@ def _schema(schema):
         or schema.get("type") != "object"
         or schema.get("additionalProperties") is not False
     ):
-        raise Problem("Codex decision schema must be a closed JSON object.")
+        raise DecisionError("Codex decision schema must be a closed JSON object.")
     try:
         Draft202012Validator.check_schema(schema)
     except SchemaError:
-        raise Problem("Codex decision schema is invalid.") from None
+        raise DecisionError("Codex decision schema is invalid.") from None
 
 
 def _unique_keys(pairs):
@@ -269,17 +281,22 @@ def _nonfinite(_value):
 
 
 def _decision(result, schema):
-    if result.status.value != "completed" or any(
-        item.root.type not in {"userMessage", "agentMessage", "reasoning"} for item in result.items
-    ):
-        raise Problem("Codex returned a non-text-only decision.")
+    if result.status.value != "completed":
+        raise DecisionError("Codex subscription decision did not complete.")
+    if any(item.root.type not in {"userMessage", "agentMessage", "reasoning"} for item in result.items):
+        raise DecisionError("Codex returned a non-text-only decision.")
     try:
         value = json.loads(
             result.final_response, object_pairs_hook=_unique_keys, parse_constant=_nonfinite
         )
+    except (ValueError, TypeError):
+        raise InvalidDecision() from None
+    try:
         Draft202012Validator(schema, registry=Registry()).validate(value)
-    except (ValueError, TypeError, ValidationError, Unresolvable):
-        raise Problem("Codex returned an invalid structured decision.") from None
+    except ValidationError:
+        raise InvalidDecision(value) from None
+    except Unresolvable:
+        raise DecisionError("Codex decision schema is invalid.") from None
     return value
 
 
@@ -307,7 +324,7 @@ def _start(client, cwd):
         or not start.thread.ephemeral
         or Path(start.cwd.root).resolve() != Path(cwd).resolve()
     ):
-        raise Problem("Codex could not verify the isolated decision thread.")
+        raise DecisionError("Codex could not verify the isolated decision thread.")
     return Thread(client, start.thread.id)
 
 
@@ -324,13 +341,15 @@ def ask(prompt: str, schema: dict, *, override: bool = False) -> dict:
             except Exception:
                 # Quota can change between the preflight and actual request.
                 _check_usage(_usage(client), override=override)
-                raise Problem("Codex subscription decision did not complete.") from None
+                raise DecisionError("Codex subscription decision did not complete.") from None
+            if result.status.value != "completed":
+                _check_usage(_usage(client), override=override)
             return _decision(result, schema)
     except Problem:
         raise
     except Exception:
         # Runtime errors can contain sensitive config, account, or prompt text.
-        raise Problem("Codex subscription decision service is unavailable.") from None
+        raise DecisionError("Codex subscription decision service is unavailable.") from None
 
 
 def main():
